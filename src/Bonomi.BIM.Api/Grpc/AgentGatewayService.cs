@@ -4,6 +4,7 @@ using Bonomi.BIM.Application.Abstractions;
 using Bonomi.BIM.Application.Databases;
 using Bonomi.BIM.Application.Docker;
 using Bonomi.BIM.Application.Servers;
+using Bonomi.BIM.Application.Sync;
 using Bonomi.BIM.Contracts.Agents;
 using Bonomi.BIM.Contracts.Grpc;
 using Bonomi.BIM.Domain;
@@ -25,7 +26,7 @@ public static class AgentCertificateIdentity
 }
 
 /// <summary>AgentGateway gRPC (SDD §12.5). Só é exposto na porta mTLS dedicada.</summary>
-public sealed class AgentGatewayService(ServerService servers, DockerService docker, DatabaseService databases, AgentCertificateAuthority ca, IClock clock)
+public sealed class AgentGatewayService(ServerService servers, DockerService docker, DatabaseService databases, SyncService sync, AgentCertificateAuthority ca, IClock clock)
     : AgentGateway.AgentGatewayBase
 {
     public override async Task<InventoryAck> ReportDatabases(DatabaseInventory request, ServerCallContext context)
@@ -44,6 +45,22 @@ public sealed class AgentGatewayService(ServerService servers, DockerService doc
         var (agentId, thumbprint) = Authenticate(context);
         var id = await Guard(() => databases.ReportBackupAsync(agentId, thumbprint, request.ToReport(), context.CancellationToken));
         return new BackupAck { BackupId = id == Guid.Empty ? "" : id.ToString() };
+    }
+
+    public override async Task<SyncAssignmentsResponse> GetSyncAssignments(SyncAssignmentsRequest request, ServerCallContext context)
+    {
+        var (agentId, thumbprint) = Authenticate(context);
+        var list = await Guard(() => sync.GetAssignmentsAsync(agentId, thumbprint, context.CancellationToken));
+        var response = new SyncAssignmentsResponse();
+        response.Assignments.AddRange(list.Select(a => a.ToMessage()));
+        return response;
+    }
+
+    public override async Task<SyncStatusAck> ReportSyncStatus(SyncStatusMessage request, ServerCallContext context)
+    {
+        var (agentId, thumbprint) = Authenticate(context);
+        await Guard(async () => { await sync.ReportStatusAsync(agentId, thumbprint, request.ToReport(), context.CancellationToken); return 0; });
+        return new SyncStatusAck();
     }
 
     public override async Task<InventoryAck> ReportInventory(ContainerInventory request, ServerCallContext context)
@@ -98,5 +115,6 @@ public sealed class AgentGatewayService(ServerService servers, DockerService doc
         catch (UnauthorizedAgentException) { throw new RpcException(new Status(StatusCode.PermissionDenied, "Agente não autorizado.")); }
         catch (DomainException ex) { throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message)); }
         catch (ConflictException ex) { throw new RpcException(new Status(StatusCode.FailedPrecondition, ex.Message)); }
+        catch (NotFoundException ex) { throw new RpcException(new Status(StatusCode.NotFound, ex.Message)); }
     }
 }

@@ -97,6 +97,18 @@ No Linux, o SQL Server grava os backups como usuário `mssql` com permissão 640
 
 Exemplo no Windows com SQL Server Express local: `--Agent:SqlServer:ConnectionString="Server=.\SQLEXPRESS;Integrated Security=True;TrustServerCertificate=True" --Agent:SqlServer:BackupDirectory=C:\BIM\Backups --Agent:SqlServer:TransferDirectory=D:\BIM\Transfer`.
 
+### Sincronização (sprint 5)
+
+Na tela **Sincronização** (permissão `sync.manage`) cadastre um grupo: primário, bancos em recuperação FULL e um secundário com a **pasta de entrega**, que é a pasta de entrada do secundário como o primário a enxerga (ex.: `\\SQL-02\bim-inbox`). O primário faz um backup completo novo, envia os backups com SHA-256 conferido e o secundário restaura com `NORECOVERY` na ordem dos LSNs. Tudo continua funcionando com o BIM fora do ar.
+
+| Opção do agente (secundário) | Padrão | Uso |
+| --- | --- | --- |
+| `Agent:SqlServer:InboxDirectory` | (vazio, não restaura) | Pasta de entrada como o SQL Server do secundário a vê. |
+| `Agent:SqlServer:LocalInboxDirectory` | igual a `InboxDirectory` | A mesma pasta vista pelo agente (SQL Server em container). |
+| `Agent:SqlServer:SyncIntervalSeconds` | `10` | Ciclo de envio (primário) e restauração (secundário). |
+
+O secundário nunca restaura por cima de um banco `ONLINE`.
+
 ## Executar com Docker Compose (BIM-01)
 
 ```bash

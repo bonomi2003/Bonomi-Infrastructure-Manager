@@ -588,3 +588,99 @@ Os tokens bearer do Identity são protegidos pelo Data Protection do ASP.NET Cor
 | Correções | sessão sobrevivendo a restart (14.8); `libgssapi-krb5-2` na imagem da API (o Npgsql registrava erro ao sondar GSSAPI) |
 | Observação | bancos criados no SQL Server Express nascem com `AUTO_CLOSE` ligado; com o banco fechado, o log em uso não é informado (fica em branco). Sinalizar `AUTO_CLOSE` como alerta é candidato a sprint futuro |
 | Pendências | diferencial/mensal (RF065), política editável na tela (RF063/RF067), S3 (RF071), retenção (RF072), consultas pesadas, bloqueios e deadlocks (RF056, RF057) |
+
+## 15. Sprint 5 — Sincronização: inicialização, restore contínuo, atraso, pausa e retomada
+
+Escopo: RF079–RF092, RF094–RF098 e os cenários CT006–CT010 e CT012 (critério de pronto do sprint, seção 9). Ficam para depois: reconstrução de réplica pela tela (RF093, sprint 6 junto com o failback), transporte agente a agente pelo canal mTLS (ver decisão D6), alertas por e-mail/Telegram (sprint 7; aqui o estado vira `Critical`, é auditado e aparece na tela).
+
+### 15.1 Princípio: o caminho de dados não passa pelo BIM
+
+O BIM central só **configura** e **observa**. Backup, envio e restauração acontecem entre os agentes e continuam funcionando com o BIM fora do ar (RF098, CT011). O agente guarda a última configuração recebida em disco; o estado da réplica vem do próprio SQL Server (`msdb.dbo.restorehistory` + `backupset`), então reiniciar o agente não perde nada (CT012).
+
+```mermaid
+flowchart LR
+  subgraph SQL-01 [SQL-01 primário]
+    B[Backup FULL/LOG + manifesto] --> S[Shipper]
+  end
+  subgraph SQL-02 [SQL-02 secundário]
+    I[(Pasta de entrada)] --> R[RestoreWorker]
+    R -->|RESTORE ... NORECOVERY, CHECKSUM| DB2[(Banco RESTORING)]
+  end
+  S -->|cópia .partial → SHA-256 → rename → manifesto| I
+  BIM[BIM Api] -.atribuições.-> SQL-01
+  BIM -.atribuições.-> SQL-02
+  SQL-02 -.estado + histórico.-> BIM
+```
+
+### 15.2 Decisão D6: transporte por pasta de entrega
+
+Cada secundário tem uma **pasta de entrada**. O primário a enxerga como um caminho de rede (compartilhamento SMB/NFS, ex.: `\\SQL-02\bim-inbox`), informado no cadastro do grupo (`ShippingPath`). O transporte agente a agente pelo canal mTLS, previsto no SDD §14.4, fica para um sprint posterior: exige que o agente abra uma porta de escuta e valide certificados entre pares, e a pasta de entrega já cumpre RF085/RF086/RF098 com integridade garantida por hash e por `CHECKSUM`.
+
+Formato da entrega, por banco: `{pasta}/{banco}/{arquivo}` + `{arquivo}.json` (manifesto). A cópia vai para `.partial`, o SHA-256 é conferido no destino, o arquivo é renomeado e só então o manifesto é gravado (gravação atômica). Arquivo sem manifesto é ignorado: ainda está chegando.
+
+Manifesto: banco, tipo, `backup_set_uuid`, `first_lsn`, `last_lsn`, `database_backup_lsn`, fork, início/fim, tamanho e SHA-256.
+
+### 15.3 Modelo
+
+| Entidade | Campos novos | Regra |
+| --- | --- | --- |
+| `ReplicationGroup` (já existia no domínio) | `Databases` (lista de nomes, RF081), `IsPaused` | persistida agora em `replication_groups`; pausar/retomar é idempotente e auditado |
+| `ReplicationMember` | `ShippingPath` (secundário) | RF082: vários secundários por grupo |
+| `ReplicaState` (novo, `replication_states`) | grupo, membro, banco, estado do SQL (`RESTORING`…), `RestoredLsn`, `LastRestoredBackupFinishedAt`, pendências, motivo de bloqueio, `ReportedAt` | um por (membro, banco) |
+| `ReplicationOperation` (novo, `replication_operations`) | grupo, membro, banco, tipo (`Restore`, `Rejected`, `Initialize`), arquivo, LSNs, resultado, mensagem, horário | idempotente por (membro, `backup_set_uuid`, tipo) (CT010) |
+
+Estado de cada réplica: `SynchronizationStateEvaluator` (sprint 1) com os dados do relatório. `SecondaryReachable = false` quando o último relatório tem mais de `3 × intervalo + 30 s` (Disconnected). Estado do grupo = o pior entre as réplicas. Atraso = agora − fim do último backup restaurado (RF089), ponto de recuperação = esse mesmo horário (RF095). Limites padrão: alerta 120 s, crítico 600 s (RF096, configuráveis no cadastro).
+
+### 15.4 Agente: atribuições
+
+`GetSyncAssignments` (gRPC) devolve, para o agente que pergunta, o papel em cada grupo: **primário** (bancos + destinos) ou **secundário** (bancos + pausado). A resposta é gravada em `{StateDirectory}/sync-assignments.json` e usada se o BIM não responder (RF098).
+
+Primário: a cada ciclo, o `Shipper` envia para cada destino os backups verificados do banco desde o completo mais recente que ainda não estejam lá (decide pela existência do manifesto no destino, então é idempotente e retomável, CT006/CT007). Ao criar o grupo, o BIM enfileira um `BackupFull` para cada banco, que vira a base da réplica (RF083).
+
+Secundário (`RestoreWorker`), por banco e por ciclo:
+
+1. Lê os manifestos da pasta de entrada. Confere o SHA-256 (cache por nome+tamanho). Divergência → arquivo movido para `rejected/`, operação `Rejected` reportada (CT008, RF091).
+2. Consulta o SQL Server: banco inexistente → **inicialização**: escolhe o completo mais recente, `RESTORE HEADERONLY` confirma os LSNs do manifesto, `RESTORE FILELISTONLY` dá os nomes lógicos, `RESTORE DATABASE ... WITH NORECOVERY, CHECKSUM, MOVE` para o diretório padrão da instância.
+3. Banco existente e `ONLINE` → **bloqueado**: nunca restaura por cima de banco em uso (RF097). Só segue se o banco estiver `RESTORING`.
+4. `RESTORING` → LSN atual = `last_lsn` do último restore (`restorehistory` → `backupset`). `RestorePlanner.Plan` decide a fila: só logs com `FirstLsn <= atual < LastLsn`, em ordem (RF087/RF088). Lacuna → `Blocked/MissingLog`, nada é aplicado (CT009). Arquivo já aplicado é ignorado (CT010).
+5. Cada log: `RESTORE HEADERONLY` confere LSNs, depois `RESTORE LOG ... WITH NORECOVERY, CHECKSUM`.
+6. Pausado → não aplica nada, só reporta (RF092).
+7. `ReportSyncStatus` com o retrato de cada banco e as últimas restaurações do `restorehistory`. Se o BIM estiver fora, o próximo ciclo manda de novo (o servidor deduplica).
+
+Backups automáticos e manuais pulam bancos que não estão `ONLINE` (o secundário em `RESTORING` não gera backup próprio).
+
+### 15.5 API
+
+| Método | Endpoint | Permissão |
+| --- | --- | --- |
+| GET | `/api/v1/sync-groups` | `servers.read` |
+| GET | `/api/v1/sync-groups/{id}` (réplicas, atraso, ponto de recuperação) | `servers.read` |
+| GET | `/api/v1/sync-groups/{id}/operations?take=` (RF094) | `servers.read` |
+| POST | `/api/v1/sync-groups` | `sync.manage` |
+| POST | `/api/v1/sync-groups/{id}/pause` e `/resume` | `sync.manage` |
+
+Permissão nova `sync.manage`: SuperAdmin, InfrastructureAdmin, DatabaseAdmin. Validações no cadastro (US003): primário e secundários existentes e distintos, bancos existentes no primário em recuperação `FULL`, versão do secundário igual ou maior que a do primário, limites coerentes. Evento novo no hub: `syncChanged(groupId)`.
+
+### 15.6 Estratégia de testes
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | grupo (bancos, pausa, caminhos), avaliação de réplica (desconectada, bloqueada, atraso), operação idempotente |
+| Aplicação | `SyncServiceTests`: cadastro e validações, `BackupFull` inicial enfileirado, atribuições por agente, relatório idempotente (CT010), pausa/retomada auditada |
+| API | REST + gRPC, 403 sem `sync.manage`, migração sem pendência |
+| Agente (sem SQL) | `Shipper`: entrega atômica, retomada após destino indisponível (CT006/CT007); manifesto; cache de atribuições com BIM fora |
+| Agente com SQL Server real | inicialização com `NORECOVERY`, logs em ordem, arquivo corrompido rejeitado (CT008), lacuna bloqueia (CT009), reenvio não duplica (CT010), novo `RestoreWorker` continua do LSN do SQL (CT012), recusa banco `ONLINE` |
+| Ponta a ponta | dois SQL Server reais, pasta de entrega compartilhada, tela Sincronização |
+
+### 15.7 Status do sprint 5
+
+| Item | Situação |
+| --- | --- |
+| Testes de domínio e aplicação | 281 verdes (grupo, réplica, histórico idempotente, SyncService, permissão `sync.manage`) |
+| Testes de API | 57 verdes (REST, gRPC de atribuições e estado, LSN de 25 dígitos, 403, hub, auditoria concorrente em PostgreSQL real) |
+| Testes do agente SQL Server | 39 verdes: inicialização com NORECOVERY, logs em ordem, CT008 (rejeitado e reenviado), CT009 (lacuna bloqueia), CT010 (sem duplicar), CT012 (continua do msdb), RF097 (recusa banco ONLINE), pausa, envio idempotente e retomado (CT006/CT007), atribuições em cache com o BIM fora (CT011) |
+| Testes do frontend | 84 verdes (tela Sincronização) |
+| Ponta a ponta | compose + dois SQL Server 2022 Express + dois agentes por mTLS. Grupo criado pela tela, réplica saudável 12 s depois, atraso de 15–40 s com log a cada 30 s. BIM desligado por 95 s: o primário seguiu com os backups e o secundário restaurou 4 logs; ao voltar, os 11 backups do período chegaram em ordem. Ao final, `RESTORE ... WITH RECOVERY` no secundário mostrou as mesmas 96 linhas do primário |
+| Correções achadas no ponta a ponta | (1) dois agentes se registrando juntos geravam a mesma sequência na auditoria e um recebia HTTP 500: a cauda da cadeia agora é serializada por lock consultivo no PostgreSQL, e o horário entra no hash truncado em microssegundos (senão a cadeia lida do PostgreSQL não conferia); (2) com o BIM fora do ar o agente parava os backups: inventário e resultados agora ficam em fila e são enviados quando ele volta |
+| CI do PR #4 | os testes com SQL Server real falhavam no GitHub (runner não root não lia os backups 640 do usuário mssql); o diretório montado usa setgid. Reproduzido com usuário não root |
+| Pendências | reconstrução de réplica pela tela (RF093, sprint 6), transporte agente a agente por mTLS (D6), alertas externos (sprint 7), retenção da pasta de entrada (RF072) |

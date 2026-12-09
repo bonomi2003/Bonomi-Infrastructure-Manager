@@ -19,7 +19,8 @@ internal sealed class FailoverTestData
         Group = ReplicationGroup.Create(new ReplicationGroupDefinition(
             EnvironmentId: Guid.NewGuid(), Name: "SQL-FIADO-01",
             PrimaryServerId: Sql01, SecondaryServerIds: new[] { Sql02 },
-            SynchronizationIntervalSeconds: 30, Lag: new LagThresholds(60, 120), FailoverMode: mode), Now);
+            SynchronizationIntervalSeconds: 30, Lag: new LagThresholds(60, 120), FailoverMode: mode,
+            Databases: new[] { "FiadoDigital" }, ShippingPaths: new Dictionary<Guid, string> { [Sql02] = @"\\SQL-02\bim-inbox" }), Now);
     }
 
     public Guid SecondaryMemberId => Group.Members.Single(m => m.ServerId == Sql02).Id;

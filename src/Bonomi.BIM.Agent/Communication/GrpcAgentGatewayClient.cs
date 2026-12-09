@@ -27,7 +27,8 @@ public sealed class RestHeartbeatTransport(IBimClient client, AgentIdentity iden
 }
 
 /// <summary>Cliente do AgentGateway: HTTP/2 + TLS com certificado de cliente e CA do servidor fixada (SDD §12.5).</summary>
-public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IAgentGateway, Bonomi.BIM.Agent.SqlServer.ISqlGateway, IDisposable
+public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IAgentGateway, Bonomi.BIM.Agent.SqlServer.ISqlGateway,
+    Bonomi.BIM.Agent.SqlServer.Sync.ISyncGateway, IDisposable
 {
     private readonly GrpcChannel _channel;
     private readonly AgentGateway.AgentGatewayClient _client;
@@ -78,6 +79,13 @@ public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IAgentGateway,
 
     public async Task ReportBackupAsync(BackupReport backup, CancellationToken ct)
         => await _client.ReportBackupAsync(backup.ToMessage(), deadline: DateTime.UtcNow.AddSeconds(30), cancellationToken: ct);
+
+    public async Task<IReadOnlyList<Bonomi.BIM.Contracts.Sync.SyncAssignment>> GetSyncAssignmentsAsync(CancellationToken ct)
+        => (await _client.GetSyncAssignmentsAsync(new SyncAssignmentsRequest(), deadline: DateTime.UtcNow.AddSeconds(15), cancellationToken: ct))
+            .Assignments.Select(a => a.ToAssignment()).ToList();
+
+    public async Task ReportSyncStatusAsync(Bonomi.BIM.Contracts.Sync.SyncStatusReport report, CancellationToken ct)
+        => await _client.ReportSyncStatusAsync(report.ToMessage(), deadline: DateTime.UtcNow.AddSeconds(30), cancellationToken: ct);
 
     /// <summary>Gera nova chave/CSR, pede a renovação autenticado pelo certificado atual e grava o novo certificado.</summary>
     public async Task RenewCertificateAsync(AgentCertificateStore store, CancellationToken ct)

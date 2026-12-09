@@ -1,0 +1,179 @@
+using Bonomi.BIM.Domain;
+using Bonomi.BIM.Domain.Replication;
+
+namespace Bonomi.BIM.UnitTests.Replication;
+
+internal static class SyncData
+{
+    public static readonly DateTimeOffset Now = new(2026, 12, 9, 15, 0, 0, TimeSpan.Zero);
+    public static readonly Guid Sql01 = Guid.Parse("00000000-0000-0000-0000-000000000001");
+    public static readonly Guid Sql02 = Guid.Parse("00000000-0000-0000-0000-000000000002");
+    public static readonly Guid Sql03 = Guid.Parse("00000000-0000-0000-0000-000000000003");
+
+    public static ReplicationGroupDefinition Definition(string[]? databases = null, Dictionary<Guid, string>? secondaries = null)
+        => new(Guid.NewGuid(), "SQL-FIADO-01", Sql01,
+            (secondaries ?? new() { [Sql02] = @"\\SQL-02\bim-inbox" }).Keys.ToArray(),
+            30, new LagThresholds(120, 600), FailoverMode.Manual,
+            databases ?? ["FiadoDigital"],
+            secondaries ?? new() { [Sql02] = @"\\SQL-02\bim-inbox" });
+
+    public static ReplicationGroup Group(string[]? databases = null) => ReplicationGroup.Create(Definition(databases), Now);
+}
+
+[Trait("Req", "RF079")]
+public class ReplicationGroupSyncTests
+{
+    [Fact, Trait("Req", "RF081")]
+    public void Keeps_several_databases_without_duplicates()
+    {
+        var g = SyncData.Group([" FiadoDigital ", "Relatorios", "fiadodigital"]);
+        Assert.Equal(["FiadoDigital", "Relatorios"], g.Databases);
+    }
+
+    [Fact]
+    public void Requires_at_least_one_database()
+        => Assert.Throws<DomainException>(() => SyncData.Group([]));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Rejects_blank_database_names(string name)
+        => Assert.Throws<DomainException>(() => SyncData.Group([name]));
+
+    [Fact, Trait("Req", "RF082")]
+    public void Each_secondary_gets_its_shipping_path()
+    {
+        var g = ReplicationGroup.Create(SyncData.Definition(secondaries: new()
+        {
+            [SyncData.Sql02] = @"\\SQL-02\bim-inbox", [SyncData.Sql03] = "/mnt/sql03-inbox"
+        }), SyncData.Now);
+
+        Assert.Equal(@"\\SQL-02\bim-inbox", g.Members.Single(m => m.ServerId == SyncData.Sql02).ShippingPath);
+        Assert.Equal("/mnt/sql03-inbox", g.Members.Single(m => m.ServerId == SyncData.Sql03).ShippingPath);
+        Assert.Null(g.Members.Single(m => m.Role == MemberRole.Primary).ShippingPath);
+    }
+
+    [Fact]
+    public void Secondary_without_shipping_path_is_rejected()
+        => Assert.Throws<DomainException>(() => ReplicationGroup.Create(SyncData.Definition(secondaries: new() { [SyncData.Sql02] = " " }), SyncData.Now));
+
+    [Fact, Trait("Req", "RF092")]
+    public void Pause_and_resume_are_idempotent()
+    {
+        var g = SyncData.Group();
+        Assert.True(g.Pause(SyncData.Now));
+        Assert.False(g.Pause(SyncData.Now));
+        Assert.True(g.IsPaused);
+        Assert.True(g.Resume(SyncData.Now));
+        Assert.False(g.Resume(SyncData.Now));
+        Assert.False(g.IsPaused);
+    }
+
+    [Fact]
+    public void Finds_member_by_server()
+    {
+        var g = SyncData.Group();
+        Assert.Equal(MemberRole.Primary, g.MemberFor(SyncData.Sql01)!.Role);
+        Assert.Equal(MemberRole.Secondary, g.MemberFor(SyncData.Sql02)!.Role);
+        Assert.Null(g.MemberFor(SyncData.Sql03));
+    }
+}
+
+[Trait("Req", "RF089")]
+public class ReplicaHealthTests
+{
+    private static readonly ReplicationGroup G = SyncData.Group();
+    private static Guid Secondary => G.MemberFor(SyncData.Sql02)!.Id;
+
+    private static ReplicaState Report(DateTimeOffset reportedAt, decimal? lsn = 100, int lagSeconds = 10, int pending = 0, string? block = null, string sqlState = "RESTORING")
+        => ReplicaState.Create(G.Id, Secondary, SyncData.Sql02,
+            new ReplicaReport("FiadoDigital", sqlState, lsn, lsn is null ? null : reportedAt.AddSeconds(-lagSeconds), pending, block, null), reportedAt);
+
+    [Fact]
+    public void Without_report_the_replica_is_initializing()
+        => Assert.Equal(SynchronizationState.Initializing, ReplicaHealth.Evaluate(G, null, SyncData.Now).State);
+
+    [Fact, Trait("Req", "RF083")]
+    public void Before_the_full_restore_it_is_initializing()
+        => Assert.Equal(SynchronizationState.Initializing, ReplicaHealth.Evaluate(G, Report(SyncData.Now, lsn: null), SyncData.Now).State);
+
+    [Fact]
+    public void Recent_restore_is_healthy_with_lag_and_recovery_point()
+    {
+        var s = ReplicaHealth.Evaluate(G, Report(SyncData.Now, lagSeconds: 12), SyncData.Now);
+        Assert.Equal(SynchronizationState.Healthy, s.State);
+        Assert.Equal(12, s.LagSeconds);
+        Assert.Equal(SyncData.Now.AddSeconds(-12), s.RecoveryPoint);
+    }
+
+    [Fact]
+    public void Pending_files_mean_synchronizing()
+        => Assert.Equal(SynchronizationState.Synchronizing, ReplicaHealth.Evaluate(G, Report(SyncData.Now, pending: 3), SyncData.Now).State);
+
+    [Theory, Trait("Req", "RF096")]
+    [InlineData(121, SynchronizationState.Delayed)]
+    [InlineData(601, SynchronizationState.Critical)]
+    public void Lag_above_thresholds(int lag, SynchronizationState expected)
+        => Assert.Equal(expected, ReplicaHealth.Evaluate(G, Report(SyncData.Now, lagSeconds: lag), SyncData.Now).State);
+
+    [Fact, Trait("CT", "CT006")]
+    public void Old_report_means_disconnected()
+        => Assert.Equal(SynchronizationState.Disconnected,
+            ReplicaHealth.Evaluate(G, Report(SyncData.Now.AddSeconds(-(3 * 30 + 31))), SyncData.Now).State);
+
+    [Theory, Trait("CT", "CT009")]
+    [InlineData(ReplicaBlockReasons.MissingLog)]
+    [InlineData(ReplicaBlockReasons.RecoveryForkMismatch)]
+    public void Broken_chain_is_critical(string reason)
+        => Assert.Equal(SynchronizationState.Critical, ReplicaHealth.Evaluate(G, Report(SyncData.Now, block: reason), SyncData.Now).State);
+
+    [Fact, Trait("Req", "RF097")]
+    public void Online_database_on_secondary_is_failed()
+        => Assert.Equal(SynchronizationState.Failed,
+            ReplicaHealth.Evaluate(G, Report(SyncData.Now, block: ReplicaBlockReasons.DatabaseOnline, sqlState: "ONLINE"), SyncData.Now).State);
+
+    [Fact, Trait("Req", "RF092")]
+    public void Paused_group_reports_paused()
+    {
+        var g = SyncData.Group();
+        g.Pause(SyncData.Now);
+        var state = ReplicaState.Create(g.Id, g.MemberFor(SyncData.Sql02)!.Id, SyncData.Sql02,
+            new ReplicaReport("FiadoDigital", "RESTORING", 1, SyncData.Now, 0, null, null), SyncData.Now);
+        Assert.Equal(SynchronizationState.Paused, ReplicaHealth.Evaluate(g, state, SyncData.Now).State);
+    }
+
+    [Fact]
+    public void Group_state_is_the_worst_replica()
+    {
+        Assert.Equal(SynchronizationState.Critical, ReplicaHealth.Worst([SynchronizationState.Healthy, SynchronizationState.Critical, SynchronizationState.Delayed]));
+        Assert.Equal(SynchronizationState.Failed, ReplicaHealth.Worst([SynchronizationState.Critical, SynchronizationState.Failed]));
+        Assert.Equal(SynchronizationState.Delayed, ReplicaHealth.Worst([SynchronizationState.Synchronizing, SynchronizationState.Delayed]));
+        Assert.Equal(SynchronizationState.NotConfigured, ReplicaHealth.Worst([]));
+    }
+
+    [Fact]
+    public void Report_update_keeps_identity_and_clips_text()
+    {
+        var s = Report(SyncData.Now);
+        var id = s.Id;
+        s.Apply(new ReplicaReport("FiadoDigital", "RESTORING", 200, SyncData.Now, 1, null, new string('x', 5000)), SyncData.Now.AddSeconds(5));
+        Assert.Equal(id, s.Id);
+        Assert.Equal(200, s.RestoredLsn);
+        Assert.Equal(1000, s.LastError!.Length);
+        Assert.Equal(SyncData.Now.AddSeconds(5), s.ReportedAt);
+    }
+}
+
+[Trait("Req", "RF094")]
+public class ReplicationOperationTests
+{
+    [Fact, Trait("CT", "CT010")]
+    public void Idempotency_key_uses_backup_set_or_file()
+    {
+        var uuid = Guid.NewGuid();
+        var a = ReplicationOperation.Create(Guid.NewGuid(), Guid.NewGuid(), "FiadoDigital", ReplicationOperationType.Restore, "a.trn", uuid, 1, 2, true, null, SyncData.Now, SyncData.Now);
+        var b = ReplicationOperation.Create(Guid.NewGuid(), Guid.NewGuid(), "FiadoDigital", ReplicationOperationType.Rejected, "b.trn", null, null, null, false, "hash", SyncData.Now, SyncData.Now);
+        Assert.Equal($"Restore:FiadoDigital:{uuid:N}", a.IdempotencyKey);
+        Assert.Equal("Rejected:FiadoDigital:b.trn", b.IdempotencyKey);
+    }
+}

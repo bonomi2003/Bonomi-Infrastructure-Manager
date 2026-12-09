@@ -7,6 +7,7 @@ import { AppShell } from './components/AppShell';
 import { DashboardPage } from './pages/DashboardPage';
 import { ContainersPage } from './pages/ContainersPage';
 import { DatabasesPage } from './pages/DatabasesPage';
+import { SyncPage } from './pages/SyncPage';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
 import { LoginPage } from './pages/LoginPage';
@@ -81,7 +82,12 @@ export default function App() {
           <DatabasesPage loadDatabases={api.listDatabases} loadBackups={api.listBackups} requestBackup={api.requestBackup}
             canRunBackups={user.permissions.includes('backups.run')} realtime={realtime} />
         )}
-        {!['Visão geral', 'Containers', 'Bancos'].includes(page) && (
+        {page === 'Sincronização' && (
+          <SyncPage loadGroups={api.listSyncGroups} loadOperations={api.listSyncOperations} pause={api.pauseSyncGroup}
+            resume={api.resumeSyncGroup} canManage={user.permissions.includes('sync.manage')} loadServers={api.listServers}
+            loadDatabases={api.listDatabases} createGroup={api.createSyncGroup} realtime={realtime} />
+        )}
+        {!['Visão geral', 'Containers', 'Bancos', 'Sincronização'].includes(page) && (
           <Paper sx={{ p: 3 }}>
             <Typography variant="h6" sx={{ fontWeight: 700 }}>{page}</Typography>
             <Typography variant="body2" color="text.secondary">Módulo previsto no plano de sprints (docs/SDD.md §9).</Typography>

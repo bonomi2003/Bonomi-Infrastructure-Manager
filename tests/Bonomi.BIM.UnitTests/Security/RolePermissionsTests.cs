@@ -42,6 +42,16 @@ public class RolePermissionsTests
     public void Manual_backups_are_for_database_and_infrastructure_admins(AccessRole role, bool allowed)
         => Assert.Equal(allowed, RolePermissions.For([role.ToString()]).Contains(Permissions.BackupsRun));
 
+    [Theory, Trait("Req", "RF079")]
+    [InlineData(AccessRole.SuperAdmin, true)]
+    [InlineData(AccessRole.InfrastructureAdmin, true)]
+    [InlineData(AccessRole.DatabaseAdmin, true)]
+    [InlineData(AccessRole.DevOps, false)]
+    [InlineData(AccessRole.Approver, false)]
+    [InlineData(AccessRole.Viewer, false)]
+    public void Sync_groups_are_managed_by_database_and_infrastructure_admins(AccessRole role, bool allowed)
+        => Assert.Equal(allowed, RolePermissions.For([role.ToString()]).Contains(Permissions.SyncManage));
+
     [Fact]
     public void Only_super_admin_manages_users()
     {

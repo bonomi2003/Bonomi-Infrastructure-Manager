@@ -24,7 +24,10 @@ public sealed record AuditEntry(
     {
         var sequence = (previous?.Sequence ?? 0) + 1;
         var prevHash = previous?.Hash ?? GenesisHash;
-        var entry = new AuditEntry(Guid.CreateVersion7(at), sequence, actor, origin, action, target, result, details, at.ToUniversalTime(), prevHash, "");
+        // timestamptz guarda microssegundos: o horário entra no hash já truncado, senão a cadeia não confere depois de lida.
+        var utc = at.ToUniversalTime();
+        utc = utc.AddTicks(-(utc.Ticks % 10));
+        var entry = new AuditEntry(Guid.CreateVersion7(at), sequence, actor, origin, action, target, result, details, utc, prevHash, "");
         return entry with { Hash = entry.ComputeHash() };
     }
 

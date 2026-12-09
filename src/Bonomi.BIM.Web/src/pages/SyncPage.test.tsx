@@ -1,0 +1,139 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { ThemeProvider } from '@mui/material/styles';
+import { act } from 'react';
+import { SyncPage } from './SyncPage';
+import { buildTheme } from '../theme';
+import type { CreateSyncGroup, Database, Replica, ServerSummary, SyncGroup, SyncOperation } from '../api/types';
+import { createFakeRealtime } from '../api/realtime';
+
+const replica = (extra: Partial<Replica> = {}): Replica => ({
+  memberId: 'm2', serverId: 's2', serverName: 'SQL-02', shippingPath: '\\\\SQL-02\\bim-inbox', databaseName: 'FiadoDigital',
+  state: 'Healthy', sqlState: 'RESTORING', lagSeconds: 12, recoveryPoint: '2026-12-09T14:40:30Z', pendingFiles: 0,
+  restoredLsn: '46000000123456700001', blockReason: null, lastError: null, reportedAt: '2026-12-09T14:40:42Z', ...extra,
+});
+
+const group = (extra: Partial<SyncGroup> = {}): SyncGroup => ({
+  id: 'g1', name: 'SQL-FIADO-01', primaryServerId: 's1', primaryServerName: 'SQL-01', databases: ['FiadoDigital'], state: 'Healthy',
+  isPaused: false, synchronizationIntervalSeconds: 30, warningLagSeconds: 120, criticalLagSeconds: 600, maxLagSeconds: 12,
+  lastSuccessfulRestoreAt: '2026-12-09T14:40:30Z', replicas: [replica()], createdAt: '2026-12-09T14:00:00Z', ...extra,
+});
+
+const operations: SyncOperation[] = [
+  { id: 'o1', memberId: 'm2', serverName: 'SQL-02', databaseName: 'FiadoDigital', type: 'Restore', fileName: 'FiadoDigital_LOG_2.trn',
+    firstLsn: '100', lastLsn: '200', succeeded: true, message: null, occurredAt: '2026-12-09T14:40:42Z' },
+  { id: 'o2', memberId: 'm2', serverName: 'SQL-02', databaseName: 'FiadoDigital', type: 'Rejected', fileName: 'FiadoDigital_LOG_1.trn',
+    firstLsn: null, lastLsn: null, succeeded: false, message: 'SHA-256 divergente', occurredAt: '2026-12-09T14:40:12Z' },
+];
+
+const servers: ServerSummary[] = [
+  { id: 's1', name: 'SQL-01', status: 'Online' }, { id: 's2', name: 'SQL-02', status: 'Online' },
+];
+
+const db = (name: string, recoveryModel = 'Full'): Database => ({
+  id: name, serverId: 's1', serverName: 'SQL-01', instanceName: 'MSSQLSERVER', name, version: '16.0', edition: 'Express', isExpress: true,
+  state: 'ONLINE', recoveryModel, dataSizeBytes: 1, logSizeBytes: 1, logUsedBytes: null, activeConnections: 0, expressLimitStatus: 'Ok',
+  expressUsagePercent: 0, backupChain: { state: 'Healthy', recoveryPoint: null, brokenAfterLsn: null, logsSinceFull: 0, lastFullAt: null, lastLogAt: null },
+  reportedAt: '2026-12-09T14:00:00Z',
+});
+
+function renderPage({ groups = [group()], canManage = true }: { groups?: SyncGroup[]; canManage?: boolean } = {}) {
+  const realtime = createFakeRealtime();
+  let current = groups;
+  const loadGroups = vi.fn(() => Promise.resolve(current));
+  const setGroups = (g: SyncGroup[]) => { current = g; };
+  const loadOperations = vi.fn((_: string) => Promise.resolve(operations));
+  const pause = vi.fn((_: string) => { current = [group({ isPaused: true, state: 'Paused' })]; return Promise.resolve(current[0]); });
+  const resume = vi.fn((_: string) => Promise.resolve(group()));
+  const loadServers = vi.fn(() => Promise.resolve(servers));
+  const loadDatabases = vi.fn((_: string) => Promise.resolve([db('FiadoDigital'), db('Relatorios'), db('Simples', 'Simple')]));
+  const createGroup = vi.fn((_: CreateSyncGroup) => Promise.resolve(group()));
+  render(
+    <ThemeProvider theme={buildTheme('dark')}>
+      <SyncPage loadGroups={loadGroups} loadOperations={loadOperations} pause={pause} resume={resume} canManage={canManage}
+        loadServers={loadServers} loadDatabases={loadDatabases} createGroup={createGroup} realtime={realtime} />
+    </ThemeProvider>,
+  );
+  return { realtime, loadGroups, setGroups, loadOperations, pause, resume, createGroup, loadDatabases };
+}
+
+describe('SyncPage', () => {
+  it('mostra o grupo com estado, papéis, atraso, pendências e frequência (seção 7.5)', async () => {
+    renderPage();
+    const card = (await screen.findByText('SQL-FIADO-01')).closest('[data-testid="sync-group"]') as HTMLElement;
+    expect(within(card).getAllByText('Saudável').length).toBeGreaterThan(0);
+    expect(within(card).getByText('SQL-01')).toBeInTheDocument();
+    expect(within(card).getAllByText('SQL-02').length).toBeGreaterThan(0);
+    expect(within(card).getByTestId('kpi-lag')).toHaveTextContent('12 s');
+    expect(within(card).getByTestId('kpi-pending')).toHaveTextContent('0');
+    expect(within(card).getByTestId('kpi-interval')).toHaveTextContent('30 s');
+    const row = within(card).getByRole('row', { name: /FiadoDigital/ });
+    expect(within(row).getByText('RESTORING')).toBeInTheDocument();
+    expect(within(row).getByText('46000000123456700001')).toBeInTheDocument();
+  });
+
+  it('explica o bloqueio de uma réplica crítica (CT009)', async () => {
+    renderPage({ groups: [group({ state: 'Critical', replicas: [replica({ state: 'Critical', blockReason: 'MissingLog', pendingFiles: 3 })] })] });
+    expect(await screen.findByText(/log ausente/i)).toBeInTheDocument();
+    expect(screen.getAllByText('Crítica').length).toBeGreaterThan(0);
+  });
+
+  it('pausa e mostra a opção de retomar (RF092)', async () => {
+    const { pause } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /pausar sql-fiado-01/i }));
+    expect(pause).toHaveBeenCalledWith('g1');
+    expect(await screen.findByRole('button', { name: /retomar sql-fiado-01/i })).toBeInTheDocument();
+  });
+
+  it('esconde as ações para quem não tem sync.manage', async () => {
+    renderPage({ canManage: false });
+    await screen.findByText('SQL-FIADO-01');
+    expect(screen.queryByRole('button', { name: /pausar/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /novo grupo/i })).not.toBeInTheDocument();
+  });
+
+  it('mostra o histórico de operações (RF094)', async () => {
+    const { loadOperations } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /histórico de sql-fiado-01/i }));
+    const table = await screen.findByRole('table', { name: 'operações' });
+    expect(loadOperations).toHaveBeenCalledWith('g1');
+    expect(within(table).getByText('Restauração do log')).toBeInTheDocument();
+    expect(within(table).getByText('Arquivo rejeitado')).toBeInTheDocument();
+    expect(within(table).getByText('SHA-256 divergente')).toBeInTheDocument();
+  });
+
+  it('cadastra um grupo só com bancos FULL do primário (RF079–RF081)', async () => {
+    const { createGroup, loadDatabases } = renderPage({ groups: [] });
+    await userEvent.click(await screen.findByRole('button', { name: /novo grupo/i }));
+    await userEvent.type(screen.getByLabelText(/nome do grupo/i), 'SQL-FIADO-01');
+    await userEvent.selectOptions(screen.getByLabelText(/servidor primário/i), 's1');
+    await waitFor(() => expect(loadDatabases).toHaveBeenCalledWith('s1'));
+    expect(await screen.findByRole('checkbox', { name: 'FiadoDigital' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Simples' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'FiadoDigital' }));
+    await userEvent.selectOptions(screen.getByLabelText(/servidor secundário/i), 's2');
+    await userEvent.type(screen.getByLabelText(/pasta de entrega/i), '/mnt/sql02-inbox');
+    await userEvent.click(screen.getByRole('button', { name: /^criar$/i }));
+
+    expect(createGroup).toHaveBeenCalledWith({
+      name: 'SQL-FIADO-01', primaryServerId: 's1', databases: ['FiadoDigital'],
+      secondaries: [{ serverId: 's2', shippingPath: '/mnt/sql02-inbox' }],
+      synchronizationIntervalSeconds: 30, warningLagSeconds: 120, criticalLagSeconds: 600,
+    });
+  });
+
+  it('atualiza ao receber syncChanged (RF010)', async () => {
+    const { realtime, loadGroups, setGroups } = renderPage();
+    await screen.findByText('SQL-FIADO-01');
+    setGroups([group({ maxLagSeconds: 45, replicas: [replica({ lagSeconds: 45 })] })]);
+    act(() => realtime.emit('syncChanged', 'g1'));
+    await waitFor(() => expect(screen.getByTestId('kpi-lag')).toHaveTextContent('45 s'));
+    expect(loadGroups).toHaveBeenCalledTimes(2);
+  });
+
+  it('sem grupos, convida a cadastrar', async () => {
+    renderPage({ groups: [] });
+    expect(await screen.findByText(/nenhum grupo de sincronização/i)).toBeInTheDocument();
+  });
+});

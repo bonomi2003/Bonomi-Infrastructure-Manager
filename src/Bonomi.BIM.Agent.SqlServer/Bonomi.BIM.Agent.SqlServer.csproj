@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Bonomi.BIM.Contracts\Bonomi.BIM.Contracts.csproj" />
+    <ProjectReference Include="..\Bonomi.BIM.Domain\Bonomi.BIM.Domain.csproj" />
   </ItemGroup>
 
 </Project>

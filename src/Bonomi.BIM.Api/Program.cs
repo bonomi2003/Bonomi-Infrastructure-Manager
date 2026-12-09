@@ -78,6 +78,7 @@ v1.MapAgentEndpoints();
 v1.MapDashboardEndpoints();
 v1.MapDockerEndpoints();
 v1.MapDatabaseEndpoints();
+v1.MapSyncEndpoints();
 app.MapHub<DashboardHub>(DashboardHub.Path);
 app.MapAgentGateway();
 

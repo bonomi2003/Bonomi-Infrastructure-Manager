@@ -21,6 +21,41 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<AgentCommand> AgentCommands => Set<AgentCommand>();
     public DbSet<SqlDatabase> SqlDatabases => Set<SqlDatabase>();
     public DbSet<BackupRecord> BackupFiles => Set<BackupRecord>();
+    public DbSet<ReplicationGroup> ReplicationGroups => Set<ReplicationGroup>();
+    public DbSet<ReplicaState> ReplicaStates => Set<ReplicaState>();
+    public DbSet<ReplicationOperation> ReplicationOperations => Set<ReplicationOperation>();
+
+    /// <summary>Chave do lock consultivo que serializa a cauda da cadeia de auditoria no PostgreSQL.</summary>
+    public const long AuditChainLockKey = 0x42494D_0001;
+
+    /// <summary>
+    /// Auditoria encadeada sob concorrência (RNF012): no PostgreSQL, os registros novos são reencadeados sobre o último
+    /// registro já gravado dentro de uma transação com lock consultivo. Sem isso, duas requisições simultâneas
+    /// calculavam a mesma sequência e uma delas falhava com violação de unicidade.
+    /// </summary>
+    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        var pending = ChangeTracker.Entries<AuditEntry>().Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity).OrderBy(a => a.Sequence).ToList();
+        if (pending.Count == 0 || !Database.IsNpgsql()) return await base.SaveChangesAsync(cancellationToken);
+
+        var owns = Database.CurrentTransaction is null;
+        await using var tx = owns ? await Database.BeginTransactionAsync(cancellationToken) : null;
+        await Database.ExecuteSqlRawAsync($"SELECT pg_advisory_xact_lock({AuditChainLockKey})", cancellationToken);
+
+        var previous = await AuditLogs.AsNoTracking().OrderByDescending(a => a.Sequence).FirstOrDefaultAsync(cancellationToken);
+        foreach (var e in pending)
+        {
+            Entry(e).State = EntityState.Detached;
+            var rechained = AuditEntry.Create(previous, e.Actor, e.Origin, e.Action, e.Target, e.Result, e.Details, e.At);
+            AuditLogs.Add(rechained);
+            previous = rechained;
+        }
+
+        var count = await base.SaveChangesAsync(cancellationToken);
+        if (tx is not null) await tx.CommitAsync(cancellationToken);
+        return count;
+    }
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -130,6 +165,55 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Ignore(x => x.Duration);
             e.HasIndex(x => new { x.DatabaseId, x.RecordedAt });
             e.HasIndex(x => new { x.DatabaseId, x.BackupSetUuid });
+        });
+
+        b.Entity<ReplicationGroup>(e =>
+        {
+            e.ToTable("replication_groups");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
+            e.Property(x => x.FailoverMode).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Databases);
+            e.Ignore(x => x.Lag);
+            e.OwnsMany(x => x.Members, m =>
+            {
+                m.ToTable("replication_members");
+                m.WithOwner().HasForeignKey("GroupId");
+                m.HasKey(x => x.Id);
+                m.Property(x => x.Id).ValueGeneratedNever();
+                m.Property(x => x.Role).HasConversion<string>().HasMaxLength(20);
+                m.Property(x => x.ShippingPath).HasMaxLength(ReplicationGroup.MaxPathLength);
+                m.HasIndex(x => x.ServerId);
+            });
+            e.Navigation(x => x.Members).HasField("_members").UsePropertyAccessMode(PropertyAccessMode.Field);
+        });
+
+        b.Entity<ReplicaState>(e =>
+        {
+            e.ToTable("replication_states");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DatabaseName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.SqlState).HasMaxLength(30);
+            e.Property(x => x.RestoredLsn).HasPrecision(25, 0);
+            e.Property(x => x.BlockReason).HasMaxLength(50);
+            e.Property(x => x.LastError).HasMaxLength(1000);
+            e.HasIndex(x => new { x.GroupId, x.MemberId, x.DatabaseName }).IsUnique();
+        });
+
+        b.Entity<ReplicationOperation>(e =>
+        {
+            e.ToTable("replication_operations");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DatabaseName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.Type).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.FileName).HasMaxLength(260);
+            e.Property(x => x.FirstLsn).HasPrecision(25, 0);
+            e.Property(x => x.LastLsn).HasPrecision(25, 0);
+            e.Property(x => x.Message).HasMaxLength(1000);
+            e.Property(x => x.IdempotencyKey).HasMaxLength(450).IsRequired();
+            e.HasIndex(x => new { x.MemberId, x.IdempotencyKey }).IsUnique();
+            e.HasIndex(x => new { x.GroupId, x.OccurredAt });
         });
 
         b.Entity<AuditEntry>(e =>
