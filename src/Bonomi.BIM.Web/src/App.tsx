@@ -8,7 +8,10 @@ import { createApiClient } from './api/client';
 
 const api = createApiClient({
   baseUrl: import.meta.env.VITE_API_BASE_URL ?? '',
-  apiKey: localStorage.getItem('bim.apiKey') ?? import.meta.env.VITE_ADMIN_API_KEY ?? '',
+  // Em desenvolvimento, usa a mesma chave padrão de appsettings.Development.json da API.
+  apiKey: localStorage.getItem('bim.apiKey')
+    ?? import.meta.env.VITE_ADMIN_API_KEY
+    ?? (import.meta.env.DEV ? 'dev-admin-key' : ''),
 });
 
 export default function App() {
