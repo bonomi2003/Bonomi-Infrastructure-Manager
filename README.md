@@ -93,6 +93,8 @@ Com `Agent:SqlServer:ConnectionString` o agente monitora os bancos e faz backups
 | `Agent:SqlServer:MonitorIntervalSeconds` | `60` | Intervalo do inventário de bancos. |
 | `Agent:SqlServer:Databases` | todos os bancos de usuário | Lista de bancos a proteger. |
 
+No Linux, o SQL Server grava os backups como usuário `mssql` com permissão 640. Para o agente ler os arquivos (SHA-256 e cópia), rode-o como root ou dê ao diretório de backup o grupo do agente com o bit setgid (`chgrp bim /var/opt/bim-backups && chmod 2770 /var/opt/bim-backups`): os arquivos novos herdam o grupo.
+
 Exemplo no Windows com SQL Server Express local: `--Agent:SqlServer:ConnectionString="Server=.\SQLEXPRESS;Integrated Security=True;TrustServerCertificate=True" --Agent:SqlServer:BackupDirectory=C:\BIM\Backups --Agent:SqlServer:TransferDirectory=D:\BIM\Transfer`.
 
 ## Executar com Docker Compose (BIM-01)

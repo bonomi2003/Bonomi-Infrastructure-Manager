@@ -18,8 +18,11 @@ public sealed class SqlServerFixture : IAsyncLifetime
     public async Task InitializeAsync()
     {
         Directory.CreateDirectory(LocalBackupDirectory);
+        // O SQL Server do container roda como mssql (uid 10001) e cria os backups com modo 640. Com o bit setgid no diretório,
+        // arquivos e subpastas herdam o grupo de quem roda os testes, que assim consegue ler (no CI o runner não é root).
+        // É a mesma configuração recomendada para o agente no Linux (README, "SQL Server e backups").
         if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(LocalBackupDirectory, (UnixFileMode)0b111_111_111); // o SQL Server roda como usuário mssql
+            File.SetUnixFileMode(LocalBackupDirectory, (UnixFileMode)0b111_111_111 | UnixFileMode.SetGroup);
         _container = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2022-latest")
             .WithEnvironment("MSSQL_PID", "Express")
             .WithBindMount(LocalBackupDirectory, ServerBackupDirectory)
