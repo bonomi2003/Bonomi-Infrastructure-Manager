@@ -59,8 +59,10 @@ Cadastrar um servidor e registrar um agente (PowerShell):
 ```powershell
 $t = (Invoke-RestMethod -Method Post http://localhost:8080/api/v1/auth/login -ContentType "application/json" -Body '{"email":"admin@bim.local","password":"Admin@Bim-2026"}').accessToken
 $r = Invoke-RestMethod -Method Post http://localhost:8080/api/v1/servers -Headers @{Authorization="Bearer $t"} -ContentType "application/json" -Body '{"name":"NOTEBOOK","privateIp":"10.0.0.1","environmentId":"00000000-0000-0000-0000-0000000000aa"}'
-dotnet run --project src/Bonomi.BIM.Agent -- --Agent:ServerId=$($r.server.id) --Agent:EnrollmentToken=$($r.enrollmentToken) --Agent:StateDirectory=.agent-state
+dotnet run --project src/Bonomi.BIM.Agent -- --Agent:ServerId=$($r.server.id) --Agent:EnrollmentToken=$($r.enrollmentToken) --Agent:StateDirectory=.agent-state --Agent:GrpcUrl=https://localhost:8443
 ```
+
+Com `Agent:GrpcUrl`, o agente gera a própria chave, recebe um certificado da CA interna no registro e envia os heartbeats pelo canal gRPC com mTLS (porta 8443). Sem ele, usa o heartbeat REST.
 
 ## Executar com Docker Compose (BIM-01)
 
@@ -68,6 +70,7 @@ dotnet run --project src/Bonomi.BIM.Agent -- --Agent:ServerId=$($r.server.id) --
 cp deploy/.env.example deploy/.env   # troque as senhas
 docker compose -f deploy/docker-compose.yml up -d --build
 # API: http://localhost:8080   Web: http://localhost:8081   OpenAPI: http://localhost:8080/openapi/v1.json
+# Gateway gRPC mTLS dos agentes: https://<BIM_GATEWAY_NAMES>:8443 (CA persistida no volume bimca)
 ```
 
 ## Migrações (PostgreSQL)
@@ -83,4 +86,4 @@ dotnet ef migrations add <Nome> -p src/Bonomi.BIM.Infrastructure -s src/Bonomi.B
 - Usuários: ASP.NET Core Identity (`/api/v1/auth/login`), perfis da seção 17 e permissões por perfil (SDD §12).
 - MFA (TOTP) obrigatória para SuperAdmin, InfrastructureAdmin, DatabaseAdmin e Approver (`Security__RequireMfaForAdmins`).
 - O primeiro SuperAdmin vem de `Bootstrap__AdminEmail` / `Bootstrap__AdminPassword`; novos usuários são criados em `POST /api/v1/users`.
-- Agentes usam identidade própria (`Authorization: Bearer <credencial>`) obtida com token de instalação de uso único. gRPC mTLS chega no próximo PR do sprint 2.
+- Agentes: token de instalação de uso único → identidade própria + certificado de cliente emitido pela CA interna a partir de CSR (a chave nunca sai do servidor). Heartbeat por gRPC com mTLS na porta 8443; certificado de 30 dias com renovação automática; revogação imediata.

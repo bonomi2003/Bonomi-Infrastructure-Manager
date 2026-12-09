@@ -1,0 +1,47 @@
+syntax = "proto3";
+
+// Canal dos agentes com o BIM central (SDD §12.5). Transporte: HTTP/2 + TLS com certificado de cliente (mTLS).
+package bonomi.bim.agents.v1;
+
+option csharp_namespace = "Bonomi.BIM.Contracts.Grpc";
+
+import "google/protobuf/timestamp.proto";
+
+service AgentGateway {
+  // Heartbeat + métricas. A identidade do agente vem do certificado de cliente.
+  rpc Heartbeat (HeartbeatMessage) returns (HeartbeatAck);
+  // Rotação do certificado, autenticada pelo certificado vigente.
+  rpc RenewCertificate (RenewCertificateRequest) returns (RenewCertificateResponse);
+}
+
+message MetricsMessage {
+  double cpu_percent = 1;
+  double memory_percent = 2;
+  double disk_percent = 3;
+  int64 network_in_bytes_per_sec = 4;
+  int64 network_out_bytes_per_sec = 5;
+  google.protobuf.Timestamp collected_at = 6;
+}
+
+message HeartbeatMessage {
+  optional string operating_system = 1;
+  optional int32 cpu_count = 2;
+  optional int64 memory_bytes = 3;
+  optional int64 storage_bytes = 4;
+  optional string agent_version = 5;
+  MetricsMessage metrics = 6;
+}
+
+message HeartbeatAck {
+  google.protobuf.Timestamp received_at = 1;
+  int32 pending_commands = 2;
+}
+
+message RenewCertificateRequest {
+  string csr_pem = 1;
+}
+
+message RenewCertificateResponse {
+  string certificate_pem = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}

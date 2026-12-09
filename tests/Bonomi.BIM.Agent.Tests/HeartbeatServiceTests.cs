@@ -36,15 +36,16 @@ public sealed class HeartbeatServiceTests : IDisposable
     {
         var client = new FakeClient { Online = false };
         using var queue = new SqliteLocalQueue(_path);
-        var svc = new HeartbeatSender(client, new FixedCollector(), queue, "1.0.0");
+        var svc = new HeartbeatSender(new FixedCollector(), queue, "1.0.0");
+        var transport = new RestHeartbeatTransport(client, Identity);
 
-        await svc.SendOnceAsync(Identity, default);
-        await svc.SendOnceAsync(Identity, default);
+        await svc.SendOnceAsync(transport, default);
+        await svc.SendOnceAsync(transport, default);
         Assert.Equal(2, await queue.CountAsync(default));
         Assert.Empty(client.Sent);
 
         client.Online = true;
-        await svc.SendOnceAsync(Identity, default);
+        await svc.SendOnceAsync(transport, default);
 
         Assert.Equal(0, await queue.CountAsync(default));
         Assert.Equal(new double[] { 1, 2, 3 }, client.Sent.Select(h => h.Metrics!.CpuPercent));

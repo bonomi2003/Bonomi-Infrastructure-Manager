@@ -1,5 +1,6 @@
 using Bonomi.BIM.Api;
 using Bonomi.BIM.Api.Endpoints;
+using Bonomi.BIM.Api.Grpc;
 using Bonomi.BIM.Api.Security;
 using Bonomi.BIM.Infrastructure;
 using Bonomi.BIM.Infrastructure.Identity;
@@ -10,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddBimInfrastructure(builder.Configuration);
+builder.AddAgentGateway();
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<BimExceptionHandler>();
 builder.Services.AddOpenApi();
@@ -51,6 +53,7 @@ v1.MapAuditEndpoints();
 v1.MapServerEndpoints();
 v1.MapAgentEndpoints();
 v1.MapDashboardEndpoints();
+app.MapAgentGateway();
 
 using (var scope = app.Services.CreateScope())
 {

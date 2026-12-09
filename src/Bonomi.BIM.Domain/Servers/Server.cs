@@ -62,18 +62,21 @@ public sealed class Server
     }
 
     /// <summary>Troca o token temporário por uma identidade exclusiva de agente. Retorna a credencial (exibida uma única vez).</summary>
-    public string EnrollAgent(string enrollmentToken, string agentVersion, DateTimeOffset now)
+    public string EnrollAgent(string enrollmentToken, string agentVersion, DateTimeOffset now, Guid? agentId = null)
     {
-        if (EnrollmentToken is null || !EnrollmentToken.IsValid(enrollmentToken, now))
+        if (!CanEnroll(enrollmentToken, now))
             throw new DomainException("Token de instalação inválido, expirado ou já utilizado.");
 
         Agent?.Revoke("Substituído por novo registro.", now);
-        var (agent, credential) = ServerAgent.Create(agentVersion, now);
+        var (agent, credential) = ServerAgent.Create(agentVersion, now, agentId);
         Agent = agent;
-        EnrollmentToken = EnrollmentToken.MarkUsed(now);
+        EnrollmentToken = EnrollmentToken!.MarkUsed(now);
         UpdatedAt = now;
         return credential;
     }
+
+    public bool CanEnroll(string enrollmentToken, DateTimeOffset now)
+        => EnrollmentToken is not null && EnrollmentToken.IsValid(enrollmentToken, now);
 
     public void RecordHeartbeat(Heartbeat hb, DateTimeOffset now)
     {
@@ -86,6 +89,16 @@ public sealed class Server
         StorageBytes = hb.StorageBytes ?? StorageBytes;
         if (!string.IsNullOrWhiteSpace(hb.AgentVersion)) Agent.UpdateVersion(hb.AgentVersion);
         LastHeartbeatAt = now;
+        UpdatedAt = now;
+    }
+
+    /// <summary>Vincula (ou rotaciona) o certificado mTLS do agente.</summary>
+    public void BindAgentCertificate(string thumbprint, DateTimeOffset expiresAt, DateTimeOffset now)
+    {
+        if (Agent is null) throw new DomainException("Servidor sem agente registrado.");
+        if (Agent.IsRevoked) throw new DomainException("Agente revogado.");
+        if (string.IsNullOrWhiteSpace(thumbprint)) throw new DomainException("Thumbprint inválido.");
+        Agent.BindCertificate(thumbprint, expiresAt);
         UpdatedAt = now;
     }
 

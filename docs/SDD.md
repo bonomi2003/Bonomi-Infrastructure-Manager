@@ -369,6 +369,28 @@ Autorização por permissão, derivada do perfil (`RolePermissions`, função pu
 - `MetricsPayload.CollectedAt`: a amostra guarda o horário de coleta do agente (aceito se estiver entre 24 h atrás e 1 min à frente do relógio do BIM; senão, usa o horário de recebimento). Corrige a pendência do incremento 1 para heartbeats reenviados da fila local.
 - Coleta de CPU e memória no Windows via `GetSystemTimes` e `GlobalMemoryStatusEx` (cálculo isolado em função pura testada).
 
-### 12.5 Próximo PR do sprint 2
+### 12.5 Canal gRPC com mTLS para agentes (RF025, RF033, Diretrizes da seção 17)
 
-Canal gRPC com mTLS para agentes: CA interna do BIM, certificado individual emitido no enroll (CSR), rotação e revogação por thumbprint.
+```mermaid
+sequenceDiagram
+  participant A as Agente
+  participant API as BIM Api (REST :8080)
+  participant G as AgentGateway gRPC (:8443 mTLS)
+  A->>A: gera chave ECDSA P-256 + CSR (CN = servidor)
+  A->>API: POST /agents/enroll (token de uso único + CSR)
+  API->>API: CA interna assina certificado (CN = agentId, EKU clientAuth, 30 dias)
+  API-->>A: agentId, certificado, CA raiz
+  A->>G: Heartbeat (TLS 1.3, certificado do cliente)
+  G->>G: valida cadeia na CA interna + thumbprint ativo do agente
+  A->>G: RenewCertificate (CSR) antes de expirar
+```
+
+| Item | Decisão |
+| --- | --- |
+| CA interna | `AgentCertificateAuthority`; chave ECDSA P-384; persistida em `AgentGateway:CaPath` (PFX protegido por senha). Sem caminho configurado (dev/teste), CA efêmera em memória. |
+| Certificado do agente | Emitido a partir de CSR; a chave privada nunca sai do servidor monitorado. CN = `agentId`, EKU `clientAuth`, validade de 30 dias. |
+| Vínculo | `ServerAgent.CertificateThumbprint` (SHA-256) e `CertificateExpiresAt`. Só o thumbprint vigente é aceito: certificado antigo após rotação e qualquer certificado de agente revogado são recusados (CT022). |
+| Rotação | `RenewCertificate` autenticado pelo certificado atual; o agente renova quando faltam menos de 7 dias. |
+| Endpoint | Porta dedicada (`AgentGateway:Port`, padrão 8443), somente HTTP/2 + TLS, `ClientCertificateMode.RequireCertificate`; o serviço gRPC só responde nessa porta. |
+| Certificado do servidor | `AgentGateway:ServerCertificatePath` ou, se ausente, emitido pela CA interna para `AgentGateway:ServerNames`. O agente confia apenas na CA recebida no registro (pinning). |
+| Compatibilidade | O heartbeat REST continua para agentes registrados sem CSR e será removido no sprint 3. |

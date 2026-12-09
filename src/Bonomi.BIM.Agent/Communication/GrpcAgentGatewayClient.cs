@@ -1,0 +1,61 @@
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
+using Bonomi.BIM.Contracts.Agents;
+using Bonomi.BIM.Contracts.Grpc;
+using Grpc.Net.Client;
+
+namespace Bonomi.BIM.Agent.Communication;
+
+/// <summary>Transporte de heartbeat do agente.</summary>
+public interface IHeartbeatTransport
+{
+    Task SendAsync(HeartbeatRequest request, CancellationToken ct);
+}
+
+/// <summary>Heartbeat via REST com credencial bearer (agentes registrados sem certificado).</summary>
+public sealed class RestHeartbeatTransport(IBimClient client, AgentIdentity identity) : IHeartbeatTransport
+{
+    public Task SendAsync(HeartbeatRequest request, CancellationToken ct) => client.SendHeartbeatAsync(identity, request, ct);
+}
+
+/// <summary>Cliente do AgentGateway: HTTP/2 + TLS com certificado de cliente e CA do servidor fixada (SDD §12.5).</summary>
+public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IDisposable
+{
+    private readonly GrpcChannel _channel;
+    private readonly AgentGateway.AgentGatewayClient _client;
+    private readonly X509Certificate2 _clientCertificate;
+    private readonly X509Certificate2 _ca;
+
+    public GrpcAgentGatewayClient(string gatewayUrl, AgentCertificateStore store)
+    {
+        _clientCertificate = store.LoadClientCertificate();
+        _ca = store.LoadCaCertificate();
+        var handler = new SocketsHttpHandler { EnableMultipleHttp2Connections = true };
+        handler.SslOptions.ClientCertificates = new X509CertificateCollection { _clientCertificate };
+        handler.SslOptions.RemoteCertificateValidationCallback = (_, cert, _, errors) =>
+            (errors & SslPolicyErrors.RemoteCertificateNameMismatch) == 0
+            && (errors & SslPolicyErrors.RemoteCertificateNotAvailable) == 0
+            && cert is X509Certificate2 server
+            && AgentCertificateStore.IsIssuedBy(server, _ca);
+        _channel = GrpcChannel.ForAddress(gatewayUrl, new GrpcChannelOptions { HttpHandler = handler, DisposeHttpClient = true });
+        _client = new AgentGateway.AgentGatewayClient(_channel);
+    }
+
+    public async Task SendAsync(HeartbeatRequest request, CancellationToken ct)
+        => await _client.HeartbeatAsync(request.ToMessage(), deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: ct);
+
+    /// <summary>Gera nova chave/CSR, pede a renovação autenticado pelo certificado atual e grava o novo certificado.</summary>
+    public async Task RenewCertificateAsync(AgentCertificateStore store, CancellationToken ct)
+    {
+        var csr = store.CreatePendingCsr(Environment.MachineName);
+        var resp = await _client.RenewCertificateAsync(new RenewCertificateRequest { CsrPem = csr }, cancellationToken: ct);
+        store.CompletePending(resp.CertificatePem, _ca.ExportCertificatePem());
+    }
+
+    public void Dispose()
+    {
+        _channel.Dispose();
+        _clientCertificate.Dispose();
+        _ca.Dispose();
+    }
+}

@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bonomi.BIM.Api\Bonomi.BIM.Api.csproj" />
     <ProjectReference Include="..\..\src\Bonomi.BIM.Contracts\Bonomi.BIM.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Bonomi.BIM.Agent\Bonomi.BIM.Agent.csproj" />
   </ItemGroup>
 
 </Project>

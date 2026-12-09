@@ -18,9 +18,10 @@ builder.Services.AddSingleton<IMetricsCollector, SystemMetricsCollector>();
 builder.Services.AddSingleton<ILocalQueue>(sp =>
     new SqliteLocalQueue(Path.Combine(sp.GetRequiredService<IOptions<AgentOptions>>().Value.StateDirectory, "queue.db")));
 builder.Services.AddSingleton(sp => new AgentIdentityStore(sp.GetRequiredService<IOptions<AgentOptions>>().Value.StateDirectory));
+builder.Services.AddSingleton(sp => new AgentCertificateStore(
+    Path.Combine(sp.GetRequiredService<IOptions<AgentOptions>>().Value.StateDirectory, "certs")));
 builder.Services.AddSingleton(sp => new HeartbeatSender(
-    sp.GetRequiredService<IBimClient>(), sp.GetRequiredService<IMetricsCollector>(),
-    sp.GetRequiredService<ILocalQueue>(), AgentWorker.Version));
+    sp.GetRequiredService<IMetricsCollector>(), sp.GetRequiredService<ILocalQueue>(), AgentWorker.Version));
 builder.Services.AddHostedService<AgentWorker>();
 
 builder.Build().Run();

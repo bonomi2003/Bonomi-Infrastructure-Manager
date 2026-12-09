@@ -12,13 +12,17 @@ public sealed class ServerAgent
     public DateTimeOffset? RevokedAt { get; private set; }
     public string? RevocationReason { get; private set; }
     public bool IsRevoked => RevokedAt is not null;
+    public string? CertificateThumbprint { get; private set; }
+    public DateTimeOffset? CertificateExpiresAt { get; private set; }
 
-    internal static (ServerAgent Agent, string Credential) Create(string version, DateTimeOffset now)
+    public static readonly TimeSpan RenewalWindow = TimeSpan.FromDays(7);
+
+    internal static (ServerAgent Agent, string Credential) Create(string version, DateTimeOffset now, Guid? id = null)
     {
         var credential = Hashing.NewSecret(48);
         return (new ServerAgent
         {
-            Id = Guid.CreateVersion7(now),
+            Id = id ?? Guid.CreateVersion7(now),
             CredentialHash = Hashing.Sha256Hex(credential),
             Version = version,
             EnrolledAt = now
@@ -28,6 +32,22 @@ public sealed class ServerAgent
     public bool VerifyCredential(string credential)
         => !IsRevoked && !string.IsNullOrEmpty(credential)
            && Hashing.FixedTimeEquals(CredentialHash, Hashing.Sha256Hex(credential));
+
+    /// <summary>Somente o certificado vigente (último vinculado), não expirado, de agente não revogado (RF025, CT022).</summary>
+    public bool AcceptsCertificate(string thumbprint, DateTimeOffset now)
+        => !IsRevoked
+           && CertificateThumbprint is not null
+           && string.Equals(CertificateThumbprint, thumbprint, StringComparison.OrdinalIgnoreCase)
+           && now <= CertificateExpiresAt;
+
+    public bool CertificateNeedsRenewal(DateTimeOffset now)
+        => CertificateExpiresAt is null || CertificateExpiresAt.Value - now < RenewalWindow;
+
+    internal void BindCertificate(string thumbprint, DateTimeOffset expiresAt)
+    {
+        CertificateThumbprint = thumbprint.ToUpperInvariant();
+        CertificateExpiresAt = expiresAt;
+    }
 
     public bool IsOutdated(Version latest)
         => System.Version.TryParse(Version, out var current) && current < latest;
