@@ -1,3 +1,4 @@
+using Bonomi.BIM.Agent.SqlServer.Sync;
 using Bonomi.BIM.Agent.Commands;
 using Bonomi.BIM.Agent.Communication;
 using Bonomi.BIM.Agent.Docker;
@@ -48,10 +49,11 @@ public sealed class AgentWorker(
             var engine = CreateDockerEngine(o.Docker);
             var handlers = new List<IAgentCommandHandler>();
             if (engine is not null) handlers.AddRange(ContainerCommandHandler.All(engine, o.Docker.AllowOperations));
-            if (CreateSqlServer(o.SqlServer) is var (sqlLoopInstance, coordinator) && sqlLoopInstance is not null)
+            if (CreateSqlServer(o.SqlServer) is var (sqlLoopInstance, coordinator, syncLoop) && sqlLoopInstance is not null)
             {
                 handlers.AddRange(SqlBackupCommandHandler.All(coordinator!, () => _gateway));
-                sqlLoop = RunSqlLoopAsync(sqlLoopInstance, ct);
+                sqlLoop = Task.WhenAll(RunSqlLoopAsync(sqlLoopInstance, ct),
+                    RunSyncLoopAsync(syncLoop!, TimeSpan.FromSeconds(Math.Max(5, o.SqlServer.SyncIntervalSeconds)), ct));
             }
             cycle = new AgentCycle(engine, new CommandDispatcher(handlers, () => DateTimeOffset.UtcNow), () => DateTimeOffset.UtcNow,
                 TimeSpan.FromSeconds(Math.Max(5, o.Docker.InventoryIntervalSeconds)));
@@ -105,13 +107,13 @@ public sealed class AgentWorker(
     }
 
     /// <summary>Módulo SQL Server (SDD §14): só com Agent:SqlServer:ConnectionString e BackupDirectory.</summary>
-    private (SqlServerAgentLoop? Loop, SqlBackupCoordinator? Coordinator) CreateSqlServer(SqlServerAgentOptions s)
+    private (SqlServerAgentLoop? Loop, SqlBackupCoordinator? Coordinator, SyncAgentLoop? Sync) CreateSqlServer(SqlServerAgentOptions s)
     {
-        if (string.IsNullOrWhiteSpace(s.ConnectionString)) return (null, null);
+        if (string.IsNullOrWhiteSpace(s.ConnectionString)) return (null, null, null);
         if (string.IsNullOrWhiteSpace(s.BackupDirectory))
         {
             logger.LogError("Agent:SqlServer:BackupDirectory é obrigatório com Agent:SqlServer:ConnectionString; módulo SQL Server desligado.");
-            return (null, null);
+            return (null, null, null);
         }
         var clock = () => DateTimeOffset.UtcNow;
         var executor = new SqlBackupExecutor(s.ConnectionString, s.BackupDirectory, s.LocalBackupDirectory);
@@ -120,8 +122,36 @@ public sealed class AgentWorker(
         var policy = new BackupPolicy(TimeOnly.TryParse(s.FullBackupAtUtc, out var at) ? at : new TimeOnly(2, 0), Math.Max(0, s.LogIntervalSeconds));
         logger.LogInformation("SQL Server monitorado; backups automáticos {State} (completo às {Full} UTC, log a cada {Log} s).",
             s.AutomaticBackups ? "ligados" : "desligados", policy.FullAtUtc, policy.LogIntervalSeconds);
+        // Sincronização (SDD §15): o mesmo agente pode ser primário de um grupo e secundário de outro.
+        RestoreWorker? restorer = null;
+        if (!string.IsNullOrWhiteSpace(s.InboxDirectory))
+        {
+            restorer = new RestoreWorker(new SqlRestoreExecutor(s.ConnectionString), s.LocalInboxDirectory ?? s.InboxDirectory, s.InboxDirectory);
+            logger.LogInformation("Réplica: pasta de entrada {Inbox}.", s.LocalInboxDirectory ?? s.InboxDirectory);
+        }
+        var sync = new SyncAgentLoop(executor, new BackupShipper(), restorer, options.Value.StateDirectory, m => logger.LogWarning("{Message}", m));
         return (new SqlServerAgentLoop(new SqlServerMonitor(s.ConnectionString), coordinator, policy, s.AutomaticBackups, s.Databases, clock,
-            TimeSpan.FromSeconds(Math.Max(10, s.MonitorIntervalSeconds))), coordinator);
+            TimeSpan.FromSeconds(Math.Max(10, s.MonitorIntervalSeconds))), coordinator, sync);
+    }
+
+    private async Task RunSyncLoopAsync(SyncAgentLoop loop, TimeSpan interval, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(interval);
+        try
+        {
+            do
+            {
+                try
+                {
+                    if (_gateway is { } gw) await loop.RunOnceAsync(gw, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Falha no ciclo de sincronização.");
+                }
+            } while (await timer.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) { }
     }
 
     private async Task RunSqlLoopAsync(SqlServerAgentLoop loop, CancellationToken ct)

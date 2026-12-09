@@ -78,6 +78,7 @@ internal sealed class RecordingNotifier : Bonomi.BIM.Application.Abstractions.IR
     public Task ContainersChangedAsync(Guid serverId, CancellationToken ct) { Events.Add($"containers:{serverId}"); return Task.CompletedTask; }
     public Task DatabasesChangedAsync(Guid serverId, CancellationToken ct) { Events.Add($"databases:{serverId}"); return Task.CompletedTask; }
     public Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct) { Events.Add($"backup:{backup.Status}"); return Task.CompletedTask; }
+    public Task SyncChangedAsync(Guid groupId, CancellationToken ct) { Events.Add($"sync:{groupId}"); return Task.CompletedTask; }
     public Task OperationChangedAsync(Bonomi.BIM.Contracts.Docker.OperationDto operation, CancellationToken ct)
     {
         Events.Add($"operation:{operation.Status}");
@@ -101,4 +102,25 @@ internal sealed class InMemoryDatabaseRepository : Bonomi.BIM.Application.Databa
         => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.BackupRecord>>(Backups.Where(b => b.DatabaseId == databaseId).OrderByDescending(b => b.RecordedAt).ThenByDescending(b => b.FinishedAt).Take(take).ToList());
     public Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct)
         => Task.FromResult(Backups.Any(b => b.DatabaseId == databaseId && b.BackupSetUuid == backupSetUuid));
+}
+
+internal sealed class InMemorySyncRepository : Bonomi.BIM.Application.Sync.ISyncRepository
+{
+    public List<Bonomi.BIM.Domain.Replication.ReplicationGroup> Groups { get; } = new();
+    public List<Bonomi.BIM.Domain.Replication.ReplicaState> States { get; } = new();
+    public List<Bonomi.BIM.Domain.Replication.ReplicationOperation> Operations { get; } = new();
+
+    public Task AddGroupAsync(Bonomi.BIM.Domain.Replication.ReplicationGroup group, CancellationToken ct) { Groups.Add(group); return Task.CompletedTask; }
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationGroup>> ListGroupsAsync(CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationGroup>>(Groups.ToList());
+    public Task<Bonomi.BIM.Domain.Replication.ReplicationGroup?> GetGroupAsync(Guid id, CancellationToken ct) => Task.FromResult(Groups.FirstOrDefault(g => g.Id == id));
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicaState>> ListStatesAsync(Guid groupId, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicaState>>(States.Where(s => s.GroupId == groupId).ToList());
+    public Task AddStateAsync(Bonomi.BIM.Domain.Replication.ReplicaState state, CancellationToken ct) { States.Add(state); return Task.CompletedTask; }
+    public Task<bool> OperationExistsAsync(Guid memberId, string idempotencyKey, CancellationToken ct)
+        => Task.FromResult(Operations.Any(o => o.MemberId == memberId && o.IdempotencyKey == idempotencyKey));
+    public Task AddOperationAsync(Bonomi.BIM.Domain.Replication.ReplicationOperation operation, CancellationToken ct) { Operations.Add(operation); return Task.CompletedTask; }
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationOperation>> ListOperationsAsync(Guid groupId, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationOperation>>(
+            Operations.Where(o => o.GroupId == groupId).OrderByDescending(o => o.OccurredAt).Take(take).ToList());
 }

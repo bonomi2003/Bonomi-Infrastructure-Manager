@@ -32,6 +32,11 @@ public sealed class SqlServerAgentOptions
     public string FullBackupAtUtc { get; set; } = "02:00";
     public int LogIntervalSeconds { get; set; } = 30;
     public int MonitorIntervalSeconds { get; set; } = 60;
+    /// <summary>Pasta de entrada da réplica como o SQL Server a vê (SDD §15.2). Sem ela o agente não restaura.</summary>
+    public string? InboxDirectory { get; set; }
+    /// <summary>A mesma pasta como o agente a vê, se for diferente (SQL Server em container).</summary>
+    public string? LocalInboxDirectory { get; set; }
+    public int SyncIntervalSeconds { get; set; } = 10;
     /// <summary>Bancos com backup agendado; vazio = todos os bancos de usuário.</summary>
     public string[] Databases { get; set; } = [];
 }

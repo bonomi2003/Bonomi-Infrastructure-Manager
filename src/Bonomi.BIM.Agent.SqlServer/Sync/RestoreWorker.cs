@@ -1,0 +1,145 @@
+using Bonomi.BIM.Contracts.Sync;
+using Bonomi.BIM.Domain.Replication;
+using Microsoft.Data.SqlClient;
+
+namespace Bonomi.BIM.Agent.SqlServer.Sync;
+
+public sealed record ReplicaRun(ReplicaStatusReport Status, IReadOnlyList<SyncOperationReport> Operations);
+
+public interface IReplicaRestorer
+{
+    Task<ReplicaRun> RunAsync(string sourceDatabase, string targetDatabase, bool paused, CancellationToken ct);
+}
+
+/// <summary>
+/// Restauração contínua no secundário (SDD §15.4): confere hash e cabeçalho, inicializa com NORECOVERY,
+/// aplica os logs na ordem do <see cref="RestorePlanner"/> e nunca restaura por cima de banco ONLINE.
+/// </summary>
+public sealed class RestoreWorker(IRestoreExecutor sql, string localInbox, string serverInbox) : IReplicaRestorer
+{
+    public const string RejectedFolder = "rejected";
+    public const int HistoryInReport = 30;
+    private readonly char _serverSeparator = serverInbox.Contains('\\') ? '\\' : '/';
+    private readonly Dictionary<string, (long Size, DateTime Modified)> _verified = new();
+
+    public async Task<ReplicaRun> RunAsync(string sourceDatabase, string targetDatabase, bool paused, CancellationToken ct)
+    {
+        var folder = SqlBackupExecutor.SafeName(sourceDatabase);
+        var ops = new List<SyncOperationReport>();
+        var manifests = await ReadVerifiedAsync(sourceDatabase, folder, ops, ct);
+        string? lastError = null;
+        string? block = null;
+
+        var state = await sql.GetDatabaseStateAsync(targetDatabase, ct);
+        if (state is null)
+        {
+            var full = manifests.Where(m => m.IsFull).MaxBy(m => m.LastLsn);
+            if (full is null) block = ReplicaBlockReasons.NoFullBackup;
+            else if (!paused)
+            {
+                lastError = await TryAsync(async () =>
+                {
+                    await CheckHeaderAsync(full, folder, ct);
+                    await sql.RestoreFullAsync(targetDatabase, ServerPath(folder, full.FileName), ct);
+                });
+                state = await sql.GetDatabaseStateAsync(targetDatabase, ct);
+            }
+        }
+        else if (!string.Equals(state, "RESTORING", StringComparison.OrdinalIgnoreCase))
+        {
+            block = ReplicaBlockReasons.DatabaseOnline; // RF097
+        }
+
+        var position = state is null || block is not null ? null : await sql.GetRestoredPositionAsync(targetDatabase, ct);
+        var pending = position is null ? manifests.Count : 0;
+        if (position is not null)
+        {
+            var logs = manifests.Where(m => !m.IsFull).Select(ToMetadata).ToList();
+            var baseFull = new BackupFileMetadata(Guid.Empty, BackupType.Full, "", position.LastLsn, position.LastLsn,
+                position.RecoveryForkId ?? Guid.Empty, position.BackupFinishedAt, ChecksumVerified: true);
+            var plan = RestorePlanner.Plan(baseFull, position.LastLsn, logs);
+            var current = position.LastLsn;
+            if (!paused)
+            {
+                foreach (var next in plan.FilesToRestore)
+                {
+                    var m = manifests.First(x => x.FileName == next.FileName);
+                    lastError = await TryAsync(async () =>
+                    {
+                        await CheckHeaderAsync(m, folder, ct);
+                        await sql.RestoreLogAsync(targetDatabase, ServerPath(folder, m.FileName), ct);
+                    });
+                    if (lastError is not null) break;
+                    current = m.LastLsn;
+                }
+            }
+            if (plan.BreakReason is { } reason && lastError is null && (paused || current == plan.ExpectedNextFirstLsn))
+                block = reason == ChainBreakReason.MissingLog ? ReplicaBlockReasons.MissingLog : ReplicaBlockReasons.RecoveryForkMismatch;
+            pending = logs.Count(l => l.LastLsn > current);
+            position = await sql.GetRestoredPositionAsync(targetDatabase, ct);
+        }
+
+        if (state is not null && block is not ReplicaBlockReasons.DatabaseOnline)
+            ops.AddRange((await sql.ListRecentRestoresAsync(targetDatabase, HistoryInReport, ct)).Select(h => new SyncOperationReport(
+                sourceDatabase, h.IsFull ? "Initialize" : "Restore", h.FileName, h.BackupSetUuid, h.FirstLsn, h.LastLsn, true, null, h.RestoredAt)));
+
+        return new ReplicaRun(new ReplicaStatusReport(sourceDatabase, state ?? "", position?.LastLsn, position?.BackupFinishedAt,
+            pending, block, lastError), ops);
+    }
+
+    private static BackupFileMetadata ToMetadata(BackupManifest m)
+        => new(m.BackupSetUuid, BackupType.TransactionLog, m.FileName, m.FirstLsn, m.LastLsn, m.RecoveryForkId, m.FinishedAt, ChecksumVerified: true);
+
+    private string ServerPath(string folder, string file) => $"{serverInbox.TrimEnd('/', '\\')}{_serverSeparator}{folder}{_serverSeparator}{file}";
+
+    /// <summary>O cabeçalho gravado pelo SQL Server precisa bater com o manifesto (a cadeia não depende do nome do arquivo).</summary>
+    private async Task CheckHeaderAsync(BackupManifest m, string folder, CancellationToken ct)
+    {
+        var h = await sql.ReadHeaderAsync(ServerPath(folder, m.FileName), ct);
+        if (h.FirstLsn != m.FirstLsn || h.LastLsn != m.LastLsn || h.BackupSetGuid != m.BackupSetUuid
+            || !string.Equals(h.DatabaseName, m.DatabaseName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Cabeçalho de {m.FileName} não corresponde ao manifesto.");
+    }
+
+    private static async Task<string?> TryAsync(Func<Task> action)
+    {
+        try { await action(); return null; }
+        catch (Exception ex) when (ex is SqlException or IOException or InvalidDataException or InvalidOperationException) { return ex.Message; }
+    }
+
+    /// <summary>Manifestos com o arquivo presente e SHA-256 conferido. Divergência → rejected/ (CT008, RF091).</summary>
+    private async Task<List<BackupManifest>> ReadVerifiedAsync(string database, string folder, List<SyncOperationReport> ops, CancellationToken ct)
+    {
+        var dir = Path.Combine(localInbox, folder);
+        var result = new List<BackupManifest>();
+        if (!Directory.Exists(dir)) return result;
+        foreach (var manifestPath in Directory.EnumerateFiles(dir, "*" + BackupManifest.Extension).Order())
+        {
+            var m = await BackupManifest.TryReadAsync(manifestPath, ct);
+            var data = manifestPath[..^BackupManifest.Extension.Length];
+            if (m is null || !File.Exists(data)) continue;
+            if (!string.Equals(m.DatabaseName, database, StringComparison.OrdinalIgnoreCase)) continue;
+
+            var info = new FileInfo(data);
+            if (_verified.TryGetValue(data, out var seen) && seen == (info.Length, info.LastWriteTimeUtc)) { result.Add(m); continue; }
+
+            var problem = info.Length != m.SizeBytes ? "tamanho divergente"
+                : !string.Equals(await BackupHasher.ComputeSha256Async(data, ct), m.Sha256, StringComparison.OrdinalIgnoreCase) ? "SHA-256 divergente"
+                : null;
+            if (problem is null)
+            {
+                _verified[data] = (info.Length, info.LastWriteTimeUtc);
+                result.Add(m);
+                continue;
+            }
+
+            var rejected = Path.Combine(dir, RejectedFolder);
+            Directory.CreateDirectory(rejected);
+            File.Move(data, Path.Combine(rejected, m.FileName), overwrite: true);
+            File.Move(manifestPath, Path.Combine(rejected, m.FileName + BackupManifest.Extension), overwrite: true);
+            ops.Add(new SyncOperationReport(database, "Rejected", m.FileName, null, m.FirstLsn, m.LastLsn, false,
+                $"{problem}; arquivo isolado em {RejectedFolder}/ e reenvio aguardado.", DateTimeOffset.UtcNow));
+        }
+        return result;
+    }
+}

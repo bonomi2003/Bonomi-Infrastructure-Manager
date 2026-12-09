@@ -15,7 +15,8 @@ public sealed record LastBackups(DateTimeOffset? Full, DateTimeOffset? Log);
 /// como o agente o vê (iguais quando os dois rodam no mesmo sistema de arquivos).
 /// Nunca lança por erro do SQL Server: devolve um BackupReport com Succeeded = false.
 /// </summary>
-public sealed partial class SqlBackupExecutor(string connectionString, string serverBackupDirectory, string? localBackupDirectory = null) : IBackupExecutor
+public sealed partial class SqlBackupExecutor(string connectionString, string serverBackupDirectory, string? localBackupDirectory = null)
+    : IBackupExecutor, Sync.IShippingSource
 {
     public string LocalPathOf(BackupReport report) => Path.Combine(_local, SafeName(report.DatabaseName), report.FileName!);
 
@@ -99,6 +100,58 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
             else log = Utc(r.GetDateTime(1));
         }
         return new LastBackups(full, log);
+    }
+
+    private readonly Dictionary<string, (long Size, DateTime Modified, string Sha)> _hashes = new();
+
+    /// <summary>
+    /// Backups deste agente a enviar aos secundários (SDD §15.4): do penúltimo backup completo em diante, para que um
+    /// secundário que perdeu a troca do completo diário ainda receba os logs da cadeia antiga. Lidos do msdb.
+    /// </summary>
+    public async Task<IReadOnlyList<Sync.ShippableBackup>> ListShippableAsync(string database, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand("""
+            WITH ours AS (
+                SELECT bs.backup_set_id, bs.type, bs.backup_set_uuid, bs.first_lsn, bs.last_lsn, bs.database_backup_lsn,
+                       bs.last_recovery_fork_guid, mf.physical_device_name,
+                       DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), bs.backup_start_date) AS started,
+                       DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), bs.backup_finish_date) AS finished
+                FROM msdb.dbo.backupset bs
+                JOIN msdb.dbo.backupmediafamily mf ON mf.media_set_id = bs.media_set_id
+                WHERE bs.database_name = @n AND bs.type IN ('D', 'L') AND bs.is_copy_only = 0 AND bs.is_damaged = 0
+                  AND mf.physical_device_name LIKE @dir ESCAPE '|'
+            )
+            SELECT backup_set_id, type, backup_set_uuid, first_lsn, last_lsn, database_backup_lsn, last_recovery_fork_guid, physical_device_name, started, finished
+            FROM ours
+            WHERE backup_set_id >= ISNULL((SELECT MIN(backup_set_id) FROM (SELECT TOP 2 backup_set_id FROM ours WHERE type = 'D' ORDER BY backup_set_id DESC) f), 0)
+            ORDER BY backup_set_id
+            """, conn);
+        var folder = SafeName(database);
+        var prefix = $"{serverBackupDirectory.TrimEnd('/', '\\')}{_serverSeparator}{folder}{_serverSeparator}";
+        cmd.Parameters.AddWithValue("@n", database);
+        cmd.Parameters.AddWithValue("@dir", prefix.Replace("|", "||").Replace("%", "|%").Replace("_", "|_").Replace("[", "|[") + "%");
+
+        var rows = new List<(string Type, Guid Uuid, decimal First, decimal Last, decimal DbLsn, Guid? Fork, string Path, DateTimeOffset Started, DateTimeOffset Finished)>();
+        await using (var r = await cmd.ExecuteReaderAsync(ct))
+            while (await r.ReadAsync(ct))
+                rows.Add((r.GetString(1), r.GetGuid(2), r.GetDecimal(3), r.GetDecimal(4), r.IsDBNull(5) ? 0 : r.GetDecimal(5),
+                    r.IsDBNull(6) ? null : r.GetGuid(6), r.GetString(7), Utc(r.GetDateTime(8)), Utc(r.GetDateTime(9))));
+
+        var result = new List<Sync.ShippableBackup>();
+        foreach (var row in rows)
+        {
+            var fileName = Sync.SqlRestoreExecutor.FileNameOf(row.Path);
+            var local = Path.Combine(_local, folder, fileName);
+            var info = new FileInfo(local);
+            if (!info.Exists) continue;
+            if (!_hashes.TryGetValue(local, out var h) || h.Size != info.Length || h.Modified != info.LastWriteTimeUtc)
+                _hashes[local] = h = (info.Length, info.LastWriteTimeUtc, await BackupHasher.ComputeSha256Async(local, ct));
+            result.Add(new Sync.ShippableBackup(new Sync.BackupManifest(1, database, row.Type == "D" ? "Full" : "TransactionLog", fileName, info.Length, h.Sha,
+                row.Uuid, row.First, row.Last, row.DbLsn, row.Fork ?? Guid.Empty, row.Started, row.Finished), local));
+        }
+        return result;
     }
 
     private static DateTimeOffset Utc(DateTime d) => new(DateTime.SpecifyKind(d, DateTimeKind.Utc));

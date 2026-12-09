@@ -2,6 +2,7 @@ using Bonomi.BIM.Application.Abstractions;
 using Bonomi.BIM.Application.Agents;
 using Bonomi.BIM.Application.Databases;
 using Bonomi.BIM.Application.Docker;
+using Bonomi.BIM.Application.Sync;
 using Bonomi.BIM.Domain.Databases;
 using Bonomi.BIM.Domain.Replication;
 using Bonomi.BIM.Domain.Agents;
@@ -107,4 +108,33 @@ internal sealed class DatabaseRepository(BimDbContext db) : IDatabaseRepository
 
     public Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct)
         => db.BackupFiles.AnyAsync(b => b.DatabaseId == databaseId && b.BackupSetUuid == backupSetUuid, ct);
+}
+
+internal sealed class SyncRepository(BimDbContext db) : ISyncRepository
+{
+    public async Task AddGroupAsync(ReplicationGroup group, CancellationToken ct) => await db.ReplicationGroups.AddAsync(group, ct);
+
+    public async Task<IReadOnlyList<ReplicationGroup>> ListGroupsAsync(CancellationToken ct)
+        => await db.ReplicationGroups.OrderBy(g => g.Name).ToListAsync(ct);
+
+    public Task<ReplicationGroup?> GetGroupAsync(Guid id, CancellationToken ct) => db.ReplicationGroups.FirstOrDefaultAsync(g => g.Id == id, ct);
+
+    public async Task<IReadOnlyList<ReplicaState>> ListStatesAsync(Guid groupId, CancellationToken ct)
+    {
+        var saved = await db.ReplicaStates.Where(s => s.GroupId == groupId).ToListAsync(ct);
+        // Inclui os recém-adicionados ainda não salvos, para o mesmo relatório enxergar o próprio estado.
+        var pending = db.ChangeTracker.Entries<ReplicaState>().Where(e => e.State == EntityState.Added && e.Entity.GroupId == groupId).Select(e => e.Entity);
+        return saved.Union(pending).ToList();
+    }
+
+    public async Task AddStateAsync(ReplicaState state, CancellationToken ct) => await db.ReplicaStates.AddAsync(state, ct);
+
+    public async Task<bool> OperationExistsAsync(Guid memberId, string idempotencyKey, CancellationToken ct)
+        => db.ChangeTracker.Entries<ReplicationOperation>().Any(e => e.State == EntityState.Added && e.Entity.MemberId == memberId && e.Entity.IdempotencyKey == idempotencyKey)
+           || await db.ReplicationOperations.AnyAsync(o => o.MemberId == memberId && o.IdempotencyKey == idempotencyKey, ct);
+
+    public async Task AddOperationAsync(ReplicationOperation operation, CancellationToken ct) => await db.ReplicationOperations.AddAsync(operation, ct);
+
+    public async Task<IReadOnlyList<ReplicationOperation>> ListOperationsAsync(Guid groupId, int take, CancellationToken ct)
+        => await db.ReplicationOperations.Where(o => o.GroupId == groupId).OrderByDescending(o => o.OccurredAt).ThenByDescending(o => o.RecordedAt).Take(take).ToListAsync(ct);
 }

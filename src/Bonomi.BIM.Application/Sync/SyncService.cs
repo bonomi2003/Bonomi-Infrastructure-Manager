@@ -1,0 +1,230 @@
+using System.Globalization;
+using System.Text.Json;
+using Bonomi.BIM.Application.Abstractions;
+using Bonomi.BIM.Application.Agents;
+using Bonomi.BIM.Application.Databases;
+using Bonomi.BIM.Contracts.Sync;
+using Bonomi.BIM.Domain;
+using Bonomi.BIM.Domain.Agents;
+using Bonomi.BIM.Domain.Databases;
+using Bonomi.BIM.Domain.Replication;
+
+namespace Bonomi.BIM.Application.Sync;
+
+public interface ISyncRepository
+{
+    Task AddGroupAsync(ReplicationGroup group, CancellationToken ct);
+    Task<IReadOnlyList<ReplicationGroup>> ListGroupsAsync(CancellationToken ct);
+    Task<ReplicationGroup?> GetGroupAsync(Guid id, CancellationToken ct);
+    Task<IReadOnlyList<ReplicaState>> ListStatesAsync(Guid groupId, CancellationToken ct);
+    Task AddStateAsync(ReplicaState state, CancellationToken ct);
+    Task<bool> OperationExistsAsync(Guid memberId, string idempotencyKey, CancellationToken ct);
+    Task AddOperationAsync(ReplicationOperation operation, CancellationToken ct);
+    Task<IReadOnlyList<ReplicationOperation>> ListOperationsAsync(Guid groupId, int take, CancellationToken ct);
+}
+
+/// <summary>Grupos de sincronização (MOD-07, SDD §15). O BIM configura e observa; o caminho de dados é entre agentes.</summary>
+public sealed class SyncService(
+    IServerRepository servers, IDatabaseRepository databases, ISyncRepository sync, IAgentCommandRepository commands,
+    IAuditLog audit, IClock clock, IRealtimeNotifier? notifier = null)
+{
+    public static readonly TimeSpan InitialBackupTtl = TimeSpan.FromHours(1);
+    public const int MaxOperationsPerReport = 200;
+    private readonly IRealtimeNotifier _notifier = notifier ?? NullRealtimeNotifier.Instance;
+
+    public async Task<SyncGroupDto> CreateGroupAsync(CreateSyncGroupRequest req, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var primary = await servers.GetAsync(req.PrimaryServerId, ct) ?? throw new NotFoundException("Servidor primário não encontrado.");
+        if (primary.Agent is not { IsRevoked: false, CertificateThumbprint: not null } primaryAgent)
+            throw new ConflictException("O agente do primário não está apto (precisa do canal mTLS).");
+        if (req.Secondaries is null || req.Secondaries.Count == 0) throw new DomainException("Informe ao menos um secundário.");
+
+        var primaryDbs = await databases.ListAsync(primary.Id, ct);
+        var names = (req.Databases ?? []).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var selected = new List<SqlDatabase>();
+        foreach (var name in names)
+        {
+            var db = primaryDbs.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase))
+                     ?? throw new DomainException($"O banco '{name}' não foi reportado pelo primário.");
+            if (db.RecoveryModel != RecoveryModel.Full)
+                throw new DomainException($"O banco '{db.Name}' precisa do modelo de recuperação FULL (está em {db.RecoveryModel}).");
+            if (!string.Equals(db.State, "ONLINE", StringComparison.OrdinalIgnoreCase))
+                throw new DomainException($"O banco '{db.Name}' está {db.State}.");
+            selected.Add(db);
+        }
+        var primaryVersion = MaxVersion(primaryDbs);
+
+        foreach (var s in req.Secondaries)
+        {
+            var secondary = await servers.GetAsync(s.ServerId, ct) ?? throw new NotFoundException("Servidor secundário não encontrado.");
+            if (secondary.Agent is not { IsRevoked: false, CertificateThumbprint: not null })
+                throw new ConflictException($"O agente de {secondary.Name} não está apto (precisa do canal mTLS).");
+            var secondaryDbs = await databases.ListAsync(secondary.Id, ct);
+            if (MaxVersion(secondaryDbs) is { } sv && primaryVersion is { } pv && sv < pv)
+                throw new DomainException($"A versão do SQL Server de {secondary.Name} ({sv}) é menor que a do primário ({pv}).");
+            foreach (var db in selected)
+                if (secondaryDbs.FirstOrDefault(d => string.Equals(d.Name, db.Name, StringComparison.OrdinalIgnoreCase)) is { } existing
+                    && !string.Equals(existing.State, "RESTORING", StringComparison.OrdinalIgnoreCase))
+                    throw new ConflictException($"{secondary.Name} já tem o banco '{db.Name}' ({existing.State}); a réplica nunca sobrescreve um banco em uso.");
+        }
+
+        var memberServers = req.Secondaries.Select(s => s.ServerId).Append(primary.Id).ToHashSet();
+        foreach (var other in await sync.ListGroupsAsync(ct))
+            if (other.Members.Any(m => memberServers.Contains(m.ServerId))
+                && other.Databases.Intersect(selected.Select(d => d.Name), StringComparer.OrdinalIgnoreCase).FirstOrDefault() is { } clash)
+                throw new ConflictException($"O banco '{clash}' já está no grupo '{other.Name}'.");
+
+        var group = ReplicationGroup.Create(new ReplicationGroupDefinition(
+            primary.EnvironmentId, req.Name, primary.Id, req.Secondaries.Select(s => s.ServerId).ToList(),
+            req.SynchronizationIntervalSeconds, new LagThresholds(req.WarningLagSeconds, req.CriticalLagSeconds), FailoverMode.Manual,
+            selected.Select(d => d.Name).ToList(), req.Secondaries.GroupBy(s => s.ServerId).ToDictionary(g => g.Key, g => g.First().ShippingPath)), now);
+        await sync.AddGroupAsync(group, ct);
+
+        // Base da réplica (RF083): um backup completo novo de cada banco, enviado pelo primário aos secundários.
+        foreach (var db in selected)
+            await commands.AddAsync(AgentCommand.Create(primaryAgent.Id, AgentCommandType.BackupFull,
+                JsonSerializer.Serialize(new { database = db.Name, instance = db.InstanceName }), $"sync-init:{group.Id:N}:{db.Name}",
+                group.Id, now, InitialBackupTtl, requestedByName: actor.Name, target: $"database/{db.Name}"), ct);
+
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "sync.group.create", $"sync-group/{group.Id}", "Success",
+            $"nome={group.Name} primario={primary.Name} bancos={string.Join(',', group.Databases)} secundarios={req.Secondaries.Count}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.SyncChangedAsync(group.Id, ct);
+        return await ToDtoAsync(group, ct);
+    }
+
+    public async Task<IReadOnlyList<SyncGroupDto>> ListGroupsAsync(CancellationToken ct)
+    {
+        var result = new List<SyncGroupDto>();
+        foreach (var g in await sync.ListGroupsAsync(ct)) result.Add(await ToDtoAsync(g, ct));
+        return result.OrderBy(g => g.Name).ToList();
+    }
+
+    public async Task<SyncGroupDto?> GetGroupAsync(Guid id, CancellationToken ct)
+        => await sync.GetGroupAsync(id, ct) is { } g ? await ToDtoAsync(g, ct) : null;
+
+    public async Task<IReadOnlyList<SyncOperationDto>> ListOperationsAsync(Guid groupId, int take, CancellationToken ct)
+    {
+        var g = await sync.GetGroupAsync(groupId, ct) ?? throw new NotFoundException("Grupo não encontrado.");
+        var names = await ServerNamesAsync(g, ct);
+        return (await sync.ListOperationsAsync(groupId, Math.Clamp(take, 1, 500), ct)).Select(o => new SyncOperationDto(
+            o.Id, o.MemberId, names.GetValueOrDefault(g.Members.FirstOrDefault(m => m.Id == o.MemberId)?.ServerId ?? Guid.Empty, ""),
+            o.DatabaseName, o.Type.ToString(), o.FileName, Lsn(o.FirstLsn), Lsn(o.LastLsn), o.Succeeded, o.Message, o.OccurredAt)).ToList();
+    }
+
+    public Task PauseAsync(Guid groupId, Actor actor, CancellationToken ct) => SetPausedAsync(groupId, true, actor, ct);
+
+    public Task ResumeAsync(Guid groupId, Actor actor, CancellationToken ct) => SetPausedAsync(groupId, false, actor, ct);
+
+    private async Task SetPausedAsync(Guid groupId, bool pause, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var g = await sync.GetGroupAsync(groupId, ct) ?? throw new NotFoundException("Grupo não encontrado.");
+        if (!(pause ? g.Pause(now) : g.Resume(now))) return; // idempotente
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, pause ? "sync.pause" : "sync.resume", $"sync-group/{g.Id}", "Success", $"nome={g.Name}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.SyncChangedAsync(g.Id, ct);
+    }
+
+    // ---- Canal do agente ----
+
+    public async Task<IReadOnlyList<SyncAssignment>> GetAssignmentsAsync(Guid agentId, string thumbprint, CancellationToken ct)
+    {
+        var server = await servers.AuthenticateCertificateAsync(agentId, thumbprint, clock.UtcNow, ct);
+        var result = new List<SyncAssignment>();
+        foreach (var g in await sync.ListGroupsAsync(ct))
+        {
+            if (g.MemberFor(server.Id) is not { } member) continue;
+            if (member.Role == MemberRole.Primary)
+                result.Add(new SyncAssignment(g.Id, g.Name, "Primary", g.Databases.ToList(),
+                    g.Members.Where(m => m.Role == MemberRole.Secondary && m.ShippingPath is not null).Select(m => m.ShippingPath!).ToList(),
+                    g.IsPaused, g.SynchronizationIntervalSeconds));
+            else if (member.Role == MemberRole.Secondary)
+                result.Add(new SyncAssignment(g.Id, g.Name, "Secondary", g.Databases.ToList(), [], g.IsPaused, g.SynchronizationIntervalSeconds));
+        }
+        return result;
+    }
+
+    public async Task ReportStatusAsync(Guid agentId, string thumbprint, SyncStatusReport report, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var server = await servers.AuthenticateCertificateAsync(agentId, thumbprint, now, ct);
+        var g = await sync.GetGroupAsync(report.GroupId, ct) ?? throw new NotFoundException("Grupo não encontrado.");
+        var member = g.MemberFor(server.Id);
+        if (member is not { Role: MemberRole.Secondary })
+            throw new ConflictException("Só um secundário do grupo reporta o estado das réplicas.");
+
+        bool InGroup(string db) => g.Databases.Contains(db, StringComparer.OrdinalIgnoreCase);
+        string Canonical(string db) => g.Databases.First(d => string.Equals(d, db, StringComparison.OrdinalIgnoreCase));
+
+        var states = await sync.ListStatesAsync(g.Id, ct);
+        foreach (var r in report.Replicas.Where(r => InGroup(r.DatabaseName)))
+        {
+            var rep = new ReplicaReport(Canonical(r.DatabaseName), r.SqlState, r.RestoredLsn, r.LastRestoredBackupFinishedAt, r.PendingFiles, r.BlockReason, r.LastError);
+            var current = states.FirstOrDefault(s => s.MemberId == member.Id && string.Equals(s.DatabaseName, rep.DatabaseName, StringComparison.OrdinalIgnoreCase));
+            var wasBlocked = current?.BlockReason;
+            if (current is null) await sync.AddStateAsync(ReplicaState.Create(g.Id, member.Id, server.Id, rep, now), ct);
+            else current.Apply(rep, now);
+
+            if (rep.BlockReason is { } reason && reason != wasBlocked)
+                await audit.RecordAsync(new AuditRecord($"agent/{agentId}", "mtls", "sync.chain.blocked", $"sync-group/{g.Id}/server/{server.Id}/database/{rep.DatabaseName}",
+                    "Failed", $"motivo={reason} lsn={Lsn(rep.RestoredLsn)}", now), ct);
+            g.RecordProgress(rep.RestoredLsn is null ? null : rep.LastRestoredBackupFinishedAt, now);
+        }
+
+        foreach (var o in report.Operations.Where(o => InGroup(o.DatabaseName)).Take(MaxOperationsPerReport))
+        {
+            if (!Enum.TryParse<ReplicationOperationType>(o.Type, ignoreCase: false, out var type)) continue;
+            var op = ReplicationOperation.Create(g.Id, member.Id, Canonical(o.DatabaseName), type, o.FileName, o.BackupSetUuid, o.FirstLsn, o.LastLsn,
+                o.Succeeded, o.Message, o.OccurredAt, now);
+            if (await sync.OperationExistsAsync(member.Id, op.IdempotencyKey, ct)) continue; // CT010
+            await sync.AddOperationAsync(op, ct);
+            if (type == ReplicationOperationType.Rejected)
+                await audit.RecordAsync(new AuditRecord($"agent/{agentId}", "mtls", "sync.file.rejected", $"sync-group/{g.Id}/server/{server.Id}/database/{op.DatabaseName}",
+                    "Failed", $"arquivo={op.FileName} motivo={op.Message}", now), ct);
+        }
+
+        var all = await sync.ListStatesAsync(g.Id, ct);
+        g.UpdateStatus(ReplicaHealth.Worst(Replicas(g, all).Select(x => ReplicaHealth.Evaluate(g, x.State, now).State)), now);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.SyncChangedAsync(g.Id, ct);
+    }
+
+    // ---- Projeções ----
+
+    private static IEnumerable<(ReplicationMember Member, string Database, ReplicaState? State)> Replicas(ReplicationGroup g, IReadOnlyList<ReplicaState> states)
+        => from m in g.Members.Where(m => m.Role == MemberRole.Secondary)
+           from db in g.Databases
+           select (m, db, states.FirstOrDefault(s => s.MemberId == m.Id && string.Equals(s.DatabaseName, db, StringComparison.OrdinalIgnoreCase)));
+
+    private async Task<Dictionary<Guid, string>> ServerNamesAsync(ReplicationGroup g, CancellationToken ct)
+    {
+        var names = new Dictionary<Guid, string>();
+        foreach (var m in g.Members) names[m.ServerId] = (await servers.GetAsync(m.ServerId, ct))?.Name ?? "";
+        return names;
+    }
+
+    private async Task<SyncGroupDto> ToDtoAsync(ReplicationGroup g, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var names = await ServerNamesAsync(g, ct);
+        var replicas = Replicas(g, await sync.ListStatesAsync(g.Id, ct)).Select(x =>
+        {
+            var health = ReplicaHealth.Evaluate(g, x.State, now);
+            return new ReplicaDto(x.Member.Id, x.Member.ServerId, names.GetValueOrDefault(x.Member.ServerId, ""), x.Member.ShippingPath ?? "", x.Database,
+                health.State.ToString(), x.State?.SqlState, health.LagSeconds, health.RecoveryPoint, x.State?.PendingFiles ?? 0, Lsn(x.State?.RestoredLsn),
+                x.State?.BlockReason, x.State?.LastError, x.State?.ReportedAt);
+        }).ToList();
+        var primary = g.Members.Single(m => m.Id == g.PrimaryMemberId);
+        return new SyncGroupDto(g.Id, g.Name, primary.ServerId, names.GetValueOrDefault(primary.ServerId, ""), g.Databases.ToList(),
+            ReplicaHealth.Worst(replicas.Select(r => Enum.Parse<SynchronizationState>(r.State))).ToString(), g.IsPaused,
+            g.SynchronizationIntervalSeconds, g.WarningLagSeconds, g.CriticalLagSeconds,
+            replicas.Max(r => r.LagSeconds), g.LastSuccessfulRestoreAt, replicas, g.CreatedAt);
+    }
+
+    private static Version? MaxVersion(IEnumerable<SqlDatabase> dbs)
+        => dbs.Select(d => Version.TryParse(d.Version, out var v) ? v : null).Where(v => v is not null).Max();
+
+    private static string? Lsn(decimal? v) => v?.ToString("0", CultureInfo.InvariantCulture);
+}

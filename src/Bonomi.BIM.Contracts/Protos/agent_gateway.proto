@@ -22,6 +22,10 @@ service AgentGateway {
   rpc ReportDatabases (DatabaseInventory) returns (InventoryAck);
   // Resultado de um backup (agendado ou manual), com metadados do msdb e SHA-256 (SDD §14.3).
   rpc ReportBackup (BackupMessage) returns (BackupAck);
+  // Papel do agente em cada grupo de sincronização (SDD §15.4). O agente guarda a resposta em disco.
+  rpc GetSyncAssignments (SyncAssignmentsRequest) returns (SyncAssignmentsResponse);
+  // Estado das réplicas e histórico recente de um secundário (SDD §15.4). Idempotente.
+  rpc ReportSyncStatus (SyncStatusMessage) returns (SyncStatusAck);
 }
 
 message MetricsMessage {
@@ -145,3 +149,49 @@ message BackupMessage {
 message BackupAck {
   string backup_id = 1;
 }
+
+message SyncAssignmentsRequest {}
+
+message SyncAssignmentMessage {
+  string group_id = 1;
+  string group_name = 2;
+  string role = 3;
+  repeated string databases = 4;
+  repeated string destinations = 5;
+  bool is_paused = 6;
+  int32 synchronization_interval_seconds = 7;
+}
+
+message SyncAssignmentsResponse {
+  repeated SyncAssignmentMessage assignments = 1;
+}
+
+message ReplicaStatusMessage {
+  string database_name = 1;
+  string sql_state = 2;
+  string restored_lsn = 3;
+  google.protobuf.Timestamp last_restored_backup_finished_at = 4;
+  int32 pending_files = 5;
+  string block_reason = 6;
+  string last_error = 7;
+}
+
+message SyncOperationMessage {
+  string database_name = 1;
+  string type = 2;
+  string file_name = 3;
+  string backup_set_uuid = 4;
+  string first_lsn = 5;
+  string last_lsn = 6;
+  bool succeeded = 7;
+  string message = 8;
+  google.protobuf.Timestamp occurred_at = 9;
+}
+
+message SyncStatusMessage {
+  string group_id = 1;
+  repeated ReplicaStatusMessage replicas = 2;
+  repeated SyncOperationMessage operations = 3;
+}
+
+message SyncStatusAck {}

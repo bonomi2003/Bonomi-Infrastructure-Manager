@@ -101,6 +101,45 @@ public static class GrpcMapping
         ParseGuid(m.RecoveryForkId), ParseGuid(m.FirstRecoveryForkId), ParseGuid(m.BackupSetUuid),
         m.StartedAt?.ToDateTimeOffset() ?? default, m.FinishedAt?.ToDateTimeOffset() ?? default, ParseGuid(m.CommandId), Empty(m.TransferError));
 
+    public static SyncAssignmentMessage ToMessage(this Sync.SyncAssignment a)
+    {
+        var m = new SyncAssignmentMessage { GroupId = a.GroupId.ToString(), GroupName = a.GroupName, Role = a.Role, IsPaused = a.IsPaused,
+            SynchronizationIntervalSeconds = a.SynchronizationIntervalSeconds };
+        m.Databases.AddRange(a.Databases);
+        m.Destinations.AddRange(a.Destinations);
+        return m;
+    }
+
+    public static Sync.SyncAssignment ToAssignment(this SyncAssignmentMessage m) => new(
+        ParseGuid(m.GroupId) ?? Guid.Empty, m.GroupName, m.Role, m.Databases.ToList(), m.Destinations.ToList(), m.IsPaused, m.SynchronizationIntervalSeconds);
+
+    public static SyncStatusMessage ToMessage(this Sync.SyncStatusReport r)
+    {
+        var m = new SyncStatusMessage { GroupId = r.GroupId.ToString() };
+        m.Replicas.AddRange(r.Replicas.Select(x => new ReplicaStatusMessage
+        {
+            DatabaseName = x.DatabaseName, SqlState = x.SqlState, RestoredLsn = x.RestoredLsn is { } l ? Lsn(l) : "",
+            LastRestoredBackupFinishedAt = x.LastRestoredBackupFinishedAt is { } t ? Timestamp.FromDateTimeOffset(t) : null,
+            PendingFiles = x.PendingFiles, BlockReason = x.BlockReason ?? "", LastError = x.LastError ?? ""
+        }));
+        m.Operations.AddRange(r.Operations.Select(o => new SyncOperationMessage
+        {
+            DatabaseName = o.DatabaseName, Type = o.Type, FileName = o.FileName, BackupSetUuid = o.BackupSetUuid?.ToString() ?? "",
+            FirstLsn = o.FirstLsn is { } f ? Lsn(f) : "", LastLsn = o.LastLsn is { } la ? Lsn(la) : "", Succeeded = o.Succeeded,
+            Message = o.Message ?? "", OccurredAt = Timestamp.FromDateTimeOffset(o.OccurredAt)
+        }));
+        return m;
+    }
+
+    public static Sync.SyncStatusReport ToReport(this SyncStatusMessage m) => new(
+        ParseGuid(m.GroupId) ?? Guid.Empty,
+        m.Replicas.Select(x => new Sync.ReplicaStatusReport(x.DatabaseName, x.SqlState, OptionalLsn(x.RestoredLsn),
+            x.LastRestoredBackupFinishedAt?.ToDateTimeOffset(), x.PendingFiles, Empty(x.BlockReason), Empty(x.LastError))).ToList(),
+        m.Operations.Select(o => new Sync.SyncOperationReport(o.DatabaseName, o.Type, o.FileName, ParseGuid(o.BackupSetUuid),
+            OptionalLsn(o.FirstLsn), OptionalLsn(o.LastLsn), o.Succeeded, Empty(o.Message), o.OccurredAt?.ToDateTimeOffset() ?? default)).ToList());
+
+    private static decimal? OptionalLsn(string v) => string.IsNullOrEmpty(v) ? null : ParseLsn(v);
+
     private static string Lsn(decimal v) => v.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
     private static decimal ParseLsn(string v)
         => decimal.TryParse(v, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 0;

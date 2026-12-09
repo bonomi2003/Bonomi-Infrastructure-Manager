@@ -21,6 +21,9 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<AgentCommand> AgentCommands => Set<AgentCommand>();
     public DbSet<SqlDatabase> SqlDatabases => Set<SqlDatabase>();
     public DbSet<BackupRecord> BackupFiles => Set<BackupRecord>();
+    public DbSet<ReplicationGroup> ReplicationGroups => Set<ReplicationGroup>();
+    public DbSet<ReplicaState> ReplicaStates => Set<ReplicaState>();
+    public DbSet<ReplicationOperation> ReplicationOperations => Set<ReplicationOperation>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -130,6 +133,55 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Ignore(x => x.Duration);
             e.HasIndex(x => new { x.DatabaseId, x.RecordedAt });
             e.HasIndex(x => new { x.DatabaseId, x.BackupSetUuid });
+        });
+
+        b.Entity<ReplicationGroup>(e =>
+        {
+            e.ToTable("replication_groups");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
+            e.Property(x => x.FailoverMode).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Databases);
+            e.Ignore(x => x.Lag);
+            e.OwnsMany(x => x.Members, m =>
+            {
+                m.ToTable("replication_members");
+                m.WithOwner().HasForeignKey("GroupId");
+                m.HasKey(x => x.Id);
+                m.Property(x => x.Id).ValueGeneratedNever();
+                m.Property(x => x.Role).HasConversion<string>().HasMaxLength(20);
+                m.Property(x => x.ShippingPath).HasMaxLength(ReplicationGroup.MaxPathLength);
+                m.HasIndex(x => x.ServerId);
+            });
+            e.Navigation(x => x.Members).HasField("_members").UsePropertyAccessMode(PropertyAccessMode.Field);
+        });
+
+        b.Entity<ReplicaState>(e =>
+        {
+            e.ToTable("replication_states");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DatabaseName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.SqlState).HasMaxLength(30);
+            e.Property(x => x.RestoredLsn).HasPrecision(25, 0);
+            e.Property(x => x.BlockReason).HasMaxLength(50);
+            e.Property(x => x.LastError).HasMaxLength(1000);
+            e.HasIndex(x => new { x.GroupId, x.MemberId, x.DatabaseName }).IsUnique();
+        });
+
+        b.Entity<ReplicationOperation>(e =>
+        {
+            e.ToTable("replication_operations");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DatabaseName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.Type).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.FileName).HasMaxLength(260);
+            e.Property(x => x.FirstLsn).HasPrecision(25, 0);
+            e.Property(x => x.LastLsn).HasPrecision(25, 0);
+            e.Property(x => x.Message).HasMaxLength(1000);
+            e.Property(x => x.IdempotencyKey).HasMaxLength(450).IsRequired();
+            e.HasIndex(x => new { x.MemberId, x.IdempotencyKey }).IsUnique();
+            e.HasIndex(x => new { x.GroupId, x.OccurredAt });
         });
 
         b.Entity<AuditEntry>(e =>

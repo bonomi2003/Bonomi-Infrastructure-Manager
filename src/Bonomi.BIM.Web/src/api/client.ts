@@ -1,4 +1,7 @@
-import type { Backup, Database, Container, ContainerAction, CurrentUser, DashboardSummary, LoginResult, Operation, OperationAccepted } from './types';
+import type {
+  Backup, Container, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
+  ServerSummary, SyncGroup, SyncOperation,
+} from './types';
 
 export interface ApiClientOptions {
   baseUrl: string;
@@ -49,6 +52,13 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     requestBackup: (databaseId: string, type: 'Full' | 'Log', idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups`, { type },
         { 'Idempotency-Key': idempotencyKey }),
+    listServers: async () => (await request<{ items: ServerSummary[] }>('GET', '/api/v1/servers?pageSize=200')).items,
+    listSyncGroups: () => request<SyncGroup[]>('GET', '/api/v1/sync-groups'),
+    listSyncOperations: (groupId: string) =>
+      request<SyncOperation[]>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/operations?take=100`),
+    createSyncGroup: (body: CreateSyncGroup) => request<SyncGroup>('POST', '/api/v1/sync-groups', body),
+    pauseSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/pause`),
+    resumeSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/resume`),
     listOperations: (serverId?: string) =>
       request<Operation[]>('GET', `/api/v1/docker/operations${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
     getSharedKey: async () => (await request<{ sharedKey: string }>('POST', '/api/v1/auth/manage/2fa', {})).sharedKey,

@@ -125,3 +125,67 @@ export interface Backup {
   error?: string | null;
   operationId?: string | null;
 }
+
+export interface Replica {
+  memberId: string;
+  serverId: string;
+  serverName: string;
+  shippingPath: string;
+  databaseName: string;
+  state: string;
+  sqlState: string | null;
+  lagSeconds: number | null;
+  recoveryPoint: string | null;
+  pendingFiles: number;
+  restoredLsn: string | null;
+  blockReason: string | null;
+  lastError: string | null;
+  reportedAt: string | null;
+}
+
+export interface SyncGroup {
+  id: string;
+  name: string;
+  primaryServerId: string;
+  primaryServerName: string;
+  databases: string[];
+  state: string;
+  isPaused: boolean;
+  synchronizationIntervalSeconds: number;
+  warningLagSeconds: number;
+  criticalLagSeconds: number;
+  maxLagSeconds: number | null;
+  lastSuccessfulRestoreAt: string | null;
+  replicas: Replica[];
+  createdAt: string;
+}
+
+export interface SyncOperation {
+  id: string;
+  memberId: string;
+  serverName: string;
+  databaseName: string;
+  type: string;
+  fileName: string;
+  firstLsn: string | null;
+  lastLsn: string | null;
+  succeeded: boolean;
+  message: string | null;
+  occurredAt: string;
+}
+
+export interface CreateSyncGroup {
+  name: string;
+  primaryServerId: string;
+  databases: string[];
+  secondaries: { serverId: string; shippingPath: string }[];
+  synchronizationIntervalSeconds?: number;
+  warningLagSeconds?: number;
+  criticalLagSeconds?: number;
+}
+
+export interface ServerSummary {
+  id: string;
+  name: string;
+  status: string;
+}
