@@ -1,0 +1,24 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { AppShell } from './AppShell';
+
+describe('AppShell', () => {
+  it('exibe a marca e todos os itens do menu do protótipo', () => {
+    render(<AppShell mode="dark" onToggleMode={() => {}}><div>conteúdo</div></AppShell>);
+    expect(screen.getByText('BONOMI')).toBeInTheDocument();
+    expect(screen.getByText('Infrastructure Manager')).toBeInTheDocument();
+    for (const item of ['Visão geral', 'Servidores', 'Containers', 'Bancos', 'Sincronização', 'Backups',
+      'Aplicações', 'Incidentes', 'Deployments', 'Auditoria', 'Configurações']) {
+      expect(screen.getAllByText(item).length).toBeGreaterThan(0);
+    }
+    expect(screen.getByText('conteúdo')).toBeInTheDocument();
+  });
+
+  it('alterna tema claro/escuro (RNF002)', async () => {
+    const toggle = vi.fn();
+    render(<AppShell mode="dark" onToggleMode={toggle}><div /></AppShell>);
+    await userEvent.click(screen.getByRole('button', { name: /tema claro/i }));
+    expect(toggle).toHaveBeenCalled();
+  });
+});

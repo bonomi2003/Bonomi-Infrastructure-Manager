@@ -1,0 +1,17 @@
+namespace Bonomi.BIM.Domain.Replication;
+
+public enum BackupType { Full, Differential, TransactionLog }
+
+/// <summary>
+/// Metadados de um arquivo de backup obtidos de RESTORE HEADERONLY e da verificação de checksum.
+/// A cadeia é validada por LSN e recovery fork, nunca pelo nome do arquivo (seção 7.3).
+/// </summary>
+public sealed record BackupFileMetadata(
+    Guid Id,
+    BackupType Type,
+    string FileName,
+    decimal FirstLsn,
+    decimal LastLsn,
+    Guid RecoveryForkId,
+    DateTimeOffset FinishedAt,
+    bool ChecksumVerified);

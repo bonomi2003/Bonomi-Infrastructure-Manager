@@ -1,0 +1,31 @@
+namespace Bonomi.BIM.Contracts.Agents;
+
+public sealed record EnrollAgentRequest(Guid ServerId, string EnrollmentToken, string AgentVersion);
+
+public sealed record EnrollAgentResponse(Guid AgentId, string Credential, int HeartbeatIntervalSeconds);
+
+public sealed record MetricsPayload(double CpuPercent, double MemoryPercent, double DiskPercent, long NetworkInBytesPerSec, long NetworkOutBytesPerSec);
+
+public sealed record HeartbeatRequest(
+    string? OperatingSystem, int? CpuCount, long? MemoryBytes, long? StorageBytes, string? AgentVersion, MetricsPayload? Metrics)
+{
+    public static HeartbeatRequest Empty { get; } = new(null, null, null, null, null, null);
+}
+
+public sealed record HeartbeatResponse(DateTimeOffset ReceivedAt, int PendingCommands);
+
+public sealed record RevokeAgentRequest(string Reason);
+
+public static class AgentHeaders
+{
+    public const string AgentId = "X-Bim-Agent-Id";
+}
+
+/// <summary>Comando entregue ao agente. Type é um nome da lista fechada de comandos (RNF023).</summary>
+public sealed record AgentCommandEnvelope(Guid Id, string Type, string Payload, string IdempotencyKey, DateTimeOffset ExpiresAt);
+
+public sealed record AgentCommandResult(Guid CommandId, bool Succeeded, string? Result, string? Error)
+{
+    public static AgentCommandResult Success(Guid id, string result) => new(id, true, result, null);
+    public static AgentCommandResult Failure(Guid id, string error) => new(id, false, null, error);
+}

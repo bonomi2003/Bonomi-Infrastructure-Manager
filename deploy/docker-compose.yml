@@ -1,0 +1,46 @@
+# BIM-01: control plane do Bonomi Infrastructure Manager.
+# Uso: cp deploy/.env.example deploy/.env  (ajuste os segredos)  &&  docker compose -f deploy/docker-compose.yml up -d --build
+name: bonomi-bim
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bim
+      POSTGRES_USER: bim
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bim -d bim"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/manager/Api.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Bim: Host=postgres;Database=bim;Username=bim;Password=${POSTGRES_PASSWORD}
+      Database__Provider: Postgres
+      Database__ApplyMigrations: "true"
+      Security__AdminApiKey: ${BIM_ADMIN_API_KEY:?defina BIM_ADMIN_API_KEY no .env}
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/manager/Web.Dockerfile
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "8081:80"
+
+volumes:
+  pgdata:

@@ -1,0 +1,145 @@
+using Bonomi.BIM.Application.Abstractions;
+using Bonomi.BIM.Contracts.Agents;
+using Bonomi.BIM.Contracts.Common;
+using Bonomi.BIM.Contracts.Servers;
+using Bonomi.BIM.Domain;
+using Bonomi.BIM.Domain.Servers;
+
+namespace Bonomi.BIM.Application.Servers;
+
+/// <summary>Casos de uso de servidores e agentes (MOD-02, MOD-03, US001, US002).</summary>
+public sealed class ServerService(IServerRepository repository, IAuditLog audit, IClock clock)
+{
+    public const int HeartbeatIntervalSeconds = 10;
+    private static readonly CommunicationThresholds Thresholds = CommunicationThresholds.Default;
+
+    public async Task<RegisterServerResponse> RegisterAsync(CreateServerRequest r, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var (server, token) = Server.Register(new ServerRegistration(
+            r.Name, r.Hostname ?? "", r.PrivateIp, r.PublicIp, r.EnvironmentId, r.Provider, r.Datacenter, r.Purpose), now);
+
+        await repository.AddAsync(server, ct);
+        await Audit(actor, "server.register", $"server/{server.Id}", "Success", $"name={server.Name}", ct);
+        await repository.SaveChangesAsync(ct);
+
+        return new RegisterServerResponse(ToDto(server, null, now), token, server.EnrollmentToken!.ExpiresAt);
+    }
+
+    public async Task<EnrollAgentResponse> EnrollAgentAsync(EnrollAgentRequest r, string origin, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var server = await repository.GetAsync(r.ServerId, ct);
+        var actor = new Actor("agent-enrollment", origin);
+        if (server is null)
+        {
+            await Audit(actor, "agent.enroll", $"server/{r.ServerId}", "Denied", "servidor inexistente", ct);
+            await repository.SaveChangesAsync(ct);
+            throw new DomainException("Token de instalação inválido, expirado ou já utilizado.");
+        }
+
+        string credential;
+        try
+        {
+            credential = server.EnrollAgent(r.EnrollmentToken, r.AgentVersion, now);
+        }
+        catch (DomainException)
+        {
+            await Audit(actor, "agent.enroll", $"server/{server.Id}", "Denied", "token inválido", ct);
+            await repository.SaveChangesAsync(ct);
+            throw;
+        }
+
+        await Audit(actor, "agent.enroll", $"server/{server.Id}", "Success", $"agent={server.Agent!.Id} version={r.AgentVersion}", ct);
+        await repository.SaveChangesAsync(ct);
+        return new EnrollAgentResponse(server.Agent.Id, credential, HeartbeatIntervalSeconds);
+    }
+
+    public async Task<HeartbeatResponse> RecordHeartbeatAsync(Guid agentId, string credential, HeartbeatRequest r, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var server = await AuthenticateAgentAsync(agentId, credential, ct);
+
+        server.RecordHeartbeat(new Heartbeat(r.OperatingSystem, r.CpuCount, r.MemoryBytes, r.StorageBytes, r.AgentVersion), now);
+        if (r.Metrics is { } m)
+        {
+            await repository.AddMetricAsync(new ServerMetricSample(Guid.CreateVersion7(now), server.Id, now,
+                Clamp(m.CpuPercent), Clamp(m.MemoryPercent), Clamp(m.DiskPercent), m.NetworkInBytesPerSec, m.NetworkOutBytesPerSec), ct);
+        }
+        await repository.SaveChangesAsync(ct);
+        return new HeartbeatResponse(now, 0);
+    }
+
+    public async Task RevokeAgentAsync(Guid agentId, string reason, Actor actor, CancellationToken ct)
+    {
+        var server = await repository.GetByAgentIdAsync(agentId, ct) ?? throw new NotFoundException("Agente não encontrado.");
+        server.RevokeAgent(reason, clock.UtcNow);
+        await Audit(actor, "agent.revoke", $"agent/{agentId}", "Success", reason, ct);
+        await repository.SaveChangesAsync(ct);
+    }
+
+    public async Task SetMaintenanceAsync(Guid serverId, bool enabled, Actor actor, CancellationToken ct)
+    {
+        var server = await repository.GetAsync(serverId, ct) ?? throw new NotFoundException("Servidor não encontrado.");
+        server.SetMaintenance(enabled, clock.UtcNow);
+        await Audit(actor, "server.maintenance", $"server/{serverId}", "Success", $"enabled={enabled}", ct);
+        await repository.SaveChangesAsync(ct);
+    }
+
+    public async Task<ServerDto?> GetAsync(Guid id, CancellationToken ct)
+    {
+        var server = await repository.GetAsync(id, ct);
+        if (server is null) return null;
+        var metric = (await repository.GetRecentMetricsAsync(id, 1, ct)).FirstOrDefault();
+        return ToDto(server, metric, clock.UtcNow);
+    }
+
+    public async Task<IReadOnlyList<MetricsDto>> GetMetricsAsync(Guid serverId, int take, CancellationToken ct)
+        => (await repository.GetRecentMetricsAsync(serverId, Math.Clamp(take, 1, 1000), ct))
+            .Select(m => new MetricsDto(m.CpuPercent, m.MemoryPercent, m.DiskPercent, m.CollectedAt)).ToList();
+
+    public async Task<PagedResult<ServerDto>> ListAsync(Guid? environmentId, int page, int pageSize, CancellationToken ct)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 200);
+        var now = clock.UtcNow;
+        var items = await repository.ListAsync(environmentId, (page - 1) * pageSize, pageSize, ct);
+        var total = await repository.CountAsync(environmentId, ct);
+        var dtos = new List<ServerDto>(items.Count);
+        foreach (var s in items)
+            dtos.Add(ToDto(s, (await repository.GetRecentMetricsAsync(s.Id, 1, ct)).FirstOrDefault(), now));
+        return new PagedResult<ServerDto>(dtos, total, page, pageSize);
+    }
+
+    public async Task<DashboardSummaryDto> GetDashboardSummaryAsync(Guid? environmentId, CancellationToken ct)
+    {
+        var all = await ListAsync(environmentId, 1, 200, ct);
+        var s = all.Items;
+        return new DashboardSummaryDto(
+            all.Total,
+            s.Count(x => x.Status == nameof(ServerStatus.Online)),
+            s.Count(x => x.Status is nameof(ServerStatus.Offline) or nameof(ServerStatus.Unreachable)),
+            s.Count(x => x.Status == nameof(ServerStatus.Pending)),
+            s.Count(x => x.Status == nameof(ServerStatus.Maintenance)),
+            s, clock.UtcNow);
+    }
+
+    private async Task<Server> AuthenticateAgentAsync(Guid agentId, string credential, CancellationToken ct)
+    {
+        var server = await repository.GetByAgentIdAsync(agentId, ct);
+        if (server?.Agent is null || !server.Agent.VerifyCredential(credential))
+            throw new UnauthorizedAgentException();
+        return server;
+    }
+
+    private Task Audit(Actor actor, string action, string target, string result, string? details, CancellationToken ct)
+        => audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, action, target, result, details, clock.UtcNow), ct);
+
+    private static double Clamp(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 100) : 0;
+
+    private static ServerDto ToDto(Server s, ServerMetricSample? m, DateTimeOffset now) => new(
+        s.Id, s.Name, s.Hostname, s.PrivateIp, s.PublicIp, s.EnvironmentId, s.Provider, s.Datacenter, s.Purpose,
+        s.OperatingSystem, s.CpuCount, s.MemoryBytes, s.StorageBytes, s.GetStatus(now, Thresholds).ToString(),
+        s.LastHeartbeatAt, s.Agent?.Id, s.Agent?.Version, s.Agent?.IsRevoked ?? false,
+        m is null ? null : new MetricsDto(m.CpuPercent, m.MemoryPercent, m.DiskPercent, m.CollectedAt));
+}

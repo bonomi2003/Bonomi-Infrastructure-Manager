@@ -1,0 +1,337 @@
+# Bonomi Infrastructure Manager (BIM) — Software Design Document
+
+| Item | Valor |
+| --- | --- |
+| Documento | SDD — Software Design Document |
+| Versão | 0.1 (Incremento 1 do MVP) |
+| Base | Especificação funcional e técnica v1.0 |
+| Data | 2026-12-09 |
+| Abordagem | Monólito modular + agentes distribuídos, desenvolvimento orientado a testes (TDD) |
+
+---
+
+## 1. Objetivo do documento
+
+Traduzir a especificação v1.0 em decisões de design implementáveis, definindo:
+
+1. A arquitetura lógica e física do BIM.
+2. As fronteiras entre módulos e as responsabilidades de cada projeto da solução.
+3. Os algoritmos críticos (cadeia de logs, máquina de estados da sincronização, proteção contra split-brain) com regras verificáveis por testes.
+4. A estratégia de testes (TDD) e o plano de incrementos do MVP.
+
+O SDD é um documento vivo: cada incremento atualiza as seções afetadas.
+
+---
+
+## 2. Escopo
+
+### 2.1 Escopo do MVP (seção 24 da especificação)
+
+| # | Funcionalidade | Módulo | Incremento |
+| --- | --- | --- | --- |
+| 1 | Cadastro de servidores e ambientes | MOD-02 | 1 |
+| 2 | Instalação e registro dos agentes | MOD-03 | 1 (token) / 2 (mTLS) |
+| 3 | Monitoramento de CPU, RAM e disco | MOD-02 | 1 (coleta) / 2 (histórico) |
+| 4 | Dashboard centralizado | MOD-01 | 1 (esqueleto) / 3 |
+| 5 | Inventário e gerenciamento básico Docker | MOD-04 | 3 |
+| 6 | Monitoramento SQL Server | MOD-05 | 4 |
+| 7 | Backup completo e de transações | MOD-06 | 4 |
+| 8 | Transferência segura de backups | MOD-06 | 4 |
+| 9 | Restauração automática dos logs | MOD-07 | 1 (domínio) / 5 |
+| 10 | Monitoramento do atraso de sincronização | MOD-07 | 1 (domínio) / 5 |
+| 11 | Failover manual com isolamento do primário | MOD-08 | 1 (domínio) / 6 |
+| 12 | Failback e reconstrução | MOD-08 | 6 |
+| 13 | Health checks de aplicações | MOD-09 | 7 |
+| 14 | Alertas e incidentes | MOD-10 | 1 (avaliador) / 7 |
+| 15 | Auditoria | MOD-11 | 1 (registro) / 7 |
+| 16 | Testes de desastre e segurança | — | 8 |
+
+### 2.2 Fora do MVP
+
+MOD-12 a MOD-19 (balanceamento, deployments, automação, redes, domínios, custos, IA, multiempresa). O modelo de dados já reserva `OrganizationId`/`ProjectId`/`EnvironmentId` para não bloquear a fase 3.
+
+---
+
+## 3. Visão de arquitetura
+
+### 3.1 Contexto
+
+```mermaid
+flowchart LR
+  Admin[Administrador / Approver] -->|HTTPS| Web[BIM Web\nReact + TS]
+  Web -->|REST + SignalR| Api[BIM Api\nASP.NET Core 10]
+  Api --> Pg[(PostgreSQL\nbanco central)]
+  Worker[BIM Worker\nQuartz.NET] --> Pg
+  Agent1[Agent APP-01] -->|gRPC mTLS| Api
+  Agent2[Agent SQL-01] -->|gRPC mTLS| Api
+  Agent3[Agent SQL-02] -->|gRPC mTLS| Api
+  Agent2 <-->|transferência de .trn| Agent3
+  Witness[BIM Witness\nquórum] --> Api
+  Agent2 --> Sql1[(SQL Server\nprimário)]
+  Agent3 --> Sql2[(SQL Server\nsecundário)]
+```
+
+Princípios:
+
+- **O BIM não está no caminho crítico das aplicações.** Se o BIM cair, aplicações e a sincronização de logs continuam (RF098, RNF022, CT011). Os agentes mantêm a rotina local (backup de log, transferência e restauração) e uma fila local em SQLite.
+- **O BIM decide, o agente executa.** O agente só executa tipos de comando de uma lista fechada (RNF023). Não existe comando "shell arbitrário".
+- **Segurança de dados acima de disponibilidade.** Na dúvida sobre quem tem autoridade de escrita, a promoção é bloqueada (seção 8.4 da especificação).
+
+### 3.2 Monólito modular
+
+Seguindo a recomendação da especificação (12), o backend central é um único deployable (`Api` + `Worker`) organizado em camadas limpas:
+
+```
+Api ──► Application ──► Domain
+ │           ▲
+ └──► Infrastructure (EF Core, PostgreSQL, integrações)
+Contracts: DTOs compartilhados entre Api, Agent e Web (via OpenAPI)
+```
+
+| Projeto | Responsabilidade | Depende de |
+| --- | --- | --- |
+| `Bonomi.BIM.Domain` | Entidades, value objects, regras puras (cadeia de LSN, estados, failover) | nada |
+| `Bonomi.BIM.Application` | Casos de uso, portas (interfaces de repositório, relógio, auditoria) | Domain, Contracts |
+| `Bonomi.BIM.Infrastructure` | EF Core + Npgsql, repositórios, auditoria persistida | Application |
+| `Bonomi.BIM.Contracts` | DTOs de API e de agente | nada |
+| `Bonomi.BIM.Api` | REST `/api/v1`, OpenAPI, SignalR, autenticação | Application, Infrastructure |
+| `Bonomi.BIM.Agent` | Worker Service: heartbeat, métricas, fila local, dispatcher de comandos | Contracts |
+| `Bonomi.BIM.Web` | Interface administrativa (React + TS + MUI) | API REST |
+
+Projetos previstos para incrementos seguintes (já no desenho da seção 12.2): `Worker`, `Agent.SqlServer`, `Agent.Docker`, `Agent.Linux`, `Agent.Windows`, `Failover`, `Witness`, `Integrations`. Eles só serão criados quando houver o primeiro teste que precise deles (YAGNI + TDD).
+
+### 3.3 Implantação
+
+```
+deploy/
+  docker-compose.yml   -> postgres, api, web (BIM-01)
+  agent/               -> imagem e unit systemd / Windows Service do agente (incremento 2)
+  witness/             -> nó de quórum independente (incremento 6)
+```
+
+O BIM-01 deve rodar fora dos servidores que ele recupera (seção 3).
+
+### 3.4 Topologia inicial do Fiado Digital
+
+![Arquitetura inicial do Fiado Digital](assets/arquitetura-fiado-digital.png)
+
+| Camada | Componentes | Papel do BIM |
+| --- | --- | --- |
+| Borda | Cloudflare Load Balancer (HTTPS) | retirar/reinserir instância (fase 2, RF122) |
+| Aplicação | APP-01, APP-02: Docker + Nginx, Fiado Digital + API, HAProxy SQL, Bonomi Agent | métricas, Docker, health checks; atualizar backend do HAProxy no failover (RF108) |
+| Rede | WireGuard privada | toda comunicação agente ↔ agente e app ↔ SQL passa por ela; porta SQL nunca pública |
+| Dados | SQL-01 (primário) e SQL-02 (contingência), SQL Server Express 2025, Bonomi Agent | backup/transferência/restore de logs, failover |
+| Controle | BIM-01, ambiente independente | control plane; fora do caminho de dados |
+
+O roteamento SQL das aplicações é feito pelo HAProxy local de cada APP. No failover, a etapa `UpdateRouting` envia ao agente de cada APP o comando `UpdateSqlRouting(generation, novoPrimario)`; o agente rejeita comandos com geração menor que a última aplicada.
+
+---
+
+## 4. Modelo de domínio (incremento 1)
+
+### 4.1 Servidores e agentes (MOD-02, MOD-03)
+
+```mermaid
+stateDiagram-v2
+  [*] --> Pending: cadastro (US001)
+  Pending --> Online: agente registrado + 1º heartbeat
+  Online --> Unreachable: sem heartbeat > 30 s (alerta)
+  Unreachable --> Offline: sem heartbeat > 60 s (crítico)
+  Unreachable --> Online: heartbeat
+  Offline --> Online: heartbeat
+  Online --> Maintenance: colocar em manutenção (RF020)
+  Maintenance --> Online: sair da manutenção
+```
+
+Regras:
+
+| Regra | Origem | Teste |
+| --- | --- | --- |
+| Servidor novo nasce `Pending` e com token de instalação temporário | US001 | `ServerTests` |
+| Token é armazenado apenas como hash SHA-256, expira e é de uso único | RF023, Diretrizes | `EnrollmentTokenTests` |
+| Registro gera identidade exclusiva (`AgentId`) e credencial própria | RF024 | `ServerTests` |
+| Status de comunicação é derivado de `LastHeartbeatAt` e limites configuráveis (30 s / 60 s) | RF017, seção 10 | `ServerTests` |
+| Agente revogado não pode enviar heartbeat nem receber comandos | RF033, CT022 | `ServerTests` |
+| Servidor em manutenção não gera alertas de comunicação | RF020 | `ServerTests` |
+
+### 4.2 Comandos de agente (RF028, RNF008, RNF023)
+
+- `AgentCommandType` é um enum fechado. Payload é validado por tipo.
+- `IdempotencyKey` é única por agente: reenviar o mesmo comando devolve o comando existente (CT021).
+- Comando tem `ExpiresAt`; comando expirado não é despachado (controle de expiração de autorizações).
+- Transições: `Pending → Dispatched → Running → Succeeded | Failed`; `Pending|Dispatched → Expired`; `Pending → Cancelled`. Qualquer outra transição lança `DomainException`.
+- Comandos críticos (`PromoteReplica`, `FenceServer`, `RestartServer`, …) exigem `ApprovalId` válido (RF103).
+
+### 4.3 Cadeia de backups de log (MOD-07) — núcleo do diferencial
+
+Cada `BackupFile` carrega os metadados obtidos de `RESTORE HEADERONLY` (`FirstLsn`, `LastLsn`, `DatabaseBackupLsn`, `CheckpointLsn`, `RecoveryForkId`, `Sha256`). A validação **nunca** usa o nome do arquivo (seção 7.3).
+
+Regras do `LogChainValidator` (baseadas nas regras de restauração do SQL Server):
+
+1. O primeiro log aplicável após o backup completo `F` é o log `L` com `L.FirstLsn <= F.LastLsn` **e** `L.LastLsn > F.LastLsn`. Logs com `L.LastLsn <= F.LastLsn` já estão cobertos pelo completo e são ignorados.
+2. Cada log seguinte `Lᵢ` deve satisfazer `Lᵢ.FirstLsn == Lᵢ₋₁.LastLsn` (continuidade).
+3. Todos devem ter o mesmo `RecoveryForkId` do backup base; mudança de fork interrompe a cadeia (RF087).
+4. Arquivo com checksum divergente é rejeitado (CT008) e não conta para a cadeia.
+5. Lacuna (`FirstLsn > anterior.LastLsn`) → cadeia `Broken` a partir daquele ponto; nada após a lacuna é aplicado (CT009).
+6. Arquivo cujo `LastLsn <= LSN já restaurado` é considerado duplicado e ignorado de forma idempotente (CT010).
+
+O `RestorePlanner` recebe o último LSN restaurado na réplica e os arquivos disponíveis e devolve: `NextFile`, `UpToDate` ou `Blocked(motivo)`.
+
+### 4.4 Estados da sincronização (seção 7.4)
+
+`SynchronizationStateEvaluator` calcula o estado observado a partir de: pausa, comunicação, cadeia íntegra, atraso (`now - LastRestoredLogBackupFinishedAt`) e limites do grupo (`WarningLagSeconds` = 60, `CriticalLagSeconds` = 120).
+
+Precedência: `FailoverInProgress` > `Rebuilding` > `Paused` > `Failed` > `Disconnected` > `Critical` (cadeia quebrada ou atraso crítico) > `Delayed` > `Initializing`/`Synchronizing` > `Healthy`.
+
+O RPO estimado (RF095) é o `BackupFinishedAt` do último log restaurado na réplica.
+
+### 4.5 Failover seguro e anti split-brain (MOD-08, seção 8.4)
+
+Conceitos:
+
+- **Generation (época):** inteiro monotônico em `ReplicationGroup`. Toda promoção incrementa a geração.
+- **AuthorityLease:** registro de "quem pode escrever" para uma geração, com expiração. Um agente só aceita operar como primário se possuir lease da geração corrente (CT013: antigo primário que volta tem geração antiga → escrita continua bloqueada).
+- **Quórum:** votos de nós independentes (witnesses + BIM). Promoção exige maioria estrita dos votantes configurados confirmando a indisponibilidade do primário (RF107, CT014).
+- **Fencing:** prova de isolamento do antigo primário (ex.: desligamento via API do provedor, bloqueio de firewall verificado). Heartbeat, lock ou DNS não contam (seção 8.4).
+
+`FailoverValidator` bloqueia a promoção se **qualquer** condição falhar, retornando a lista completa de motivos:
+
+| Condição | Requisito / Teste |
+| --- | --- |
+| Grupo não está em failover nem pausado para rebuild | RF105 |
+| Réplica alvo é membro secundário do grupo | RF097 |
+| Cadeia de logs da réplica íntegra | RF104 |
+| Quórum de indisponibilidade do primário atingido | RF107, CT014 |
+| Fencing do primário confirmado com método aceito | RF106, CT015 |
+| Aprovação presente, do perfil `Approver`, não expirada, para esta geração | RF103 |
+| Modo automático só se a política estiver habilitada | RF102 |
+
+Fluxo de referência (seção 8.2 da especificação):
+
+![Fluxo de failover](assets/fluxo-failover.png)
+
+Mapeamento do fluxo para o código: "Falha confirmada?" = `PrimaryFailureDetector` (múltiplas verificações, RF100); "Promoção segura?" = `FailoverValidator` (quórum + réplica + cadeia); "Obter autorização" = `FailoverApproval`; "Isolamento confirmado?" = `FencingProof` aceito. Qualquer "Não" leva a `Blocked` + alerta, nunca a promoção.
+
+`FailoverExecution` registra etapas idempotentes (`ValidateConditions`, `FencePrimary`, `ApplyRemainingLogs`, `PromoteReplica`, `UpdateRouting`, `ValidateApplication`). Retomar uma execução interrompida pula etapas já concluídas, logo não existe segunda promoção (CT024).
+
+### 4.6 Alertas (MOD-10)
+
+`ThresholdEvaluator` usa janela de amostras consecutivas (anti-oscilação) com níveis `Warning`/`Critical` parametrizáveis; `AlertDeduplicator` usa chave `(regra, recurso)` para não reenviar alerta já aberto (RF133) e emite `Resolved` quando volta ao normal.
+
+### 4.7 Auditoria (MOD-11)
+
+Todo caso de uso que altera estado grava `AuditLog` (usuário, data UTC, origem, ação, alvo, resultado). A tabela é append-only; cada registro carrega o hash do anterior (cadeia de hash) para detectar adulteração (RNF012).
+
+---
+
+## 5. Interface (MOD-01)
+
+Referência visual: protótipo em tema escuro enviado junto com a especificação.
+
+![Protótipo do dashboard (parte 1)](assets/prototipo-dashboard-1.png)
+![Protótipo do dashboard (parte 2)](assets/prototipo-dashboard-2.png)
+
+| Elemento | Decisão |
+| --- | --- |
+| Layout | menu lateral fixo (Visão geral, Servidores, Containers, Bancos, Sincronização, Backups, Aplicações, Incidentes, Deployments, Auditoria, Configurações) + cabeçalho com marca BONOMI / Infrastructure Manager, notificações e usuário |
+| Tema | MUI com temas escuro (padrão, fundo `#0b1220`, cartões `#131c2b`) e claro (RNF002) |
+| Cores de estado | sucesso `#4ade80`, informação `#60a5fa`, alerta `#fbbf24`, crítico `#f87171` |
+| Visão geral | cartões KPI (servidores online x/y, containers ativos, disponibilidade, incidentes abertos), lista de infraestrutura com barras de CPU/RAM e papel do servidor, painel de sincronização SQL (atraso, pendências, primário → secundário) e eventos recentes |
+| Responsivo | menu vira drawer abaixo de 900 px (RNF001) |
+
+### 5.1 API (incremento 1)
+
+Base: `/api/v1`, JSON, OpenAPI em `/openapi/v1.json`, datas em UTC.
+
+| Método | Endpoint | Caso de uso |
+| --- | --- | --- |
+| GET | `/servers` | listar (paginado, RNF015) |
+| POST | `/servers` | cadastrar → devolve token de instalação (uma única vez) |
+| GET | `/servers/{id}` | detalhe |
+| POST | `/servers/{id}/maintenance` | entrar/sair de manutenção |
+| POST | `/agents/enroll` | trocar token por identidade do agente |
+| POST | `/agents/{id}/heartbeat` | heartbeat + métricas (incremento 2 migra para gRPC) |
+| POST | `/agents/{id}/revoke` | revogar |
+| GET | `/dashboard/summary` | indicadores do dashboard |
+| GET | `/health/live`, `/health/ready` | health checks padronizados (seção 9) |
+
+Operações demoradas devolvem `202` + `operationId` (seção 15).
+
+---
+
+## 6. Agente (incremento 1)
+
+- .NET Worker Service (`Bonomi.BIM.Agent`).
+- `HeartbeatService` (10 s) e `MetricsCollector` (15 s) via `PeriodicTimer`.
+- `LocalQueue` (SQLite) persiste mensagens quando a central está fora (RF030, CT011, CT012); o `LocalQueueWorker` reenvia em ordem.
+- `CommandDispatcher` resolve `IAgentCommandHandler` por `AgentCommandType`; tipo desconhecido é recusado (RNF023).
+
+---
+
+## 7. Segurança
+
+| Tema | Decisão |
+| --- | --- |
+| Usuários | ASP.NET Core Identity + OIDC; MFA obrigatória para administradores (incremento 2) |
+| Autorização | Políticas por permissão; perfis da seção 17 |
+| Agentes | Incremento 1: token de agente (hash armazenado). Incremento 2: certificado individual por agente, gRPC mTLS, rotação e revogação |
+| Segredos | Variáveis de ambiente / Docker secrets; nunca em texto puro |
+| Comandos críticos | Aprovação + `IdempotencyKey` + `ExpiresAt` + assinatura (incremento 2) |
+| Logs | Serilog com remoção de segredos |
+
+---
+
+## 8. Estratégia de testes (TDD)
+
+Ciclo: **teste vermelho → implementação mínima → refatoração**, um requisito por vez. Cada teste cita o código do requisito ou cenário (RFxxx / CTxxx) no nome ou em `[Trait]`.
+
+| Nível | Ferramenta | Foco |
+| --- | --- | --- |
+| Unitário (domínio) | xUnit | regras puras: LSN, estados, failover, alertas, comandos |
+| Aplicação | xUnit + fakes | casos de uso, auditoria, idempotência |
+| API | xUnit + `WebApplicationFactory` | contratos HTTP, status codes, fluxo cadastro → enroll → heartbeat |
+| Integração | Testcontainers (PostgreSQL, SQL Server) | persistência real e comandos `BACKUP/RESTORE` (incremento 4+, exige Docker no CI) |
+| Frontend | Vitest + Testing Library | componentes e páginas |
+| E2E | Playwright | fluxos críticos (incremento 7) |
+| Desastre | cenários CT001–CT025 em ambiente de homologação | incremento 8 |
+
+Mapa dos cenários obrigatórios já cobertos no domínio (incremento 1): CT008, CT009, CT010, CT013, CT014, CT015, CT021, CT022, CT024.
+
+---
+
+## 9. Plano de incrementos (sprints de 2 semanas)
+
+| Sprint | Entrega | Critério de pronto |
+| --- | --- | --- |
+| 1 | Solução, domínio núcleo, cadastro de servidores, enroll por token, heartbeat REST, dashboard esqueleto, Docker Compose | testes verdes, compose sobe |
+| 2 | Identity/OIDC/MFA, gRPC mTLS para agentes, fila SQLite, histórico de métricas | agente revogado rejeitado no canal TLS |
+| 3 | Dashboard em tempo real (SignalR), inventário/ações Docker | start/stop/restart auditados |
+| 4 | Agent.SqlServer: monitoramento, backups completo/log com CHECKSUM, transferência + SHA-256 | Testcontainers SQL Server |
+| 5 | Sincronização: inicialização, restore contínuo, atraso, pausa/retomada | CT006–CT010, CT012 |
+| 6 | Failover manual com witness, fencing, aprovação; failback | CT013–CT017, CT024 |
+| 7 | Health checks de aplicações, alertas (e-mail, Telegram, webhook), incidentes, auditoria UI | US006 |
+| 8 | Testes de desastre, pentest interno, homologação Fiado Digital | metas da seção 23 medidas |
+
+---
+
+## 10. Status do incremento 1
+
+| Item | Situação |
+| --- | --- |
+| Testes de domínio e aplicação | 97 verdes |
+| Testes de API | 11 verdes |
+| Testes do agente | 11 verdes |
+| Testes do frontend | 18 verdes |
+| Cenários CT cobertos por teste | CT006 (estado), CT008, CT009, CT010, CT011, CT012, CT013, CT014, CT015, CT016, CT021, CT022, CT024 |
+| Fluxo ponta a ponta verificado | cadastro → token → agente registra → heartbeat com métricas reais → dashboard `Online` |
+| Pendências conhecidas | heartbeats reenviados da fila local usam o horário de recebimento (incluir `CollectedAt` no sprint 2); compose não testado em Docker neste ambiente |
+
+## 11. Decisões e riscos
+
+| ID | Decisão / risco | Tratamento |
+| --- | --- | --- |
+| D1 | Heartbeat REST no incremento 1, gRPC mTLS no 2 | contratos em `Contracts` independem do transporte |
+| D2 | Testes de API usam EF InMemory; PostgreSQL real via Testcontainers no CI | ambiente de build atual não tem Docker |
+| R1 | Log a cada 30 s gera ~2.880 arquivos/dia por banco | retenção e limpeza preservando cadeias (seção 6.6) |
+| R2 | Fencing depende da API do provedor das VPS | provedor e método a definir com a Bonomi antes do sprint 6 |
+| R3 | SQL Server Express não tem Agent | agendamento pelo próprio agente BIM (BackgroundService) |

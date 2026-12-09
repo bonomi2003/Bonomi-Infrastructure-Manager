@@ -1,0 +1,12 @@
+bin/
+obj/
+node_modules/
+dist/
+*.user
+.vs/
+.idea/
+coverage/
+TestResults/
+*.db
+.env
+deploy/.env
