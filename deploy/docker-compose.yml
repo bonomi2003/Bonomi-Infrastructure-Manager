@@ -32,8 +32,16 @@ services:
       Security__RequireMfaForAdmins: "true"
       Bootstrap__AdminEmail: ${BIM_ADMIN_EMAIL:?defina BIM_ADMIN_EMAIL no .env}
       Bootstrap__AdminPassword: ${BIM_ADMIN_PASSWORD:?defina BIM_ADMIN_PASSWORD no .env}
+      Http__Port: "8080"
+      AgentGateway__Port: "8443"
+      AgentGateway__CaPath: /var/lib/bim/ca/agent-ca.pfx
+      AgentGateway__CaPassword: ${BIM_CA_PASSWORD:?defina BIM_CA_PASSWORD no .env}
+      AgentGateway__ServerNames: ${BIM_GATEWAY_NAMES:-localhost}
+    volumes:
+      - bimca:/var/lib/bim/ca
     ports:
       - "8080:8080"
+      - "8443:8443"   # gRPC mTLS dos agentes (expor somente na rede privada WireGuard)
 
   web:
     build:
@@ -46,3 +54,4 @@ services:
 
 volumes:
   pgdata:
+  bimca:

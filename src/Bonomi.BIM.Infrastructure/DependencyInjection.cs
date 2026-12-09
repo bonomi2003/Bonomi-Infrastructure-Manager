@@ -28,7 +28,9 @@ public static class DependencyInjection
         services.AddScoped<IServerRepository, ServerRepository>();
         services.AddScoped<IAuditLog, AuditLog>();
         services.AddSingleton<IClock, SystemClock>();
-        services.AddScoped<ServerService>();
+        services.AddScoped(sp => new ServerService(
+            sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<IClock>(),
+            sp.GetService<Bonomi.BIM.Application.Agents.IAgentCertificateAuthority>()));
         return services;
     }
 }

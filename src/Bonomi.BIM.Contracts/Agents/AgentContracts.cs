@@ -1,8 +1,11 @@
 namespace Bonomi.BIM.Contracts.Agents;
 
-public sealed record EnrollAgentRequest(Guid ServerId, string EnrollmentToken, string AgentVersion);
+/// <summary>CsrPem (opcional): CSR PKCS#10 em PEM para emissão do certificado mTLS do agente.</summary>
+public sealed record EnrollAgentRequest(Guid ServerId, string EnrollmentToken, string AgentVersion, string? CsrPem = null);
 
-public sealed record EnrollAgentResponse(Guid AgentId, string Credential, int HeartbeatIntervalSeconds);
+public sealed record EnrollAgentResponse(
+    Guid AgentId, string Credential, int HeartbeatIntervalSeconds,
+    string? CertificatePem = null, string? CaCertificatePem = null, DateTimeOffset? CertificateExpiresAt = null);
 
 public sealed record MetricsPayload(
     double CpuPercent, double MemoryPercent, double DiskPercent, long NetworkInBytesPerSec, long NetworkOutBytesPerSec,

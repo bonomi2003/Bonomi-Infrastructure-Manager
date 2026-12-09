@@ -1,4 +1,5 @@
 using Bonomi.BIM.Application.Abstractions;
+using Bonomi.BIM.Application.Agents;
 using Bonomi.BIM.Contracts.Agents;
 using Bonomi.BIM.Contracts.Common;
 using Bonomi.BIM.Contracts.Servers;
@@ -8,7 +9,7 @@ using Bonomi.BIM.Domain.Servers;
 namespace Bonomi.BIM.Application.Servers;
 
 /// <summary>Casos de uso de servidores e agentes (MOD-02, MOD-03, US001, US002).</summary>
-public sealed class ServerService(IServerRepository repository, IAuditLog audit, IClock clock)
+public sealed class ServerService(IServerRepository repository, IAuditLog audit, IClock clock, IAgentCertificateAuthority? certificateAuthority = null)
 {
     public const int HeartbeatIntervalSeconds = 10;
     private static readonly CommunicationThresholds Thresholds = CommunicationThresholds.Default;
@@ -38,27 +39,58 @@ public sealed class ServerService(IServerRepository repository, IAuditLog audit,
             throw new DomainException("Token de instalação inválido, expirado ou já utilizado.");
         }
 
-        string credential;
-        try
-        {
-            credential = server.EnrollAgent(r.EnrollmentToken, r.AgentVersion, now);
-        }
-        catch (DomainException)
+        if (!server.CanEnroll(r.EnrollmentToken, now))
         {
             await Audit(actor, "agent.enroll", $"server/{server.Id}", "Denied", "token inválido", ct);
             await repository.SaveChangesAsync(ct);
-            throw;
+            throw new DomainException("Token de instalação inválido, expirado ou já utilizado.");
         }
 
-        await Audit(actor, "agent.enroll", $"server/{server.Id}", "Success", $"agent={server.Agent!.Id} version={r.AgentVersion}", ct);
+        // O certificado é emitido antes de consumir o token: CSR inválido não queima o token.
+        var agentId = Guid.CreateVersion7(now);
+        IssuedCertificate? certificate = null;
+        if (!string.IsNullOrWhiteSpace(r.CsrPem))
+        {
+            if (certificateAuthority is null) throw new DomainException("Emissão de certificados indisponível.");
+            certificate = certificateAuthority.IssueAgentCertificate(r.CsrPem, agentId, now);
+        }
+
+        var credential = server.EnrollAgent(r.EnrollmentToken, r.AgentVersion, now, agentId);
+        if (certificate is not null) server.BindAgentCertificate(certificate.Thumbprint, certificate.NotAfter, now);
+
+        await Audit(actor, "agent.enroll", $"server/{server.Id}", "Success",
+            $"agent={agentId} version={r.AgentVersion} mtls={(certificate is not null).ToString().ToLowerInvariant()}", ct);
         await repository.SaveChangesAsync(ct);
-        return new EnrollAgentResponse(server.Agent.Id, credential, HeartbeatIntervalSeconds);
+        return new EnrollAgentResponse(agentId, credential, HeartbeatIntervalSeconds,
+            certificate?.CertificatePem, certificate is null ? null : certificateAuthority!.CaCertificatePem, certificate?.NotAfter);
+    }
+
+    /// <summary>Heartbeat pelo canal gRPC mTLS: autenticado pelo thumbprint do certificado de cliente.</summary>
+    public async Task<HeartbeatResponse> RecordHeartbeatByCertificateAsync(Guid agentId, string thumbprint, HeartbeatRequest r, CancellationToken ct)
+    {
+        var server = await AuthenticateCertificateAsync(agentId, thumbprint, ct);
+        return await RecordHeartbeatAsync(server, r, ct);
+    }
+
+    /// <summary>Rotação do certificado do agente, autenticada pelo certificado vigente.</summary>
+    public async Task<IssuedCertificate> RenewCertificateAsync(Guid agentId, string currentThumbprint, string csrPem, CancellationToken ct)
+    {
+        if (certificateAuthority is null) throw new DomainException("Emissão de certificados indisponível.");
+        var now = clock.UtcNow;
+        var server = await AuthenticateCertificateAsync(agentId, currentThumbprint, ct);
+        var issued = certificateAuthority.IssueAgentCertificate(csrPem, agentId, now);
+        server.BindAgentCertificate(issued.Thumbprint, issued.NotAfter, now);
+        await Audit(new Actor($"agent/{agentId}", "mtls"), "agent.certificate.renew", $"agent/{agentId}", "Success", $"expira={issued.NotAfter:O}", ct);
+        await repository.SaveChangesAsync(ct);
+        return issued;
     }
 
     public async Task<HeartbeatResponse> RecordHeartbeatAsync(Guid agentId, string credential, HeartbeatRequest r, CancellationToken ct)
+        => await RecordHeartbeatAsync(await AuthenticateAgentAsync(agentId, credential, ct), r, ct);
+
+    private async Task<HeartbeatResponse> RecordHeartbeatAsync(Server server, HeartbeatRequest r, CancellationToken ct)
     {
         var now = clock.UtcNow;
-        var server = await AuthenticateAgentAsync(agentId, credential, ct);
 
         server.RecordHeartbeat(new Heartbeat(r.OperatingSystem, r.CpuCount, r.MemoryBytes, r.StorageBytes, r.AgentVersion), now);
         if (r.Metrics is { } m)
@@ -129,6 +161,14 @@ public sealed class ServerService(IServerRepository repository, IAuditLog audit,
     {
         var server = await repository.GetByAgentIdAsync(agentId, ct);
         if (server?.Agent is null || !server.Agent.VerifyCredential(credential))
+            throw new UnauthorizedAgentException();
+        return server;
+    }
+
+    private async Task<Server> AuthenticateCertificateAsync(Guid agentId, string thumbprint, CancellationToken ct)
+    {
+        var server = await repository.GetByAgentIdAsync(agentId, ct);
+        if (server?.Agent is null || !server.Agent.AcceptsCertificate(thumbprint, clock.UtcNow))
             throw new UnauthorizedAgentException();
         return server;
     }
