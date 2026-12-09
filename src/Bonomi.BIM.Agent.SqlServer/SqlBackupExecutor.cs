@@ -1,0 +1,166 @@
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using Bonomi.BIM.Contracts.Agents;
+using Microsoft.Data.SqlClient;
+
+namespace Bonomi.BIM.Agent.SqlServer;
+
+public enum SqlBackupKind { Full, Log }
+
+public sealed record LastBackups(DateTimeOffset? Full, DateTimeOffset? Log);
+
+/// <summary>
+/// BACKUP DATABASE/LOG com CHECKSUM, RESTORE VERIFYONLY, metadados do msdb e SHA-256 (SDD §14.3).
+/// <paramref name="serverBackupDirectory"/> é o diretório como o SQL Server o vê; <paramref name="localBackupDirectory"/>,
+/// como o agente o vê (iguais quando os dois rodam no mesmo sistema de arquivos).
+/// Nunca lança por erro do SQL Server: devolve um BackupReport com Succeeded = false.
+/// </summary>
+public sealed partial class SqlBackupExecutor(string connectionString, string serverBackupDirectory, string? localBackupDirectory = null) : IBackupExecutor
+{
+    public string LocalPathOf(BackupReport report) => Path.Combine(_local, SafeName(report.DatabaseName), report.FileName!);
+
+    private readonly string _local = localBackupDirectory ?? serverBackupDirectory;
+    private readonly char _serverSeparator = serverBackupDirectory.Contains('\\') ? '\\' : '/';
+    public static readonly TimeSpan CommandTimeout = TimeSpan.FromHours(2);
+
+    public async Task<BackupReport> BackupAsync(string database, SqlBackupKind kind, CancellationToken ct, Guid? commandId = null)
+    {
+        var type = kind == SqlBackupKind.Full ? "Full" : "TransactionLog";
+        var started = DateTimeOffset.UtcNow;
+        var instance = "";
+        try
+        {
+            await using var conn = new SqlConnection(connectionString);
+            await conn.OpenAsync(ct);
+            instance = await ScalarAsync<string>(conn, "SELECT CAST(ISNULL(SERVERPROPERTY('InstanceName'), 'MSSQLSERVER') AS nvarchar(128))", null, ct);
+
+            var canonical = await ScalarAsync<string?>(conn, "SELECT name FROM sys.databases WHERE name = @n AND database_id > 4", ("@n", database), ct);
+            if (canonical is null) return BackupReport.Failure(instance, database, type, $"Banco '{database}' não encontrado na instância.", started, commandId);
+
+            var folder = SafeName(canonical);
+            var stamp = started.UtcDateTime.ToString("yyyyMMddHHmmssfff");
+            var fileName = $"{folder}_{(kind == SqlBackupKind.Full ? "FULL" : "LOG")}_{stamp}_{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))}.{(kind == SqlBackupKind.Full ? "bak" : "trn")}";
+            var serverDir = $"{serverBackupDirectory.TrimEnd('/', '\\')}{_serverSeparator}{folder}";
+            var serverPath = $"{serverDir}{_serverSeparator}{fileName}";
+
+            await ExecAsync(conn, "EXEC master.sys.xp_create_subdir @d", ("@d", serverDir), ct);
+            var quoted = "[" + canonical.Replace("]", "]]") + "]";
+            var backupSql = kind == SqlBackupKind.Full
+                ? $"BACKUP DATABASE {quoted} TO DISK = @p WITH CHECKSUM, INIT"
+                : $"BACKUP LOG {quoted} TO DISK = @p WITH CHECKSUM, INIT";
+            await ExecAsync(conn, backupSql, ("@p", serverPath), ct);
+            await ExecAsync(conn, "RESTORE VERIFYONLY FROM DISK = @p WITH CHECKSUM", ("@p", serverPath), ct);
+
+            await using var meta = new SqlCommand("""
+                SELECT TOP 1 bs.backup_set_uuid, bs.first_lsn, bs.last_lsn, bs.checkpoint_lsn, bs.database_backup_lsn,
+                       bs.last_recovery_fork_guid, bs.first_recovery_fork_guid,
+                       DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), bs.backup_start_date),
+                       DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), bs.backup_finish_date)
+                FROM msdb.dbo.backupset bs
+                JOIN msdb.dbo.backupmediafamily mf ON mf.media_set_id = bs.media_set_id
+                WHERE mf.physical_device_name = @p
+                ORDER BY bs.backup_set_id DESC
+                """, conn);
+            meta.Parameters.AddWithValue("@p", serverPath);
+            await using var r = await meta.ExecuteReaderAsync(ct);
+            if (!await r.ReadAsync(ct)) return BackupReport.Failure(instance, canonical, type, "Backup sem registro no msdb.", started, commandId);
+
+            var localPath = Path.Combine(_local, folder, fileName);
+            var info = new FileInfo(localPath);
+            if (!info.Exists) return BackupReport.Failure(instance, canonical, type, $"Arquivo não encontrado pelo agente em {localPath}.", started, commandId);
+            var sha = await BackupHasher.ComputeSha256Async(localPath, ct);
+
+            return new BackupReport(instance, canonical, type, true, null, fileName, serverPath, info.Length, sha,
+                r.GetDecimal(1), r.GetDecimal(2), r.IsDBNull(3) ? 0 : r.GetDecimal(3), r.IsDBNull(4) ? 0 : r.GetDecimal(4),
+                r.IsDBNull(5) ? null : r.GetGuid(5), r.IsDBNull(6) ? null : r.GetGuid(6), r.GetGuid(0),
+                Utc(r.GetDateTime(7)), Utc(r.GetDateTime(8)), commandId);
+        }
+        catch (Exception ex) when (ex is SqlException or IOException or UnauthorizedAccessException)
+        {
+            return BackupReport.Failure(instance, database, type, ex.Message, started, commandId);
+        }
+    }
+
+    /// <summary>Último backup de cada tipo registrado no msdb (o agendamento continua certo depois de reiniciar).</summary>
+    public async Task<LastBackups> GetLastBackupsAsync(string database, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand("""
+            SELECT type, MAX(DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), backup_finish_date))
+            FROM msdb.dbo.backupset WHERE database_name = @n AND type IN ('D', 'L') GROUP BY type
+            """, conn);
+        cmd.Parameters.AddWithValue("@n", database);
+        DateTimeOffset? full = null, log = null;
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            if (r.GetString(0) == "D") full = Utc(r.GetDateTime(1));
+            else log = Utc(r.GetDateTime(1));
+        }
+        return new LastBackups(full, log);
+    }
+
+    private static DateTimeOffset Utc(DateTime d) => new(DateTime.SpecifyKind(d, DateTimeKind.Utc));
+
+    public static string SafeName(string name) => UnsafeChars().Replace(name, "_");
+
+    private static async Task ExecAsync(SqlConnection c, string sql, (string, object) p, CancellationToken ct)
+    {
+        await using var cmd = new SqlCommand(sql, c) { CommandTimeout = (int)CommandTimeout.TotalSeconds };
+        cmd.Parameters.AddWithValue(p.Item1, p.Item2);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task<T> ScalarAsync<T>(SqlConnection c, string sql, (string, object)? p, CancellationToken ct)
+    {
+        await using var cmd = new SqlCommand(sql, c);
+        if (p is { } x) cmd.Parameters.AddWithValue(x.Item1, x.Item2);
+        var v = await cmd.ExecuteScalarAsync(ct);
+        return v is null or DBNull ? default! : (T)v;
+    }
+
+    [GeneratedRegex("[^A-Za-z0-9_-]")]
+    private static partial Regex UnsafeChars();
+}
+
+public static class BackupHasher
+{
+    public static async Task<string> ComputeSha256Async(string path, CancellationToken ct)
+    {
+        await using var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true);
+        return Convert.ToHexStringLower(await SHA256.HashDataAsync(s, ct));
+    }
+}
+
+/// <summary>Cópia verificada para um diretório montado (SDD §14.4): temporário → hash → renomeia.</summary>
+public sealed class BackupTransfer(string targetDirectory)
+{
+    public async Task<string?> TransferAsync(string localPath, string databaseFolder, string expectedSha256, CancellationToken ct)
+    {
+        var dir = Path.Combine(targetDirectory, SqlBackupExecutor.SafeName(databaseFolder));
+        Directory.CreateDirectory(dir);
+        var final = Path.Combine(dir, Path.GetFileName(localPath));
+        var partial = final + ".partial";
+        try
+        {
+            await using (var src = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true))
+            await using (var dst = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, useAsync: true))
+                await src.CopyToAsync(dst, ct);
+
+            var actual = await BackupHasher.ComputeSha256Async(partial, ct);
+            if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                File.Delete(partial);
+                return "SHA-256 divergente no destino; cópia descartada.";
+            }
+            File.Move(partial, final, overwrite: false);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (File.Exists(partial)) File.Delete(partial);
+            return $"Falha na transferência: {ex.Message}";
+        }
+    }
+}

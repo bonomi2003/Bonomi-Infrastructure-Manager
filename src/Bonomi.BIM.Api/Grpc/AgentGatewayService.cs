@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Bonomi.BIM.Application.Abstractions;
+using Bonomi.BIM.Application.Databases;
 using Bonomi.BIM.Application.Docker;
 using Bonomi.BIM.Application.Servers;
 using Bonomi.BIM.Contracts.Agents;
@@ -24,8 +25,27 @@ public static class AgentCertificateIdentity
 }
 
 /// <summary>AgentGateway gRPC (SDD §12.5). Só é exposto na porta mTLS dedicada.</summary>
-public sealed class AgentGatewayService(ServerService servers, DockerService docker, AgentCertificateAuthority ca, IClock clock) : AgentGateway.AgentGatewayBase
+public sealed class AgentGatewayService(ServerService servers, DockerService docker, DatabaseService databases, AgentCertificateAuthority ca, IClock clock)
+    : AgentGateway.AgentGatewayBase
 {
+    public override async Task<InventoryAck> ReportDatabases(DatabaseInventory request, ServerCallContext context)
+    {
+        var (agentId, thumbprint) = Authenticate(context);
+        await Guard(async () =>
+        {
+            await databases.ReportDatabasesAsync(agentId, thumbprint, request.Databases.Select(d => d.ToReport()).ToList(), context.CancellationToken);
+            return true;
+        });
+        return new InventoryAck { Containers = request.Databases.Count };
+    }
+
+    public override async Task<BackupAck> ReportBackup(BackupMessage request, ServerCallContext context)
+    {
+        var (agentId, thumbprint) = Authenticate(context);
+        var id = await Guard(() => databases.ReportBackupAsync(agentId, thumbprint, request.ToReport(), context.CancellationToken));
+        return new BackupAck { BackupId = id == Guid.Empty ? "" : id.ToString() };
+    }
+
     public override async Task<InventoryAck> ReportInventory(ContainerInventory request, ServerCallContext context)
     {
         var (agentId, thumbprint) = Authenticate(context);

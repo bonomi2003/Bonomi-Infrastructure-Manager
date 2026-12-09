@@ -213,7 +213,7 @@ public class ContainerCommandHandlerTests
 }
 
 [Trait("Req", "RF039")]
-public class DockerAgentLoopTests
+public class AgentCycleTests
 {
     private static readonly DateTimeOffset T0 = new(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
 
@@ -245,10 +245,10 @@ public class DockerAgentLoopTests
     private DateTimeOffset _now = T0;
     private readonly FakeGateway _gateway = new();
 
-    private DockerAgentLoop Loop(bool allow = true)
+    private AgentCycle Loop(bool allow = true)
     {
         var engine = new StaticEngine();
-        return new DockerAgentLoop(engine, new CommandDispatcher(ContainerCommandHandler.All(engine, allow), () => _now), () => _now, TimeSpan.FromSeconds(15));
+        return new AgentCycle(engine, new CommandDispatcher(ContainerCommandHandler.All(engine, allow), () => _now), () => _now, TimeSpan.FromSeconds(15));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Bonomi.BIM.Api;
 using Bonomi.BIM.Api.Endpoints;
 using Bonomi.BIM.Api.Grpc;
@@ -19,6 +20,13 @@ builder.Services.AddExceptionHandler<BimExceptionHandler>();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("database", tags: ["ready"]);
+
+// Chaves de proteção de dados (tokens bearer, cookies) fora do container, para um restart não derrubar sessões (SDD §14.8).
+var keysDirectory = builder.Configuration["DataProtection:KeysDirectory"];
+if (!string.IsNullOrWhiteSpace(keysDirectory))
+    builder.Services.AddDataProtection()
+        .SetApplicationName("Bonomi.BIM")
+        .PersistKeysToFileSystem(new DirectoryInfo(keysDirectory));
 
 // Usuários: ASP.NET Core Identity com tokens bearer e TOTP (SDD §12.1).
 builder.Services
@@ -69,6 +77,7 @@ v1.MapServerEndpoints();
 v1.MapAgentEndpoints();
 v1.MapDashboardEndpoints();
 v1.MapDockerEndpoints();
+v1.MapDatabaseEndpoints();
 app.MapHub<DashboardHub>(DashboardHub.Path);
 app.MapAgentGateway();
 

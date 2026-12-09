@@ -1,0 +1,113 @@
+using System.Security.Cryptography;
+using Bonomi.BIM.Agent.SqlServer;
+
+namespace Bonomi.BIM.Agent.SqlServer.Tests;
+
+[Collection(SqlServerCollection.Name)]
+[Trait("Category", "SqlServer")]
+public sealed class SqlServerAgentTests(SqlServerFixture sql)
+{
+    private SqlBackupExecutor Executor() => new(sql.ConnectionString, SqlServerFixture.ServerBackupDirectory, sql.LocalBackupDirectory);
+
+    private static string Unique(string prefix) => $"{prefix}_{Guid.NewGuid():N}"[..20];
+
+    [Fact, Trait("Req", "RF050")]
+    public async Task Monitor_reports_express_edition_and_user_databases()
+    {
+        var db = await sql.CreateDatabaseAsync(Unique("Mon"));
+
+        var list = await new SqlServerMonitor(sql.ConnectionString).CollectAsync(default);
+
+        var report = Assert.Single(list, d => d.Name == db);
+        Assert.Equal(4, report.EngineEdition);
+        Assert.Contains("Express", report.Edition);
+        Assert.StartsWith("16.", report.Version);
+        Assert.Equal("ONLINE", report.State);
+        Assert.Equal("FULL", report.RecoveryModel);
+        Assert.True(report.DataSizeBytes > 0);
+        Assert.True(report.LogSizeBytes > 0);
+        Assert.DoesNotContain(list, d => d.Name is "master" or "tempdb" or "model" or "msdb");
+    }
+
+    [Fact, Trait("Req", "RF064")]
+    public async Task Full_backup_with_checksum_is_verified_hashed_and_has_lsns()
+    {
+        var db = await sql.CreateDatabaseAsync(Unique("Full"));
+
+        var r = await Executor().BackupAsync(db, SqlBackupKind.Full, default);
+
+        Assert.True(r.Succeeded, r.Error);
+        Assert.Equal("Full", r.BackupType);
+        Assert.EndsWith(".bak", r.FileName);
+        Assert.StartsWith($"{SqlServerFixture.ServerBackupDirectory}/{db}/", r.FilePath);
+        Assert.True(r.LastLsn > r.FirstLsn);
+        Assert.NotNull(r.BackupSetUuid);
+        Assert.NotNull(r.RecoveryForkId);
+        Assert.True(r.SizeBytes > 0);
+        var local = Path.Combine(sql.LocalBackupDirectory, db, r.FileName!);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(await File.ReadAllBytesAsync(local))), r.Sha256);
+    }
+
+    [Fact, Trait("Req", "RF066")]
+    public async Task Consecutive_log_backups_form_a_continuous_lsn_chain()
+    {
+        var db = await sql.CreateDatabaseAsync(Unique("Log"));
+        var exec = Executor();
+        var full = await exec.BackupAsync(db, SqlBackupKind.Full, default);
+        await sql.ExecAsync(db, "CREATE TABLE t (id int); INSERT t VALUES (1);");
+        var log1 = await exec.BackupAsync(db, SqlBackupKind.Log, default);
+        await sql.ExecAsync(db, "INSERT t VALUES (2);");
+        var log2 = await exec.BackupAsync(db, SqlBackupKind.Log, default);
+
+        Assert.True(log1.Succeeded, log1.Error);
+        Assert.True(log2.Succeeded, log2.Error);
+        Assert.Equal("TransactionLog", log1.BackupType);
+        Assert.EndsWith(".trn", log1.FileName);
+        // Regras da SDD §14.5, conferidas contra o SQL Server de verdade.
+        Assert.True(log1.FirstLsn <= full.LastLsn && full.LastLsn < log1.LastLsn);
+        Assert.Equal(log1.LastLsn, log2.FirstLsn);
+        Assert.Equal(full.RecoveryForkId, log1.RecoveryForkId);
+        Assert.NotEqual(log1.FileName, log2.FileName);
+    }
+
+    [Fact]
+    public async Task Log_backup_of_simple_recovery_database_fails_with_message()
+    {
+        var db = await sql.CreateDatabaseAsync(Unique("Simple"), "SIMPLE");
+
+        var r = await Executor().BackupAsync(db, SqlBackupKind.Log, default);
+
+        Assert.False(r.Succeeded);
+        Assert.Contains("SIMPLE", r.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("naoexiste")]
+    [InlineData("x]; DROP DATABASE master; --")]
+    public async Task Unknown_or_malicious_database_name_is_refused_without_running_backup(string name)
+    {
+        var r = await Executor().BackupAsync(name, SqlBackupKind.Full, default);
+        Assert.False(r.Succeeded);
+        Assert.Contains("não encontrado", r.Error);
+    }
+
+    [Fact]
+    public async Task Database_names_with_brackets_are_escaped()
+    {
+        var db = await sql.CreateDatabaseAsync("Fiado]Teste");
+        var r = await Executor().BackupAsync(db, SqlBackupKind.Full, default);
+        Assert.True(r.Succeeded, r.Error);
+    }
+
+    [Fact, Trait("Req", "RF067")]
+    public async Task Last_backups_are_read_from_msdb_after_restart()
+    {
+        var db = await sql.CreateDatabaseAsync(Unique("Hist"));
+        await Executor().BackupAsync(db, SqlBackupKind.Full, default);
+
+        var last = await Executor().GetLastBackupsAsync(db, default);
+
+        Assert.NotNull(last.Full);
+        Assert.Null(last.Log);
+    }
+}

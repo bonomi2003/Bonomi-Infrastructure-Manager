@@ -76,10 +76,29 @@ internal sealed class RecordingNotifier : Bonomi.BIM.Application.Abstractions.IR
 
     public Task ServerChangedAsync(Bonomi.BIM.Contracts.Servers.ServerDto server, CancellationToken ct) { Events.Add($"server:{server.Id}"); return Task.CompletedTask; }
     public Task ContainersChangedAsync(Guid serverId, CancellationToken ct) { Events.Add($"containers:{serverId}"); return Task.CompletedTask; }
+    public Task DatabasesChangedAsync(Guid serverId, CancellationToken ct) { Events.Add($"databases:{serverId}"); return Task.CompletedTask; }
+    public Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct) { Events.Add($"backup:{backup.Status}"); return Task.CompletedTask; }
     public Task OperationChangedAsync(Bonomi.BIM.Contracts.Docker.OperationDto operation, CancellationToken ct)
     {
         Events.Add($"operation:{operation.Status}");
         Operations.Add(operation);
         return Task.CompletedTask;
     }
+}
+
+internal sealed class InMemoryDatabaseRepository : Bonomi.BIM.Application.Databases.IDatabaseRepository
+{
+    public List<Bonomi.BIM.Domain.Databases.SqlDatabase> Databases { get; } = new();
+    public List<Bonomi.BIM.Domain.Replication.BackupRecord> Backups { get; } = new();
+
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Databases.SqlDatabase>> ListAsync(Guid? serverId, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Databases.SqlDatabase>>(Databases.Where(d => serverId is null || d.ServerId == serverId).OrderBy(d => d.Name).ToList());
+    public Task<Bonomi.BIM.Domain.Databases.SqlDatabase?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult(Databases.FirstOrDefault(d => d.Id == id));
+    public Task AddRangeAsync(IEnumerable<Bonomi.BIM.Domain.Databases.SqlDatabase> databases, CancellationToken ct) { Databases.AddRange(databases); return Task.CompletedTask; }
+    public void RemoveRange(IEnumerable<Bonomi.BIM.Domain.Databases.SqlDatabase> databases) { foreach (var d in databases.ToList()) Databases.Remove(d); }
+    public Task AddBackupAsync(Bonomi.BIM.Domain.Replication.BackupRecord backup, CancellationToken ct) { Backups.Add(backup); return Task.CompletedTask; }
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Replication.BackupRecord>> ListBackupsAsync(Guid databaseId, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.BackupRecord>>(Backups.Where(b => b.DatabaseId == databaseId).OrderByDescending(b => b.RecordedAt).ThenByDescending(b => b.FinishedAt).Take(take).ToList());
+    public Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct)
+        => Task.FromResult(Backups.Any(b => b.DatabaseId == databaseId && b.BackupSetUuid == backupSetUuid));
 }

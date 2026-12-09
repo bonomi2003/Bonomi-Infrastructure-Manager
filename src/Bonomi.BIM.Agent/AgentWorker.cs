@@ -1,6 +1,8 @@
 using Bonomi.BIM.Agent.Commands;
 using Bonomi.BIM.Agent.Communication;
 using Bonomi.BIM.Agent.Docker;
+using Bonomi.BIM.Agent.Sql;
+using Bonomi.BIM.Agent.SqlServer;
 using Bonomi.BIM.Contracts.Agents;
 using Microsoft.Extensions.Options;
 
@@ -15,6 +17,8 @@ public sealed class AgentWorker(
     IOptions<AgentOptions> options, ILogger<AgentWorker> logger) : BackgroundService
 {
     public static readonly string Version = typeof(AgentWorker).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+
+    private volatile GrpcAgentGatewayClient? _gateway;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -36,7 +40,22 @@ public sealed class AgentWorker(
             logger.LogInformation("Heartbeat via REST (sem certificado mTLS).");
         }
 
-        var docker = grpc is null ? null : CreateDockerLoop(o.Docker);
+        _gateway = grpc;
+        AgentCycle? cycle = null;
+        Task sqlLoop = Task.CompletedTask;
+        if (grpc is not null)
+        {
+            var engine = CreateDockerEngine(o.Docker);
+            var handlers = new List<IAgentCommandHandler>();
+            if (engine is not null) handlers.AddRange(ContainerCommandHandler.All(engine, o.Docker.AllowOperations));
+            if (CreateSqlServer(o.SqlServer) is var (sqlLoopInstance, coordinator) && sqlLoopInstance is not null)
+            {
+                handlers.AddRange(SqlBackupCommandHandler.All(coordinator!, () => _gateway));
+                sqlLoop = RunSqlLoopAsync(sqlLoopInstance, ct);
+            }
+            cycle = new AgentCycle(engine, new CommandDispatcher(handlers, () => DateTimeOffset.UtcNow), () => DateTimeOffset.UtcNow,
+                TimeSpan.FromSeconds(Math.Max(5, o.Docker.InventoryIntervalSeconds)));
+        }
 
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(o.HeartbeatIntervalSeconds));
         do
@@ -49,21 +68,23 @@ public sealed class AgentWorker(
                     grpc.Dispose();
                     grpc = new GrpcAgentGatewayClient(o.GrpcUrl!, certificates);
                     transport = grpc;
+                    _gateway = grpc;
                     logger.LogInformation("Certificado do agente renovado.");
                 }
                 await sender.SendOnceAsync(transport, ct);
-                if (docker is not null && grpc is not null) await docker.RunOnceAsync(grpc, grpc.LastPendingCommands, ct);
+                if (cycle is not null && grpc is not null) await cycle.RunOnceAsync(grpc, grpc.LastPendingCommands, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogWarning(ex, "Falha no ciclo de heartbeat; pendências mantidas na fila local.");
             }
         } while (await timer.WaitForNextTickAsync(ct));
+        await sqlLoop;
         grpc?.Dispose();
     }
 
     /// <summary>Inventário e comandos Docker só existem no canal mTLS (SDD §13, D3).</summary>
-    private DockerAgentLoop? CreateDockerLoop(DockerAgentOptions d)
+    private DockerEngineClient? CreateDockerEngine(DockerAgentOptions d)
     {
         if (!d.Enabled) return null;
         var endpoint = string.IsNullOrWhiteSpace(d.Endpoint) ? DockerEngineClient.DefaultEndpoint : d.Endpoint;
@@ -79,10 +100,48 @@ public sealed class AgentWorker(
             logger.LogInformation("Docker não encontrado em {Endpoint}; inventário Docker desativado.", endpoint);
             return null;
         }
-        var engine = new DockerEngineClient(DockerEngineClient.CreateHttpClient(endpoint));
         logger.LogInformation("Inventário Docker via {Endpoint}; operações {State}.", endpoint, d.AllowOperations ? "habilitadas" : "desabilitadas");
-        return new DockerAgentLoop(engine, new CommandDispatcher(ContainerCommandHandler.All(engine, d.AllowOperations), () => DateTimeOffset.UtcNow),
-            () => DateTimeOffset.UtcNow, TimeSpan.FromSeconds(Math.Max(5, d.InventoryIntervalSeconds)));
+        return new DockerEngineClient(DockerEngineClient.CreateHttpClient(endpoint));
+    }
+
+    /// <summary>Módulo SQL Server (SDD §14): só com Agent:SqlServer:ConnectionString e BackupDirectory.</summary>
+    private (SqlServerAgentLoop? Loop, SqlBackupCoordinator? Coordinator) CreateSqlServer(SqlServerAgentOptions s)
+    {
+        if (string.IsNullOrWhiteSpace(s.ConnectionString)) return (null, null);
+        if (string.IsNullOrWhiteSpace(s.BackupDirectory))
+        {
+            logger.LogError("Agent:SqlServer:BackupDirectory é obrigatório com Agent:SqlServer:ConnectionString; módulo SQL Server desligado.");
+            return (null, null);
+        }
+        var clock = () => DateTimeOffset.UtcNow;
+        var executor = new SqlBackupExecutor(s.ConnectionString, s.BackupDirectory, s.LocalBackupDirectory);
+        var transfer = string.IsNullOrWhiteSpace(s.TransferDirectory) ? null : new BackupTransfer(s.TransferDirectory);
+        var coordinator = new SqlBackupCoordinator(executor, transfer, clock);
+        var policy = new BackupPolicy(TimeOnly.TryParse(s.FullBackupAtUtc, out var at) ? at : new TimeOnly(2, 0), Math.Max(0, s.LogIntervalSeconds));
+        logger.LogInformation("SQL Server monitorado; backups automáticos {State} (completo às {Full} UTC, log a cada {Log} s).",
+            s.AutomaticBackups ? "ligados" : "desligados", policy.FullAtUtc, policy.LogIntervalSeconds);
+        return (new SqlServerAgentLoop(new SqlServerMonitor(s.ConnectionString), coordinator, policy, s.AutomaticBackups, s.Databases, clock,
+            TimeSpan.FromSeconds(Math.Max(10, s.MonitorIntervalSeconds))), coordinator);
+    }
+
+    private async Task RunSqlLoopAsync(SqlServerAgentLoop loop, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            do
+            {
+                try
+                {
+                    if (_gateway is { } gw) await loop.RunOnceAsync(gw, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "Falha no ciclo do SQL Server.");
+                }
+            } while (await timer.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) { }
     }
 
     private async Task<AgentIdentity?> EnsureEnrolledAsync(CancellationToken ct)

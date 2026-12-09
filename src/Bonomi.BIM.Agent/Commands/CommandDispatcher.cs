@@ -17,18 +17,17 @@ public interface IAgentCommandHandler
 public sealed class CommandDispatcher(IEnumerable<IAgentCommandHandler> handlers, Func<DateTimeOffset> clock)
 {
     private readonly Dictionary<string, IAgentCommandHandler> _handlers = handlers.ToDictionary(h => h.CommandType, StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, AgentCommandResult> _executed = new(StringComparer.Ordinal);
+    // A mesma chave entregue duas vezes, mesmo em paralelo, executa uma única vez.
+    private readonly ConcurrentDictionary<string, Lazy<Task<AgentCommandResult>>> _executed = new(StringComparer.Ordinal);
 
-    public async Task<AgentCommandResult> DispatchAsync(AgentCommandEnvelope command, CancellationToken ct)
+    public Task<AgentCommandResult> DispatchAsync(AgentCommandEnvelope command, CancellationToken ct)
     {
-        if (_executed.TryGetValue(command.IdempotencyKey, out var previous)) return previous;
         if (!_handlers.TryGetValue(command.Type, out var handler))
-            return AgentCommandResult.Failure(command.Id, $"Tipo de comando não suportado: {command.Type}");
-        if (clock() > command.ExpiresAt)
-            return AgentCommandResult.Failure(command.Id, "Comando expirado.");
+            return Task.FromResult(AgentCommandResult.Failure(command.Id, $"Tipo de comando não suportado: {command.Type}"));
+        if (clock() > command.ExpiresAt && !_executed.ContainsKey(command.IdempotencyKey))
+            return Task.FromResult(AgentCommandResult.Failure(command.Id, "Comando expirado."));
 
-        var result = await handler.ExecuteAsync(command, ct);
-        _executed[command.IdempotencyKey] = result;
-        return result;
+        return _executed.GetOrAdd(command.IdempotencyKey,
+            _ => new Lazy<Task<AgentCommandResult>>(() => handler.ExecuteAsync(command, ct))).Value;
     }
 }

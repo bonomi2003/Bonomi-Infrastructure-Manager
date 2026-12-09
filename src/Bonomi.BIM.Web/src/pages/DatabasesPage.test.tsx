@@ -1,0 +1,113 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { ThemeProvider } from '@mui/material/styles';
+import { DatabasesPage } from './DatabasesPage';
+import { buildTheme } from '../theme';
+import type { Backup, Database, OperationAccepted } from '../api/types';
+import { createFakeRealtime } from '../api/realtime';
+
+const chain = (state: string, extra: Partial<Database['backupChain']> = {}) => ({
+  state, recoveryPoint: '2026-12-09T20:59:30Z', brokenAfterLsn: null, logsSinceFull: 12, lastFullAt: '2026-12-09T02:00:05Z',
+  lastLogAt: '2026-12-09T20:59:30Z', ...extra,
+});
+
+const dbs: Database[] = [
+  { id: 'd1', serverId: 's1', serverName: 'SQL-01', instanceName: 'MSSQLSERVER', name: 'FiadoDigital', version: '16.0.4135.4',
+    edition: 'Express Edition (64-bit)', isExpress: true, state: 'ONLINE', recoveryModel: 'Full', dataSizeBytes: 8.6 * 1024 ** 3,
+    logSizeBytes: 512 * 1024 ** 2, logUsedBytes: 20 * 1024 ** 2, activeConnections: 14, expressLimitStatus: 'Warning',
+    expressUsagePercent: 86, backupChain: chain('Healthy'), reportedAt: '2026-12-09T21:00:00Z' },
+  { id: 'd2', serverId: 's1', serverName: 'SQL-01', instanceName: 'MSSQLSERVER', name: 'Relatorios', version: '16.0.4135.4',
+    edition: 'Express Edition (64-bit)', isExpress: true, state: 'ONLINE', recoveryModel: 'Simple', dataSizeBytes: 1024 ** 3,
+    logSizeBytes: 64 * 1024 ** 2, logUsedBytes: null, activeConnections: 0, expressLimitStatus: 'Ok', expressUsagePercent: 10,
+    backupChain: chain('Broken', { brokenAfterLsn: '46000000123456702001' }), reportedAt: '2026-12-09T21:00:00Z' },
+];
+
+const backups: Backup[] = [
+  { id: 'b1', databaseId: 'd1', serverId: 's1', databaseName: 'FiadoDigital', backupType: 'TransactionLog', status: 'Verified',
+    fileName: 'FiadoDigital_LOG_1.trn', sizeBytes: 81920, sha256: 'e'.repeat(64), firstLsn: '100', lastLsn: '200',
+    startedAt: '2026-12-09T20:59:29Z', finishedAt: '2026-12-09T20:59:30Z', durationSeconds: 1, error: null, operationId: null },
+  { id: 'b2', databaseId: 'd1', serverId: 's1', databaseName: 'FiadoDigital', backupType: 'Full', status: 'Failed',
+    fileName: null, sizeBytes: 0, sha256: null, firstLsn: '0', lastLsn: '0', startedAt: '2026-12-09T02:00:00Z',
+    finishedAt: '2026-12-09T02:00:00Z', durationSeconds: 0, error: 'disco cheio', operationId: null },
+];
+
+const accepted: OperationAccepted = { operationId: 'op', status: 'Pending', operationType: 'BackupFull', message: 'ok' };
+type Request = (id: string, type: 'Full' | 'Log', key: string) => Promise<OperationAccepted>;
+
+function renderPage(canRun = true) {
+  const realtime = createFakeRealtime();
+  const load = vi.fn(() => Promise.resolve(dbs));
+  const loadBackups = vi.fn((_: string) => Promise.resolve(backups));
+  const request = vi.fn<Request>(() => Promise.resolve(accepted));
+  render(
+    <ThemeProvider theme={buildTheme('dark')}>
+      <DatabasesPage loadDatabases={load} loadBackups={loadBackups} requestBackup={request} canRunBackups={canRun} realtime={realtime} />
+    </ThemeProvider>,
+  );
+  return { realtime, load, loadBackups, request };
+}
+
+describe('DatabasesPage', () => {
+  it('lista bancos com edição, tamanho, uso do Express, conexões e cadeia (RF050–RF055, RF062, RF076)', async () => {
+    renderPage();
+    const row = (await screen.findByText('FiadoDigital')).closest('tr')!;
+    expect(within(row).getByText('SQL-01')).toBeInTheDocument();
+    expect(within(row).getByText(/Express/)).toBeInTheDocument();
+    expect(within(row).getByText('8,6 GB')).toBeInTheDocument();
+    expect(within(row).getByText('86% do limite')).toBeInTheDocument();
+    expect(within(row).getByText('14')).toBeInTheDocument();
+    expect(within(row).getByText('Íntegra')).toBeInTheDocument();
+    const broken = screen.getByText('Relatorios').closest('tr')!;
+    expect(within(broken).getByText('Quebrada')).toBeInTheDocument();
+  });
+
+  it('mostra o log em uso só quando o agente informa', async () => {
+    renderPage();
+    const full = (await screen.findByText('FiadoDigital')).closest('tr')!;
+    expect(within(full).getByText(/20 MB em uso/)).toBeInTheDocument();
+    const simple = screen.getByText('Relatorios').closest('tr')!;
+    expect(within(simple).queryByText(/em uso/)).not.toBeInTheDocument();
+  });
+
+  it('backup de log só fica disponível no modelo FULL', async () => {
+    renderPage();
+    const full = (await screen.findByText('FiadoDigital')).closest('tr')!;
+    expect(within(full).getByRole('button', { name: /backup de log de FiadoDigital/i })).toBeEnabled();
+    const simple = screen.getByText('Relatorios').closest('tr')!;
+    expect(within(simple).getByRole('button', { name: /backup de log de Relatorios/i })).toBeDisabled();
+  });
+
+  it('pede confirmação e solicita o backup completo (RF068)', async () => {
+    const { request } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /backup completo de FiadoDigital/i }));
+    await userEvent.click(screen.getByRole('button', { name: /confirmar/i }));
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[0].slice(0, 2)).toEqual(['d1', 'Full']);
+    expect(await screen.findByText(/backup completo de FiadoDigital solicitado/i)).toBeInTheDocument();
+  });
+
+  it('esconde ações para quem não tem backups.run', async () => {
+    renderPage(false);
+    await screen.findByText('FiadoDigital');
+    expect(screen.queryByRole('button', { name: /backup completo/i })).not.toBeInTheDocument();
+  });
+
+  it('mostra o histórico de backups com falhas (RF075)', async () => {
+    const { loadBackups } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /histórico de FiadoDigital/i }));
+    expect(loadBackups).toHaveBeenCalledWith('d1');
+    expect(await screen.findByText('FiadoDigital_LOG_1.trn')).toBeInTheDocument();
+    expect(screen.getByText('100 → 200')).toBeInTheDocument();
+    expect(screen.getByText('disco cheio')).toBeInTheDocument();
+  });
+
+  it('recarrega com eventos e avisa backup com falha (RF010, RF078)', async () => {
+    const { realtime, load } = renderPage();
+    await screen.findByText('FiadoDigital');
+    realtime.emit('databasesChanged', 's1');
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    realtime.emit('backupRecorded', { ...backups[1] });
+    expect(await screen.findByText(/backup Full de FiadoDigital falhou/i)).toBeInTheDocument();
+  });
+});

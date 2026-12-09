@@ -6,6 +6,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { AppShell } from './components/AppShell';
 import { DashboardPage } from './pages/DashboardPage';
 import { ContainersPage } from './pages/ContainersPage';
+import { DatabasesPage } from './pages/DatabasesPage';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
 import { LoginPage } from './pages/LoginPage';
@@ -76,7 +77,11 @@ export default function App() {
           <ContainersPage loadContainers={api.listContainers} runAction={api.containerAction}
             canOperate={user.permissions.includes('docker.operate')} realtime={realtime} />
         )}
-        {page !== 'Visão geral' && page !== 'Containers' && (
+        {page === 'Bancos' && (
+          <DatabasesPage loadDatabases={api.listDatabases} loadBackups={api.listBackups} requestBackup={api.requestBackup}
+            canRunBackups={user.permissions.includes('backups.run')} realtime={realtime} />
+        )}
+        {!['Visão geral', 'Containers', 'Bancos'].includes(page) && (
           <Paper sx={{ p: 3 }}>
             <Typography variant="h6" sx={{ fontWeight: 700 }}>{page}</Typography>
             <Typography variant="body2" color="text.secondary">Módulo previsto no plano de sprints (docs/SDD.md §9).</Typography>

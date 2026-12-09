@@ -1,4 +1,4 @@
-import type { Container, ContainerAction, CurrentUser, DashboardSummary, LoginResult, Operation, OperationAccepted } from './types';
+import type { Backup, Database, Container, ContainerAction, CurrentUser, DashboardSummary, LoginResult, Operation, OperationAccepted } from './types';
 
 export interface ApiClientOptions {
   baseUrl: string;
@@ -42,6 +42,12 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
       request<Container[]>('GET', `/api/v1/docker/containers${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
     containerAction: (id: string, action: ContainerAction, idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/docker/containers/${encodeURIComponent(id)}/${action}`, undefined,
+        { 'Idempotency-Key': idempotencyKey }),
+    listDatabases: (serverId?: string) =>
+      request<Database[]>('GET', `/api/v1/databases${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
+    listBackups: (databaseId: string) => request<Backup[]>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups?take=50`),
+    requestBackup: (databaseId: string, type: 'Full' | 'Log', idempotencyKey: string) =>
+      request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups`, { type },
         { 'Idempotency-Key': idempotencyKey }),
     listOperations: (serverId?: string) =>
       request<Operation[]>('GET', `/api/v1/docker/operations${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),

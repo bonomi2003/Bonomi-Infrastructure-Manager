@@ -18,6 +18,10 @@ service AgentGateway {
   rpc PullCommands (PullCommandsRequest) returns (PullCommandsResponse);
   // Resultado da execução de um comando.
   rpc ReportCommandResult (CommandResult) returns (CommandResultAck);
+  // Inventário SQL Server da instância (SDD §14.2). Substitui o anterior.
+  rpc ReportDatabases (DatabaseInventory) returns (InventoryAck);
+  // Resultado de um backup (agendado ou manual), com metadados do msdb e SHA-256 (SDD §14.3).
+  rpc ReportBackup (BackupMessage) returns (BackupAck);
 }
 
 message MetricsMessage {
@@ -95,3 +99,49 @@ message CommandResult {
 }
 
 message CommandResultAck {}
+
+message DatabaseInfo {
+  string instance_name = 1;
+  string version = 2;
+  string edition = 3;
+  int32 engine_edition = 4;
+  string name = 5;
+  string state = 6;
+  string recovery_model = 7;
+  int64 data_size_bytes = 8;
+  int64 log_size_bytes = 9;
+  optional int64 log_used_bytes = 10;
+  int32 active_connections = 11;
+}
+
+message DatabaseInventory {
+  repeated DatabaseInfo databases = 1;
+}
+
+// LSNs são numeric(25,0) no SQL Server: trafegam como texto para não perder precisão.
+message BackupMessage {
+  string instance_name = 1;
+  string database_name = 2;
+  string backup_type = 3;
+  bool succeeded = 4;
+  string error = 5;
+  string file_name = 6;
+  string file_path = 7;
+  int64 size_bytes = 8;
+  string sha256 = 9;
+  string first_lsn = 10;
+  string last_lsn = 11;
+  string checkpoint_lsn = 12;
+  string database_backup_lsn = 13;
+  string recovery_fork_id = 14;
+  string first_recovery_fork_id = 15;
+  string backup_set_uuid = 16;
+  google.protobuf.Timestamp started_at = 17;
+  google.protobuf.Timestamp finished_at = 18;
+  string command_id = 19;
+  string transfer_error = 20;
+}
+
+message BackupAck {
+  string backup_id = 1;
+}

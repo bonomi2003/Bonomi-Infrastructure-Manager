@@ -39,3 +39,20 @@ public sealed record AgentCommandResult(Guid CommandId, bool Succeeded, string? 
 public sealed record ContainerReport(
     string ContainerId, string Name, string Image, string? State, string? Status,
     DateTimeOffset? StartedAt, double? CpuPercent, long? MemoryBytes);
+
+/// <summary>Banco reportado pelo agente (SDD §14.2). EngineEdition 4 = Express.</summary>
+public sealed record DatabaseReport(
+    string InstanceName, string Version, string Edition, int EngineEdition, string Name, string State, string RecoveryModel,
+    long DataSizeBytes, long LogSizeBytes, long? LogUsedBytes, int ActiveConnections);
+
+/// <summary>Resultado de um backup executado pelo agente (SDD §14.3). BackupType: Full | TransactionLog.</summary>
+public sealed record BackupReport(
+    string InstanceName, string DatabaseName, string BackupType, bool Succeeded, string? Error,
+    string? FileName, string? FilePath, long SizeBytes, string? Sha256,
+    decimal FirstLsn, decimal LastLsn, decimal CheckpointLsn, decimal DatabaseBackupLsn,
+    Guid? RecoveryForkId, Guid? FirstRecoveryForkId, Guid? BackupSetUuid,
+    DateTimeOffset StartedAt, DateTimeOffset FinishedAt, Guid? CommandId = null, string? TransferError = null)
+{
+    public static BackupReport Failure(string instance, string database, string type, string error, DateTimeOffset at, Guid? commandId = null)
+        => new(instance, database, type, false, error, null, null, 0, null, 0, 0, 0, 0, null, null, null, at, at, commandId);
+}

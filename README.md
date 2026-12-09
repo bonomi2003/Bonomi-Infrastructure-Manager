@@ -77,6 +77,24 @@ O dashboard atualiza em tempo real por SignalR (`/hubs/dashboard`).
 
 No Windows com Docker Desktop, acrescente `--Agent:Docker:AllowOperations=true` ao comando acima para testar as ações.
 
+### SQL Server e backups (sprint 4)
+
+Com `Agent:SqlServer:ConnectionString` o agente monitora os bancos e faz backups completos e de log com `CHECKSUM`, valida com `RESTORE VERIFYONLY`, calcula o SHA-256 e copia o arquivo para uma pasta de transferência. A tela **Bancos** mostra tamanhos, uso do limite do Express, a cadeia de backups e permite pedir backup manual (permissão `backups.run`).
+
+| Opção do agente | Padrão | Uso |
+| --- | --- | --- |
+| `Agent:SqlServer:ConnectionString` | (vazio, desliga o módulo) | Conexão com a instância (precisa de permissão de backup). |
+| `Agent:SqlServer:BackupDirectory` | obrigatório | Pasta onde o **SQL Server** grava os backups (caminho visto pelo serviço do SQL Server). |
+| `Agent:SqlServer:LocalBackupDirectory` | igual a `BackupDirectory` | Mesma pasta vista pelo agente (use quando o SQL Server roda em container). |
+| `Agent:SqlServer:TransferDirectory` | (vazio) | Destino da cópia verificada por hash. |
+| `Agent:SqlServer:AutomaticBackups` | `true` | Liga o agendamento automático. |
+| `Agent:SqlServer:FullBackupAtUtc` | `02:00` | Horário do backup completo diário (UTC). |
+| `Agent:SqlServer:LogIntervalSeconds` | `30` | Intervalo do backup de log (somente bancos em FULL). |
+| `Agent:SqlServer:MonitorIntervalSeconds` | `60` | Intervalo do inventário de bancos. |
+| `Agent:SqlServer:Databases` | todos os bancos de usuário | Lista de bancos a proteger. |
+
+Exemplo no Windows com SQL Server Express local: `--Agent:SqlServer:ConnectionString="Server=.\SQLEXPRESS;Integrated Security=True;TrustServerCertificate=True" --Agent:SqlServer:BackupDirectory=C:\BIM\Backups --Agent:SqlServer:TransferDirectory=D:\BIM\Transfer`.
+
 ## Executar com Docker Compose (BIM-01)
 
 ```bash

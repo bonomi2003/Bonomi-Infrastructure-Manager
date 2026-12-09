@@ -76,3 +76,52 @@ export interface Operation {
   result?: string | null;
   error?: string | null;
 }
+
+export interface BackupChain {
+  state: string;
+  recoveryPoint?: string | null;
+  brokenAfterLsn?: string | null;
+  logsSinceFull: number;
+  lastFullAt?: string | null;
+  lastLogAt?: string | null;
+}
+
+export interface Database {
+  id: string;
+  serverId: string;
+  serverName: string;
+  instanceName: string;
+  name: string;
+  version: string;
+  edition: string;
+  isExpress: boolean;
+  state: string;
+  recoveryModel: string;
+  dataSizeBytes: number;
+  logSizeBytes: number;
+  logUsedBytes?: number | null;
+  activeConnections: number;
+  expressLimitStatus: string;
+  expressUsagePercent: number;
+  backupChain: BackupChain;
+  reportedAt: string;
+}
+
+export interface Backup {
+  id: string;
+  databaseId: string;
+  serverId: string;
+  databaseName: string;
+  backupType: string;
+  status: string;
+  fileName?: string | null;
+  sizeBytes: number;
+  sha256?: string | null;
+  firstLsn: string;
+  lastLsn: string;
+  startedAt: string;
+  finishedAt: string;
+  durationSeconds: number;
+  error?: string | null;
+  operationId?: string | null;
+}
