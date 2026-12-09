@@ -1,5 +1,9 @@
 using Bonomi.BIM.Application.Abstractions;
+using Bonomi.BIM.Application.Agents;
+using Bonomi.BIM.Application.Docker;
+using Bonomi.BIM.Domain.Agents;
 using Bonomi.BIM.Domain.Audit;
+using Bonomi.BIM.Domain.Docker;
 using Bonomi.BIM.Domain.Servers;
 using Microsoft.EntityFrameworkCore;
 
@@ -45,4 +49,38 @@ internal sealed class AuditLog(BimDbContext db) : IAuditLog
 internal sealed class SystemClock : IClock
 {
     public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
+}
+
+internal sealed class DockerRepository(BimDbContext db) : IDockerRepository
+{
+    public async Task<IReadOnlyList<DockerContainer>> ListAsync(Guid? serverId, CancellationToken ct)
+        => await (serverId is null ? db.DockerContainers : db.DockerContainers.Where(c => c.ServerId == serverId))
+            .OrderBy(c => c.Name).ToListAsync(ct);
+
+    public Task<DockerContainer?> GetAsync(Guid id, CancellationToken ct) => db.DockerContainers.FirstOrDefaultAsync(c => c.Id == id, ct);
+
+    public Task AddRangeAsync(IEnumerable<DockerContainer> containers, CancellationToken ct) => db.DockerContainers.AddRangeAsync(containers, ct);
+
+    public void RemoveRange(IEnumerable<DockerContainer> containers) => db.DockerContainers.RemoveRange(containers);
+}
+
+internal sealed class AgentCommandRepository(BimDbContext db) : IAgentCommandRepository
+{
+    public async Task AddAsync(AgentCommand command, CancellationToken ct) => await db.AgentCommands.AddAsync(command, ct);
+
+    public Task<AgentCommand?> GetAsync(Guid id, CancellationToken ct) => db.AgentCommands.FirstOrDefaultAsync(c => c.Id == id, ct);
+
+    public Task<AgentCommand?> FindByIdempotencyKeyAsync(Guid agentId, string key, CancellationToken ct)
+        => db.AgentCommands.FirstOrDefaultAsync(c => c.AgentId == agentId && c.IdempotencyKey == key, ct);
+
+    public async Task<IReadOnlyList<AgentCommand>> ListPendingAsync(Guid agentId, int take, CancellationToken ct)
+        => await db.AgentCommands.Where(c => c.AgentId == agentId && c.Status == AgentCommandStatus.Pending)
+            .OrderByDescending(c => c.Priority).ThenBy(c => c.CreatedAt).Take(take).ToListAsync(ct);
+
+    public Task<int> CountPendingAsync(Guid agentId, DateTimeOffset now, CancellationToken ct)
+        => db.AgentCommands.CountAsync(c => c.AgentId == agentId && c.Status == AgentCommandStatus.Pending && c.ExpiresAt >= now, ct);
+
+    public async Task<IReadOnlyList<AgentCommand>> ListRecentAsync(Guid? agentId, int take, CancellationToken ct)
+        => await (agentId is null ? db.AgentCommands : db.AgentCommands.Where(c => c.AgentId == agentId))
+            .OrderByDescending(c => c.CreatedAt).Take(take).ToListAsync(ct);
 }

@@ -34,4 +34,38 @@ public static class GrpcMapping
             ? new MetricsPayload(x.CpuPercent, x.MemoryPercent, x.DiskPercent, x.NetworkInBytesPerSec, x.NetworkOutBytesPerSec,
                 x.CollectedAt?.ToDateTimeOffset())
             : null);
+
+    public static ContainerInfo ToMessage(this ContainerReport r)
+    {
+        var m = new ContainerInfo
+        {
+            ContainerId = r.ContainerId, Name = r.Name ?? "", Image = r.Image ?? "", State = r.State ?? "", Status = r.Status ?? "",
+            StartedAt = r.StartedAt is { } at ? Timestamp.FromDateTimeOffset(at) : null
+        };
+        if (r.CpuPercent is { } cpu) m.CpuPercent = cpu;
+        if (r.MemoryBytes is { } mem) m.MemoryBytes = mem;
+        return m;
+    }
+
+    public static ContainerReport ToReport(this ContainerInfo m) => new(
+        m.ContainerId, m.Name, m.Image, m.State, m.Status, m.StartedAt?.ToDateTimeOffset(),
+        m.HasCpuPercent ? m.CpuPercent : null, m.HasMemoryBytes ? m.MemoryBytes : null);
+
+    public static AgentCommandMessage ToMessage(this AgentCommandEnvelope e) => new()
+    {
+        Id = e.Id.ToString(), Type = e.Type, Payload = e.Payload, IdempotencyKey = e.IdempotencyKey,
+        ExpiresAt = Timestamp.FromDateTimeOffset(e.ExpiresAt)
+    };
+
+    public static AgentCommandEnvelope ToEnvelope(this AgentCommandMessage m)
+        => new(Guid.Parse(m.Id), m.Type, m.Payload, m.IdempotencyKey, m.ExpiresAt.ToDateTimeOffset());
+
+    public static CommandResult ToMessage(this AgentCommandResult r) => new()
+    {
+        CommandId = r.CommandId.ToString(), Succeeded = r.Succeeded, Result = r.Result ?? "", Error = r.Error ?? ""
+    };
+
+    public static AgentCommandResult ToResult(this CommandResult m)
+        => new(Guid.TryParse(m.CommandId, out var id) ? id : Guid.Empty, m.Succeeded,
+            string.IsNullOrEmpty(m.Result) ? null : m.Result, string.IsNullOrEmpty(m.Error) ? null : m.Error);
 }

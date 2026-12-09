@@ -12,6 +12,14 @@ public interface IHeartbeatTransport
     Task SendAsync(HeartbeatRequest request, CancellationToken ct);
 }
 
+/// <summary>Operações do canal mTLS além do heartbeat: inventário Docker e comandos (SDD §13).</summary>
+public interface IAgentGateway
+{
+    Task<int> ReportInventoryAsync(IReadOnlyList<ContainerReport> containers, CancellationToken ct);
+    Task<IReadOnlyList<AgentCommandEnvelope>> PullCommandsAsync(int max, CancellationToken ct);
+    Task ReportCommandResultAsync(AgentCommandResult result, CancellationToken ct);
+}
+
 /// <summary>Heartbeat via REST com credencial bearer (agentes registrados sem certificado).</summary>
 public sealed class RestHeartbeatTransport(IBimClient client, AgentIdentity identity) : IHeartbeatTransport
 {
@@ -19,7 +27,7 @@ public sealed class RestHeartbeatTransport(IBimClient client, AgentIdentity iden
 }
 
 /// <summary>Cliente do AgentGateway: HTTP/2 + TLS com certificado de cliente e CA do servidor fixada (SDD §12.5).</summary>
-public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IDisposable
+public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IAgentGateway, IDisposable
 {
     private readonly GrpcChannel _channel;
     private readonly AgentGateway.AgentGatewayClient _client;
@@ -42,7 +50,24 @@ public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IDisposable
     }
 
     public async Task SendAsync(HeartbeatRequest request, CancellationToken ct)
-        => await _client.HeartbeatAsync(request.ToMessage(), deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: ct);
+        => LastPendingCommands = (await _client.HeartbeatAsync(request.ToMessage(), deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: ct)).PendingCommands;
+
+    /// <summary>Último heartbeat: quantos comandos aguardam este agente.</summary>
+    public int LastPendingCommands { get; private set; }
+
+    public async Task<int> ReportInventoryAsync(IReadOnlyList<ContainerReport> containers, CancellationToken ct)
+    {
+        var msg = new ContainerInventory();
+        msg.Containers.AddRange(containers.Select(c => c.ToMessage()));
+        return (await _client.ReportInventoryAsync(msg, deadline: DateTime.UtcNow.AddSeconds(30), cancellationToken: ct)).Containers;
+    }
+
+    public async Task<IReadOnlyList<AgentCommandEnvelope>> PullCommandsAsync(int max, CancellationToken ct)
+        => (await _client.PullCommandsAsync(new PullCommandsRequest { Max = max }, deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: ct))
+            .Commands.Select(c => c.ToEnvelope()).ToList();
+
+    public async Task ReportCommandResultAsync(AgentCommandResult result, CancellationToken ct)
+        => await _client.ReportCommandResultAsync(result.ToMessage(), deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: ct);
 
     /// <summary>Gera nova chave/CSR, pede a renovação autenticado pelo certificado atual e grava o novo certificado.</summary>
     public async Task RenewCertificateAsync(AgentCertificateStore store, CancellationToken ct)

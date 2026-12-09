@@ -21,4 +21,11 @@ describe('AppShell', () => {
     await userEvent.click(screen.getByRole('button', { name: /tema claro/i }));
     expect(toggle).toHaveBeenCalled();
   });
+
+  it('navega pelo menu', async () => {
+    const onSelect = vi.fn();
+    render(<AppShell mode="dark" onToggleMode={() => {}} selected="Visão geral" onSelect={onSelect}><div /></AppShell>);
+    await userEvent.click(screen.getAllByText('Containers')[0]);
+    expect(onSelect).toHaveBeenCalledWith('Containers');
+  });
 });

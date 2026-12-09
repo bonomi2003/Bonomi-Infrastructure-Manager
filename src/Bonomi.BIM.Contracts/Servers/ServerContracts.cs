@@ -18,4 +18,4 @@ public sealed record MaintenanceRequest(bool Enabled);
 
 public sealed record DashboardSummaryDto(
     int ServersTotal, int ServersOnline, int ServersOffline, int ServersPending, int ServersMaintenance,
-    IReadOnlyList<ServerDto> Servers, DateTimeOffset GeneratedAt);
+    IReadOnlyList<ServerDto> Servers, DateTimeOffset GeneratedAt, int ContainersRunning = 0, int ContainersStopped = 0);

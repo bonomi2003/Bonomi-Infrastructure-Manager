@@ -12,6 +12,12 @@ service AgentGateway {
   rpc Heartbeat (HeartbeatMessage) returns (HeartbeatAck);
   // Rotação do certificado, autenticada pelo certificado vigente.
   rpc RenewCertificate (RenewCertificateRequest) returns (RenewCertificateResponse);
+  // Inventário Docker completo do servidor (SDD §13.2). Substitui o anterior.
+  rpc ReportInventory (ContainerInventory) returns (InventoryAck);
+  // Comandos pendentes deste agente; os devolvidos passam a Dispatched (SDD §13.3).
+  rpc PullCommands (PullCommandsRequest) returns (PullCommandsResponse);
+  // Resultado da execução de um comando.
+  rpc ReportCommandResult (CommandResult) returns (CommandResultAck);
 }
 
 message MetricsMessage {
@@ -45,3 +51,47 @@ message RenewCertificateResponse {
   string certificate_pem = 1;
   google.protobuf.Timestamp expires_at = 2;
 }
+
+message ContainerInfo {
+  string container_id = 1;
+  string name = 2;
+  string image = 3;
+  string state = 4;
+  string status = 5;
+  google.protobuf.Timestamp started_at = 6;
+  optional double cpu_percent = 7;
+  optional int64 memory_bytes = 8;
+}
+
+message ContainerInventory {
+  repeated ContainerInfo containers = 1;
+}
+
+message InventoryAck {
+  int32 containers = 1;
+}
+
+message PullCommandsRequest {
+  int32 max = 1;
+}
+
+message AgentCommandMessage {
+  string id = 1;
+  string type = 2;
+  string payload = 3;
+  string idempotency_key = 4;
+  google.protobuf.Timestamp expires_at = 5;
+}
+
+message PullCommandsResponse {
+  repeated AgentCommandMessage commands = 1;
+}
+
+message CommandResult {
+  string command_id = 1;
+  bool succeeded = 2;
+  string result = 3;
+  string error = 4;
+}
+
+message CommandResultAck {}

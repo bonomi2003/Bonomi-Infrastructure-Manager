@@ -9,8 +9,12 @@ using Bonomi.BIM.Domain.Servers;
 namespace Bonomi.BIM.Application.Servers;
 
 /// <summary>Casos de uso de servidores e agentes (MOD-02, MOD-03, US001, US002).</summary>
-public sealed class ServerService(IServerRepository repository, IAuditLog audit, IClock clock, IAgentCertificateAuthority? certificateAuthority = null)
+public sealed class ServerService(
+    IServerRepository repository, IAuditLog audit, IClock clock, IAgentCertificateAuthority? certificateAuthority = null,
+    IAgentCommandRepository? commands = null, IRealtimeNotifier? notifier = null)
 {
+    private readonly IRealtimeNotifier _notifier = notifier ?? NullRealtimeNotifier.Instance;
+
     public const int HeartbeatIntervalSeconds = 10;
     private static readonly CommunicationThresholds Thresholds = CommunicationThresholds.Default;
 
@@ -24,7 +28,9 @@ public sealed class ServerService(IServerRepository repository, IAuditLog audit,
         await Audit(actor, "server.register", $"server/{server.Id}", "Success", $"name={server.Name}", ct);
         await repository.SaveChangesAsync(ct);
 
-        return new RegisterServerResponse(ToDto(server, null, now), token, server.EnrollmentToken!.ExpiresAt);
+        var dto = ToDto(server, null, now);
+        await _notifier.ServerChangedAsync(dto, ct);
+        return new RegisterServerResponse(dto, token, server.EnrollmentToken!.ExpiresAt);
     }
 
     public async Task<EnrollAgentResponse> EnrollAgentAsync(EnrollAgentRequest r, string origin, CancellationToken ct)
@@ -93,14 +99,18 @@ public sealed class ServerService(IServerRepository repository, IAuditLog audit,
         var now = clock.UtcNow;
 
         server.RecordHeartbeat(new Heartbeat(r.OperatingSystem, r.CpuCount, r.MemoryBytes, r.StorageBytes, r.AgentVersion), now);
+        ServerMetricSample? sample = null;
         if (r.Metrics is { } m)
         {
             var collectedAt = m.CollectedAt is { } c && c >= now.AddHours(-24) && c <= now.AddMinutes(1) ? c : now;
-            await repository.AddMetricAsync(new ServerMetricSample(Guid.CreateVersion7(now), server.Id, collectedAt,
-                Clamp(m.CpuPercent), Clamp(m.MemoryPercent), Clamp(m.DiskPercent), m.NetworkInBytesPerSec, m.NetworkOutBytesPerSec), ct);
+            sample = new ServerMetricSample(Guid.CreateVersion7(now), server.Id, collectedAt,
+                Clamp(m.CpuPercent), Clamp(m.MemoryPercent), Clamp(m.DiskPercent), m.NetworkInBytesPerSec, m.NetworkOutBytesPerSec);
+            await repository.AddMetricAsync(sample, ct);
         }
         await repository.SaveChangesAsync(ct);
-        return new HeartbeatResponse(now, 0);
+        var pending = commands is null ? 0 : await commands.CountPendingAsync(server.Agent!.Id, now, ct);
+        await _notifier.ServerChangedAsync(ToDto(server, sample ?? (await repository.GetRecentMetricsAsync(server.Id, 1, ct)).FirstOrDefault(), now), ct);
+        return new HeartbeatResponse(now, pending);
     }
 
     public async Task RevokeAgentAsync(Guid agentId, string reason, Actor actor, CancellationToken ct)
@@ -109,6 +119,7 @@ public sealed class ServerService(IServerRepository repository, IAuditLog audit,
         server.RevokeAgent(reason, clock.UtcNow);
         await Audit(actor, "agent.revoke", $"agent/{agentId}", "Success", reason, ct);
         await repository.SaveChangesAsync(ct);
+        await NotifyAsync(server, ct);
     }
 
     public async Task SetMaintenanceAsync(Guid serverId, bool enabled, Actor actor, CancellationToken ct)
@@ -117,6 +128,7 @@ public sealed class ServerService(IServerRepository repository, IAuditLog audit,
         server.SetMaintenance(enabled, clock.UtcNow);
         await Audit(actor, "server.maintenance", $"server/{serverId}", "Success", $"enabled={enabled}", ct);
         await repository.SaveChangesAsync(ct);
+        await NotifyAsync(server, ct);
     }
 
     public async Task<ServerDto?> GetAsync(Guid id, CancellationToken ct)
@@ -165,13 +177,12 @@ public sealed class ServerService(IServerRepository repository, IAuditLog audit,
         return server;
     }
 
-    private async Task<Server> AuthenticateCertificateAsync(Guid agentId, string thumbprint, CancellationToken ct)
-    {
-        var server = await repository.GetByAgentIdAsync(agentId, ct);
-        if (server?.Agent is null || !server.Agent.AcceptsCertificate(thumbprint, clock.UtcNow))
-            throw new UnauthorizedAgentException();
-        return server;
-    }
+    private Task<Server> AuthenticateCertificateAsync(Guid agentId, string thumbprint, CancellationToken ct)
+        => repository.AuthenticateCertificateAsync(agentId, thumbprint, clock.UtcNow, ct);
+
+    private async Task NotifyAsync(Server server, CancellationToken ct)
+        => await _notifier.ServerChangedAsync(
+            ToDto(server, (await repository.GetRecentMetricsAsync(server.Id, 1, ct)).FirstOrDefault(), clock.UtcNow), ct);
 
     private Task Audit(Actor actor, string action, string target, string result, string? details, CancellationToken ct)
         => audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, action, target, result, details, clock.UtcNow), ct);

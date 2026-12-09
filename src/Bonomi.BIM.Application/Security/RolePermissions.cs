@@ -9,8 +9,9 @@ public static class Permissions
     public const string AgentsRevoke = "agents.revoke";
     public const string UsersManage = "users.manage";
     public const string AuditRead = "audit.read";
+    public const string DockerOperate = "docker.operate";
 
-    public static readonly IReadOnlyList<string> All = [ServersRead, ServersWrite, AgentsRevoke, UsersManage, AuditRead];
+    public static readonly IReadOnlyList<string> All = [ServersRead, ServersWrite, AgentsRevoke, UsersManage, AuditRead, DockerOperate];
 }
 
 /// <summary>Mapa perfil → permissões (seção 17, SDD §12.2).</summary>
@@ -19,9 +20,9 @@ public static class RolePermissions
     private static readonly Dictionary<AccessRole, string[]> Map = new()
     {
         [AccessRole.SuperAdmin] = [.. Permissions.All],
-        [AccessRole.InfrastructureAdmin] = [Permissions.ServersRead, Permissions.ServersWrite, Permissions.AgentsRevoke],
+        [AccessRole.InfrastructureAdmin] = [Permissions.ServersRead, Permissions.ServersWrite, Permissions.AgentsRevoke, Permissions.DockerOperate],
         [AccessRole.DatabaseAdmin] = [Permissions.ServersRead],
-        [AccessRole.DevOps] = [Permissions.ServersRead],
+        [AccessRole.DevOps] = [Permissions.ServersRead, Permissions.DockerOperate],
         [AccessRole.Operator] = [Permissions.ServersRead],
         [AccessRole.Approver] = [Permissions.ServersRead],
         [AccessRole.Auditor] = [Permissions.ServersRead, Permissions.AuditRead],

@@ -34,3 +34,8 @@ public sealed record AgentCommandResult(Guid CommandId, bool Succeeded, string? 
     public static AgentCommandResult Success(Guid id, string result) => new(id, true, result, null);
     public static AgentCommandResult Failure(Guid id, string error) => new(id, false, null, error);
 }
+
+/// <summary>Container reportado pelo agente (inventário Docker, SDD §13.2).</summary>
+public sealed record ContainerReport(
+    string ContainerId, string Name, string Image, string? State, string? Status,
+    DateTimeOffset? StartedAt, double? CpuPercent, long? MemoryBytes);

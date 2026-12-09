@@ -31,6 +31,38 @@ public sealed class KestrelBimFactory : BimApiFactory
     public string RestUrl => $"http://localhost:{HttpPort}/";
     public string GatewayUrl => $"https://localhost:{GatewayPort}";
 
+    public async Task<string> LoginTokenAsync(string email = AdminEmail, string password = AdminPassword)
+    {
+        using var http = new HttpClient { BaseAddress = new Uri(RestUrl) };
+        var login = await http.PostAsJsonAsync("api/v1/auth/login", new { email, password });
+        login.EnsureSuccessStatusCode();
+        return (await login.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("accessToken").GetString()!;
+    }
+
+    public async Task<HttpClient> RestClientAsync(string email = AdminEmail, string password = AdminPassword)
+    {
+        var http = new HttpClient { BaseAddress = new Uri(RestUrl) };
+        http.DefaultRequestHeaders.Authorization = new("Bearer", await LoginTokenAsync(email, password));
+        return http;
+    }
+
+    /// <summary>Cadastra um servidor e registra um agente com certificado mTLS.</summary>
+    public async Task<(Guid ServerId, EnrollAgentResponse Agent, AgentCertificateStore Store)> EnrollMtlsAgentAsync(string name, string dir)
+    {
+        var admin = await RestClientAsync();
+        var reg = await (await admin.PostAsJsonAsync("api/v1/servers",
+            new CreateServerRequest(name, null, "10.8.0.21", null, Guid.NewGuid(), null, null, null))).Content.ReadFromJsonAsync<RegisterServerResponse>();
+
+        var store = new AgentCertificateStore(Path.Combine(dir, name));
+        var csr = store.CreatePendingCsr(name);
+        using var http = new HttpClient { BaseAddress = new Uri(RestUrl) };
+        var resp = await http.PostAsJsonAsync("api/v1/agents/enroll", new EnrollAgentRequest(reg!.Server.Id, reg.EnrollmentToken, "1.1.0", csr));
+        resp.EnsureSuccessStatusCode();
+        var agent = (await resp.Content.ReadFromJsonAsync<EnrollAgentResponse>())!;
+        store.CompletePending(agent.CertificatePem!, agent.CaCertificatePem!);
+        return (reg.Server.Id, agent, store);
+    }
+
     private static int FreePort()
     {
         var l = new TcpListener(IPAddress.Loopback, 0);
@@ -53,30 +85,10 @@ public sealed class AgentGatewayTests : IClassFixture<KestrelBimFactory>, IDispo
         _f.StartServer();
     }
 
-    private async Task<HttpClient> AdminAsync()
-    {
-        var http = new HttpClient { BaseAddress = new Uri(_f.RestUrl) };
-        var login = await http.PostAsJsonAsync("api/v1/auth/login", new { email = BimApiFactory.AdminEmail, password = BimApiFactory.AdminPassword });
-        var token = (await login.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("accessToken").GetString();
-        http.DefaultRequestHeaders.Authorization = new("Bearer", token);
-        return http;
-    }
+    private Task<HttpClient> AdminAsync() => _f.RestClientAsync();
 
-    private async Task<(Guid ServerId, EnrollAgentResponse Agent, AgentCertificateStore Store)> EnrollAsync(string name)
-    {
-        var admin = await AdminAsync();
-        var reg = await (await admin.PostAsJsonAsync("api/v1/servers",
-            new CreateServerRequest(name, null, "10.8.0.21", null, Guid.NewGuid(), null, null, null))).Content.ReadFromJsonAsync<RegisterServerResponse>();
-
-        var store = new AgentCertificateStore(Path.Combine(_dir, name));
-        var csr = store.CreatePendingCsr(name);
-        var http = new HttpClient { BaseAddress = new Uri(_f.RestUrl) };
-        var resp = await http.PostAsJsonAsync("api/v1/agents/enroll", new EnrollAgentRequest(reg!.Server.Id, reg.EnrollmentToken, "1.1.0", csr));
-        resp.EnsureSuccessStatusCode();
-        var agent = (await resp.Content.ReadFromJsonAsync<EnrollAgentResponse>())!;
-        store.CompletePending(agent.CertificatePem!, agent.CaCertificatePem!);
-        return (reg.Server.Id, agent, store);
-    }
+    private Task<(Guid ServerId, EnrollAgentResponse Agent, AgentCertificateStore Store)> EnrollAsync(string name)
+        => _f.EnrollMtlsAgentAsync(name, _dir);
 
     private static HeartbeatRequest Hb => new("Ubuntu", 2, 8_000, 80_000, "1.1.0", new MetricsPayload(12, 34, 56, 0, 0, DateTimeOffset.UtcNow));
 

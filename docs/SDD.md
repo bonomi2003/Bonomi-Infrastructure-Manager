@@ -393,4 +393,95 @@ sequenceDiagram
 | Rotação | `RenewCertificate` autenticado pelo certificado atual; o agente renova quando faltam menos de 7 dias. |
 | Endpoint | Porta dedicada (`AgentGateway:Port`, padrão 8443), somente HTTP/2 + TLS, `ClientCertificateMode.RequireCertificate`; o serviço gRPC só responde nessa porta. |
 | Certificado do servidor | `AgentGateway:ServerCertificatePath` ou, se ausente, emitido pela CA interna para `AgentGateway:ServerNames`. O agente confia apenas na CA recebida no registro (pinning). |
-| Compatibilidade | O heartbeat REST continua para agentes registrados sem CSR e será removido no sprint 3. |
+| Compatibilidade | O heartbeat REST continua para agentes registrados sem CSR. Comandos e inventário Docker existem apenas no canal mTLS (§13); a remoção do REST passa para o sprint 4 (D3). |
+
+## 13. Sprint 3 — Tempo real e Docker
+
+Escopo: RF003, RF010, RF034, RF035, RF036, RF037, RF039, RF040 e as diretrizes da seção 17 sobre o socket Docker. Ficam para os próximos sprints: logs de containers (RF038), volumes e redes (RF041), falhas recorrentes (RF042), stacks Compose (RF043) e os itens RF044–RF048.
+
+### 13.1 Fluxo de uma ação em container
+
+```mermaid
+sequenceDiagram
+  participant U as Usuário (web)
+  participant API as BIM Api
+  participant H as DashboardHub (SignalR)
+  participant G as AgentGateway (mTLS)
+  participant A as Agente
+  participant D as Docker Engine
+  U->>API: POST /api/v1/docker/containers/{id}/restart (Idempotency-Key)
+  API->>API: valida permissão docker.operate, estado do container e agente ativo
+  API->>API: cria AgentCommand RestartContainer (validade 5 min) + auditoria "Requested"
+  API-->>U: 202 { operationId, status: Pending }
+  API->>H: commandChanged
+  A->>G: Heartbeat → pending_commands = 1
+  A->>G: PullCommands → comando (Dispatched)
+  A->>D: POST /containers/{id}/restart (socket local)
+  A->>G: ReportCommandResult (Succeeded | Failed)
+  A->>G: ReportInventory (estado atualizado)
+  G->>API: auditoria do resultado
+  API->>H: commandChanged + containersChanged
+  H-->>U: tela atualiza sem recarregar
+```
+
+### 13.2 Inventário Docker (RF035, RF036, RF037, RF040)
+
+| Item | Decisão |
+| --- | --- |
+| Coleta | O agente lê o Docker Engine pelo socket local (`/var/run/docker.sock` ou `npipe://./pipe/docker_engine`), nunca por TCP. Lista todos os containers a cada 15 s (seção 16) e logo após cada ação. CPU e memória vêm de `/containers/{id}/stats?stream=false`, só para containers em execução. |
+| Envio | `ReportInventory` no canal gRPC mTLS. O lote substitui o inventário anterior do servidor. |
+| Reconciliação | Função pura `DockerInventory.Reconcile`: casa os containers pelo `ContainerId` (64 hex). Container já conhecido mantém o identificador interno (`Guid`), container novo recebe um identificador novo e container que sumiu do lote é removido. Limite de 500 containers por servidor. |
+| Validação | `ContainerId` precisa ser hexadecimal de 12 a 64 caracteres. Estado desconhecido vira `Unknown`. Nome e imagem são truncados nos limites da coluna. |
+| Exposição | `GET /api/v1/docker/containers?serverId=` e `GET /api/v1/docker/containers/{id}` (`servers.read`). O resumo do dashboard ganha `containersRunning` e `containersStopped` (RF003). |
+
+### 13.3 Ações start/stop/restart (RF039, RF034, RNF008, RNF023)
+
+| Regra | Requisito | Teste |
+| --- | --- | --- |
+| Start só a partir de `Created` ou `Exited`; Stop só de `Running`, `Paused` ou `Restarting`; Restart de `Running`, `Paused`, `Exited` ou `Created`. Fora disso a API responde 409. | RF039 | `ContainerActionRulesTests` |
+| A ação vira um `AgentCommand` de tipo fechado (`StartContainer`, `StopContainer`, `RestartContainer`) com payload `{"containerId": "<64 hex>"}` e validade de 5 minutos. | RNF023 | `DockerServiceTests` |
+| O cabeçalho `Idempotency-Key` é opcional. Repetir a mesma chave devolve a mesma operação, sem novo comando (CT021). | RNF008 | `DockerServiceTests` |
+| Agente revogado ou sem certificado mTLS não recebe comandos; a API responde 409. | RF033 | `DockerServiceTests` |
+| Auditoria em dois momentos: `docker.container.<ação>` com resultado `Requested` (usuário e origem) e depois `Success` ou `Failed` (agente). | Seção 17 | `DockerServiceTests`, `DockerApiTests` |
+| O agente só recebe comandos dele mesmo. Um resultado de comando de outro agente é recusado (`PermissionDenied`). Um resultado repetido de comando já finalizado é ignorado. | RF033 | `DockerServiceTests` |
+| Histórico: `GET /api/v1/docker/operations?serverId=` e `GET /api/v1/docker/operations/{id}`. | RF034 | `DockerApiTests` |
+| Resposta 202 no formato da seção 15: `{ operationId, status, operationType, message }`. | Seção 15 | `DockerApiTests` |
+
+Permissão nova `docker.operate`: SuperAdmin, InfrastructureAdmin e DevOps (seção 17: "Deployments e contêineres").
+
+### 13.4 Privilégios do agente (seção 17)
+
+- `Agent:Docker:Enabled` (padrão `true`): coleta de inventário, somente leitura.
+- `Agent:Docker:AllowOperations` (padrão `false`): só com essa opção o agente registra os executores de start/stop/restart. Sem ela, o comando é respondido como `Failed` com o motivo, e a tentativa fica auditada.
+- O `containerId` do payload é validado de novo no agente (hexadecimal) antes de montar a URL do Docker Engine.
+- A separação completa em um processo executor com privilégios próprios fica registrada como risco R4.
+
+### 13.5 Tempo real (RF010)
+
+| Item | Decisão |
+| --- | --- |
+| Hub | `DashboardHub` em `/hubs/dashboard`, com a política `servers.read`, que inclui a MFA de administradores. |
+| Autenticação | O token bearer vai em `access_token` na query string, aceito só para caminhos `/hubs/*`, porque o navegador não envia cabeçalho no WebSocket. |
+| Eventos | `serverChanged(ServerDto)` em heartbeat, cadastro, manutenção e revogação; `containersChanged(serverId)` após inventário; `commandChanged(OperationDto)` a cada transição de comando. |
+| Abstração | `IRealtimeNotifier` na camada Application; a implementação com `IHubContext` fica na Api. Os testes de unidade usam um notificador em memória. |
+| Frontend | `@microsoft/signalr` com reconexão automática. Cada evento recarrega o recurso afetado. O polling de 15 s continua como reserva quando a conexão cai. |
+
+### 13.6 Decisões e riscos do sprint 3
+
+| ID | Decisão / risco | Tratamento |
+| --- | --- | --- |
+| D3 | Comandos e inventário só no canal gRPC mTLS | o heartbeat REST fica restrito a métricas e sai no sprint 4 |
+| D4 | Cliente do Docker Engine próprio (HTTP sobre socket), sem SDK de terceiros | só 5 chamadas; menos dependências no agente |
+| R4 | O mesmo processo do agente coleta e executa ações Docker | `AllowOperations` desligado por padrão; executor separado avaliado no sprint 7 |
+
+### 13.7 Status do sprint 3
+
+| Item | Situação |
+| --- | --- |
+| Testes de domínio e aplicação | 189 verdes (inventário, regras de ação, DockerService, permissões) |
+| Testes de API | 41 verdes (gRPC inventário/comandos, REST Docker, SignalR, 409/403/404, migrações sem pendências) |
+| Testes do agente | 44 verdes (cliente do Docker Engine, socket Unix real, executores, ciclo de comandos) |
+| Testes do frontend | 51 verdes |
+| Fluxo ponta a ponta verificado | agente real com Docker Engine simulado no socket Unix → inventário na tela Containers → "Iniciar" → comando executado pelo agente → tela atualizada ao vivo |
+| Correção | as colunas do certificado do agente (sprint 2) não tinham migração; incluídas em `AddDockerAndAgentCertificates`, e um teste agora falha se o modelo divergir das migrações |
+| Pendências | logs (RF038), volumes e redes (RF041), stacks (RF043); compose ainda não executado em Docker neste ambiente |

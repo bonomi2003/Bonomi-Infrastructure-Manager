@@ -55,4 +55,30 @@ describe('api client', () => {
     expect(r.recoveryCodes).toEqual(['r1', 'r2']);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ enable: true, twoFactorCode: '654321', resetSharedKey: false });
   });
+
+  it('envia ação em container com Idempotency-Key e aceita 202 (RF039)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ operationId: 'op', status: 'Pending', operationType: 'RestartContainer', message: 'm' }, 202));
+    const api = createApiClient({ baseUrl: '', getToken: () => 't', fetchImpl: fetchMock });
+
+    const r = await api.containerAction('c1', 'restart', 'chave-1');
+
+    expect(r.operationId).toBe('op');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/v1/docker/containers/c1/restart');
+    expect(init.method).toBe('POST');
+    expect(new Headers(init.headers).get('Idempotency-Key')).toBe('chave-1');
+  });
+
+  it('erro da API traz o detalhe do ProblemDetails', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ status: 409, title: 'Conflito', detail: 'container em Running' }, 409));
+    const api = createApiClient({ baseUrl: '', getToken: () => 't', fetchImpl: fetchMock });
+    await expect(api.containerAction('c1', 'start', 'k')).rejects.toThrow('container em Running');
+  });
+
+  it('lista containers filtrando por servidor', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json([]));
+    const api = createApiClient({ baseUrl: '', getToken: () => 't', fetchImpl: fetchMock });
+    await api.listContainers('s1');
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/docker/containers?serverId=s1');
+  });
 });

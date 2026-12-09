@@ -1,4 +1,6 @@
+using Bonomi.BIM.Agent.Commands;
 using Bonomi.BIM.Agent.Communication;
+using Bonomi.BIM.Agent.Docker;
 using Bonomi.BIM.Contracts.Agents;
 using Microsoft.Extensions.Options;
 
@@ -34,6 +36,8 @@ public sealed class AgentWorker(
             logger.LogInformation("Heartbeat via REST (sem certificado mTLS).");
         }
 
+        var docker = grpc is null ? null : CreateDockerLoop(o.Docker);
+
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(o.HeartbeatIntervalSeconds));
         do
         {
@@ -48,6 +52,7 @@ public sealed class AgentWorker(
                     logger.LogInformation("Certificado do agente renovado.");
                 }
                 await sender.SendOnceAsync(transport, ct);
+                if (docker is not null && grpc is not null) await docker.RunOnceAsync(grpc, grpc.LastPendingCommands, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -55,6 +60,29 @@ public sealed class AgentWorker(
             }
         } while (await timer.WaitForNextTickAsync(ct));
         grpc?.Dispose();
+    }
+
+    /// <summary>Inventário e comandos Docker só existem no canal mTLS (SDD §13, D3).</summary>
+    private DockerAgentLoop? CreateDockerLoop(DockerAgentOptions d)
+    {
+        if (!d.Enabled) return null;
+        var endpoint = string.IsNullOrWhiteSpace(d.Endpoint) ? DockerEngineClient.DefaultEndpoint : d.Endpoint;
+        var uri = new Uri(endpoint);
+        var present = uri.Scheme switch
+        {
+            "unix" => File.Exists(uri.AbsolutePath),
+            "npipe" => File.Exists($@"\\.\pipe\{uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Last()}"),
+            _ => false
+        };
+        if (!present)
+        {
+            logger.LogInformation("Docker não encontrado em {Endpoint}; inventário Docker desativado.", endpoint);
+            return null;
+        }
+        var engine = new DockerEngineClient(DockerEngineClient.CreateHttpClient(endpoint));
+        logger.LogInformation("Inventário Docker via {Endpoint}; operações {State}.", endpoint, d.AllowOperations ? "habilitadas" : "desabilitadas");
+        return new DockerAgentLoop(engine, new CommandDispatcher(ContainerCommandHandler.All(engine, d.AllowOperations), () => DateTimeOffset.UtcNow),
+            () => DateTimeOffset.UtcNow, TimeSpan.FromSeconds(Math.Max(5, d.InventoryIntervalSeconds)));
     }
 
     private async Task<AgentIdentity?> EnsureEnrolledAsync(CancellationToken ct)

@@ -1,6 +1,8 @@
 using Bonomi.BIM.Api;
 using Bonomi.BIM.Api.Endpoints;
 using Bonomi.BIM.Api.Grpc;
+using Bonomi.BIM.Api.Realtime;
+using Bonomi.BIM.Application.Abstractions;
 using Bonomi.BIM.Api.Security;
 using Bonomi.BIM.Infrastructure;
 using Bonomi.BIM.Infrastructure.Identity;
@@ -30,8 +32,21 @@ builder.Services
     .AddRoles<IdentityRole<Guid>>()
     .AddEntityFrameworkStores<BimDbContext>();
 builder.Services.Configure<Microsoft.AspNetCore.Authentication.BearerToken.BearerTokenOptions>(
-    IdentityConstants.BearerScheme, o => o.BearerTokenExpiration = TimeSpan.FromMinutes(30));
+    IdentityConstants.BearerScheme, o =>
+    {
+        o.BearerTokenExpiration = TimeSpan.FromMinutes(30);
+        // WebSocket no navegador não envia cabeçalho: token na query apenas para os hubs (SDD §13.5).
+        o.Events.OnMessageReceived = ctx =>
+        {
+            if (ctx.HttpContext.Request.Path.StartsWithSegments("/hubs")
+                && ctx.Request.Query["access_token"].ToString() is { Length: > 0 } token)
+                ctx.Token = token;
+            return Task.CompletedTask;
+        };
+    });
 builder.Services.AddBimAuthorization();
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
 
 var app = builder.Build();
 
@@ -53,6 +68,8 @@ v1.MapAuditEndpoints();
 v1.MapServerEndpoints();
 v1.MapAgentEndpoints();
 v1.MapDashboardEndpoints();
+v1.MapDockerEndpoints();
+app.MapHub<DashboardHub>(DashboardHub.Path);
 app.MapAgentGateway();
 
 using (var scope = app.Services.CreateScope())

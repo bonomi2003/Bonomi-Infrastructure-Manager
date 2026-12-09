@@ -16,6 +16,7 @@ internal sealed class BimExceptionHandler(IProblemDetailsService problems) : IEx
         {
             DomainException => (StatusCodes.Status400BadRequest, "Regra de negócio violada"),
             NotFoundException => (StatusCodes.Status404NotFound, "Recurso não encontrado"),
+            ConflictException => (StatusCodes.Status409Conflict, "Conflito com o estado atual"),
             UnauthorizedAgentException => (StatusCodes.Status401Unauthorized, "Agente não autorizado"),
             _ => (0, "")
         };

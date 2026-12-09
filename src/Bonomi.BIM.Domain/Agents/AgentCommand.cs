@@ -46,6 +46,10 @@ public sealed class AgentCommand
     public string IdempotencyKey { get; private set; } = "";
     public Guid CorrelationId { get; private set; }
     public Guid? RequestedBy { get; private set; }
+    /// <summary>Quem pediu (usuário), para histórico e auditoria (RF034).</summary>
+    public string? RequestedByName { get; private set; }
+    /// <summary>Alvo legível, ex.: container/api.</summary>
+    public string? Target { get; private set; }
     public Guid? ApprovalId { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset ExpiresAt { get; private set; }
@@ -57,7 +61,8 @@ public sealed class AgentCommand
 
     public static AgentCommand Create(
         Guid agentId, AgentCommandType type, string payload, string idempotencyKey, Guid correlationId,
-        DateTimeOffset now, TimeSpan ttl, Guid? approvalId = null, int priority = 0, Guid? requestedBy = null)
+        DateTimeOffset now, TimeSpan ttl, Guid? approvalId = null, int priority = 0, Guid? requestedBy = null,
+        string? requestedByName = null, string? target = null)
     {
         if (agentId == Guid.Empty) throw new DomainException("Agente é obrigatório.");
         if (string.IsNullOrWhiteSpace(idempotencyKey)) throw new DomainException("IdempotencyKey é obrigatória.");
@@ -75,6 +80,8 @@ public sealed class AgentCommand
             ApprovalId = approvalId,
             Priority = priority,
             RequestedBy = requestedBy,
+            RequestedByName = requestedByName,
+            Target = target,
             Status = AgentCommandStatus.Pending,
             CreatedAt = now,
             ExpiresAt = now.Add(ttl)
@@ -82,6 +89,9 @@ public sealed class AgentCommand
     }
 
     public bool IsExpired(DateTimeOffset now) => now > ExpiresAt;
+
+    public bool IsFinished => Status is AgentCommandStatus.Succeeded or AgentCommandStatus.Failed
+        or AgentCommandStatus.Expired or AgentCommandStatus.Cancelled;
 
     public void MarkDispatched(DateTimeOffset now)
     {

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Bonomi.BIM.Application.Abstractions;
+using Bonomi.BIM.Application.Docker;
 using Bonomi.BIM.Application.Servers;
 using Bonomi.BIM.Contracts.Agents;
 using Bonomi.BIM.Contracts.Grpc;
@@ -23,8 +24,36 @@ public static class AgentCertificateIdentity
 }
 
 /// <summary>AgentGateway gRPC (SDD §12.5). Só é exposto na porta mTLS dedicada.</summary>
-public sealed class AgentGatewayService(ServerService servers, AgentCertificateAuthority ca, IClock clock) : AgentGateway.AgentGatewayBase
+public sealed class AgentGatewayService(ServerService servers, DockerService docker, AgentCertificateAuthority ca, IClock clock) : AgentGateway.AgentGatewayBase
 {
+    public override async Task<InventoryAck> ReportInventory(ContainerInventory request, ServerCallContext context)
+    {
+        var (agentId, thumbprint) = Authenticate(context);
+        var count = await Guard(() => docker.ReportInventoryAsync(agentId, thumbprint,
+            request.Containers.Select(c => c.ToReport()).ToList(), context.CancellationToken));
+        return new InventoryAck { Containers = count };
+    }
+
+    public override async Task<PullCommandsResponse> PullCommands(PullCommandsRequest request, ServerCallContext context)
+    {
+        var (agentId, thumbprint) = Authenticate(context);
+        var commands = await Guard(() => docker.PullCommandsAsync(agentId, thumbprint, request.Max <= 0 ? 10 : request.Max, context.CancellationToken));
+        var resp = new PullCommandsResponse();
+        resp.Commands.AddRange(commands.Select(c => c.ToMessage()));
+        return resp;
+    }
+
+    public override async Task<CommandResultAck> ReportCommandResult(CommandResult request, ServerCallContext context)
+    {
+        var (agentId, thumbprint) = Authenticate(context);
+        await Guard(async () =>
+        {
+            await docker.ReportCommandResultAsync(agentId, thumbprint, request.ToResult(), context.CancellationToken);
+            return true;
+        });
+        return new CommandResultAck();
+    }
+
     public override async Task<HeartbeatAck> Heartbeat(HeartbeatMessage request, ServerCallContext context)
     {
         var (agentId, thumbprint) = Authenticate(context);
@@ -48,5 +77,6 @@ public sealed class AgentGatewayService(ServerService servers, AgentCertificateA
         try { return await action(); }
         catch (UnauthorizedAgentException) { throw new RpcException(new Status(StatusCode.PermissionDenied, "Agente não autorizado.")); }
         catch (DomainException ex) { throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message)); }
+        catch (ConflictException ex) { throw new RpcException(new Status(StatusCode.FailedPrecondition, ex.Message)); }
     }
 }

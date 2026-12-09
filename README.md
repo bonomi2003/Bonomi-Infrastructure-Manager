@@ -64,6 +64,19 @@ dotnet run --project src/Bonomi.BIM.Agent -- --Agent:ServerId=$($r.server.id) --
 
 Com `Agent:GrpcUrl`, o agente gera a própria chave, recebe um certificado da CA interna no registro e envia os heartbeats pelo canal gRPC com mTLS (porta 8443). Sem ele, usa o heartbeat REST.
 
+### Docker (sprint 3)
+
+Pelo canal mTLS o agente também envia o inventário Docker a cada 15 s e executa start/stop/restart pedidos na tela **Containers**.
+O dashboard atualiza em tempo real por SignalR (`/hubs/dashboard`).
+
+| Opção do agente | Padrão | Uso |
+| --- | --- | --- |
+| `Agent:Docker:Enabled` | `true` | Lê o inventário pelo socket local do Docker (somente leitura). |
+| `Agent:Docker:AllowOperations` | `false` | Precisa ser `true` para o agente executar start/stop/restart. |
+| `Agent:Docker:Endpoint` | `npipe://./pipe/docker_engine` (Windows) ou `unix:///var/run/docker.sock` | Socket do Docker Engine. |
+
+No Windows com Docker Desktop, acrescente `--Agent:Docker:AllowOperations=true` ao comando acima para testar as ações.
+
 ## Executar com Docker Compose (BIM-01)
 
 ```bash

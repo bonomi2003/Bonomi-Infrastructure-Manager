@@ -21,6 +21,17 @@ public class RolePermissionsTests
     public void Only_infrastructure_admins_write_servers(AccessRole role, bool allowed)
         => Assert.Equal(allowed, RolePermissions.For([role.ToString()]).Contains(Permissions.ServersWrite));
 
+    [Theory, Trait("Req", "RF039")]
+    [InlineData(AccessRole.SuperAdmin, true)]
+    [InlineData(AccessRole.InfrastructureAdmin, true)]
+    [InlineData(AccessRole.DevOps, true)]
+    [InlineData(AccessRole.Operator, false)]
+    [InlineData(AccessRole.DatabaseAdmin, false)]
+    [InlineData(AccessRole.Auditor, false)]
+    [InlineData(AccessRole.Viewer, false)]
+    public void Docker_operations_are_for_infrastructure_and_devops(AccessRole role, bool allowed)
+        => Assert.Equal(allowed, RolePermissions.For([role.ToString()]).Contains(Permissions.DockerOperate));
+
     [Fact]
     public void Only_super_admin_manages_users()
     {
