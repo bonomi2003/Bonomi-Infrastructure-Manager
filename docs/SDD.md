@@ -671,3 +671,16 @@ Permissão nova `sync.manage`: SuperAdmin, InfrastructureAdmin, DatabaseAdmin. V
 | Agente (sem SQL) | `Shipper`: entrega atômica, retomada após destino indisponível (CT006/CT007); manifesto; cache de atribuições com BIM fora |
 | Agente com SQL Server real | inicialização com `NORECOVERY`, logs em ordem, arquivo corrompido rejeitado (CT008), lacuna bloqueia (CT009), reenvio não duplica (CT010), novo `RestoreWorker` continua do LSN do SQL (CT012), recusa banco `ONLINE` |
 | Ponta a ponta | dois SQL Server reais, pasta de entrega compartilhada, tela Sincronização |
+
+### 15.7 Status do sprint 5
+
+| Item | Situação |
+| --- | --- |
+| Testes de domínio e aplicação | 281 verdes (grupo, réplica, histórico idempotente, SyncService, permissão `sync.manage`) |
+| Testes de API | 57 verdes (REST, gRPC de atribuições e estado, LSN de 25 dígitos, 403, hub, auditoria concorrente em PostgreSQL real) |
+| Testes do agente SQL Server | 39 verdes: inicialização com NORECOVERY, logs em ordem, CT008 (rejeitado e reenviado), CT009 (lacuna bloqueia), CT010 (sem duplicar), CT012 (continua do msdb), RF097 (recusa banco ONLINE), pausa, envio idempotente e retomado (CT006/CT007), atribuições em cache com o BIM fora (CT011) |
+| Testes do frontend | 84 verdes (tela Sincronização) |
+| Ponta a ponta | compose + dois SQL Server 2022 Express + dois agentes por mTLS. Grupo criado pela tela, réplica saudável 12 s depois, atraso de 15–40 s com log a cada 30 s. BIM desligado por 95 s: o primário seguiu com os backups e o secundário restaurou 4 logs; ao voltar, os 11 backups do período chegaram em ordem. Ao final, `RESTORE ... WITH RECOVERY` no secundário mostrou as mesmas 96 linhas do primário |
+| Correções achadas no ponta a ponta | (1) dois agentes se registrando juntos geravam a mesma sequência na auditoria e um recebia HTTP 500: a cauda da cadeia agora é serializada por lock consultivo no PostgreSQL, e o horário entra no hash truncado em microssegundos (senão a cadeia lida do PostgreSQL não conferia); (2) com o BIM fora do ar o agente parava os backups: inventário e resultados agora ficam em fila e são enviados quando ele volta |
+| CI do PR #4 | os testes com SQL Server real falhavam no GitHub (runner não root não lia os backups 640 do usuário mssql); o diretório montado usa setgid. Reproduzido com usuário não root |
+| Pendências | reconstrução de réplica pela tela (RF093, sprint 6), transporte agente a agente por mTLS (D6), alertas externos (sprint 7), retenção da pasta de entrada (RF072) |

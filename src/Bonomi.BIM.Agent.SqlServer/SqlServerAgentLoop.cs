@@ -31,6 +31,24 @@ public sealed class SqlBackupCoordinator(IBackupExecutor executor, BackupTransfe
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, LastBackups> _last = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _blockedUntil = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Resultados ainda não recebidos pelo BIM, em ordem (RF098): o backup não espera o BIM.</summary>
+    private readonly Queue<BackupReport> _outbox = new();
+    public const int MaxOutbox = 5000;
+
+    public int Unreported { get { lock (_outbox) return _outbox.Count; } }
+
+    /// <summary>Envia ao BIM os resultados pendentes, na ordem. Para no primeiro erro de transporte.</summary>
+    public async Task FlushAsync(ISqlGateway gateway, CancellationToken ct)
+    {
+        while (true)
+        {
+            BackupReport next;
+            lock (_outbox) { if (!_outbox.TryPeek(out next!)) return; }
+            try { await gateway.ReportBackupAsync(next, ct); }
+            catch (Exception ex) when (Transient.IsTransport(ex)) { return; }
+            lock (_outbox) _outbox.Dequeue();
+        }
+    }
 
     public async Task<LastBackups> GetLastAsync(string database, CancellationToken ct)
     {
@@ -59,7 +77,12 @@ public sealed class SqlBackupCoordinator(IBackupExecutor executor, BackupTransfe
             }
             else _blockedUntil[database] = clock() + RetryAfterFailure;
 
-            await gateway.ReportBackupAsync(report, ct);
+            lock (_outbox)
+            {
+                _outbox.Enqueue(report);
+                while (_outbox.Count > MaxOutbox) _outbox.Dequeue();
+            }
+            await FlushAsync(gateway, ct);
             return report;
         }
         finally { _gate.Release(); }
@@ -73,16 +96,28 @@ public sealed class SqlServerAgentLoop(
 {
     private DateTimeOffset? _lastMonitor;
     private IReadOnlyList<DatabaseReport> _databases = [];
+    private bool _inventoryUnsent;
 
+    /// <summary>Com o BIM fora do ar, monitoramento e backups seguem; os relatórios vão quando ele voltar (RF098, CT011).</summary>
     public async Task RunOnceAsync(ISqlGateway gateway, CancellationToken ct)
     {
         var now = clock();
         if (_lastMonitor is null || now - _lastMonitor >= monitorInterval)
         {
             _databases = await monitor.CollectAsync(ct);
-            await gateway.ReportDatabasesAsync(_databases, ct);
             _lastMonitor = now;
+            _inventoryUnsent = true;
         }
+        if (_inventoryUnsent)
+        {
+            try
+            {
+                await gateway.ReportDatabasesAsync(_databases, ct);
+                _inventoryUnsent = false;
+            }
+            catch (Exception ex) when (Transient.IsTransport(ex)) { }
+        }
+        await coordinator.FlushAsync(gateway, ct);
 
         if (!automaticBackups) return;
         foreach (var db in _databases.Where(d => d.State == "ONLINE"
@@ -94,4 +129,13 @@ public sealed class SqlServerAgentLoop(
                 await coordinator.RunAsync(gateway, db.Name, kind, null, ct);
         }
     }
+}
+
+/// <summary>Falhas de comunicação com o BIM (rede, TLS, gRPC Unavailable/DeadlineExceeded): o agente segue com o trabalho local.</summary>
+public static class Transient
+{
+    public static bool IsTransport(Exception ex)
+        => ex is HttpRequestException or IOException or TimeoutException or System.Net.Sockets.SocketException
+           || (ex is OperationCanceledException oce && !oce.CancellationToken.IsCancellationRequested)
+           || (ex.GetType().FullName == "Grpc.Core.RpcException" && ex.GetType().GetProperty("StatusCode")?.GetValue(ex)?.ToString() is "Unavailable" or "DeadlineExceeded" or "Internal" or "Unknown");
 }

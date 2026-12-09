@@ -81,7 +81,5 @@ public sealed class SyncAgentLoop(IShippingSource source, BackupShipper shipper,
         }
     }
 
-    private static bool IsTransport(Exception ex)
-        => ex is HttpRequestException or IOException or TimeoutException or OperationCanceledException { CancellationToken.IsCancellationRequested: false }
-           || ex.GetType().Name == "RpcException";
+    private static bool IsTransport(Exception ex) => Transient.IsTransport(ex);
 }

@@ -25,6 +25,38 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<ReplicaState> ReplicaStates => Set<ReplicaState>();
     public DbSet<ReplicationOperation> ReplicationOperations => Set<ReplicationOperation>();
 
+    /// <summary>Chave do lock consultivo que serializa a cauda da cadeia de auditoria no PostgreSQL.</summary>
+    public const long AuditChainLockKey = 0x42494D_0001;
+
+    /// <summary>
+    /// Auditoria encadeada sob concorrência (RNF012): no PostgreSQL, os registros novos são reencadeados sobre o último
+    /// registro já gravado dentro de uma transação com lock consultivo. Sem isso, duas requisições simultâneas
+    /// calculavam a mesma sequência e uma delas falhava com violação de unicidade.
+    /// </summary>
+    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        var pending = ChangeTracker.Entries<AuditEntry>().Where(e => e.State == EntityState.Added)
+            .Select(e => e.Entity).OrderBy(a => a.Sequence).ToList();
+        if (pending.Count == 0 || !Database.IsNpgsql()) return await base.SaveChangesAsync(cancellationToken);
+
+        var owns = Database.CurrentTransaction is null;
+        await using var tx = owns ? await Database.BeginTransactionAsync(cancellationToken) : null;
+        await Database.ExecuteSqlRawAsync($"SELECT pg_advisory_xact_lock({AuditChainLockKey})", cancellationToken);
+
+        var previous = await AuditLogs.AsNoTracking().OrderByDescending(a => a.Sequence).FirstOrDefaultAsync(cancellationToken);
+        foreach (var e in pending)
+        {
+            Entry(e).State = EntityState.Detached;
+            var rechained = AuditEntry.Create(previous, e.Actor, e.Origin, e.Action, e.Target, e.Result, e.Details, e.At);
+            AuditLogs.Add(rechained);
+            previous = rechained;
+        }
+
+        var count = await base.SaveChangesAsync(cancellationToken);
+        if (tx is not null) await tx.CommitAsync(cancellationToken);
+        return count;
+    }
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);

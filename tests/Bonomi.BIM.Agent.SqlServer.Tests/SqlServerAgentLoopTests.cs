@@ -38,8 +38,21 @@ internal sealed class FakeSqlGateway : ISqlGateway
 {
     public List<IReadOnlyList<DatabaseReport>> Inventories { get; } = new();
     public List<BackupReport> Backups { get; } = new();
-    public Task ReportDatabasesAsync(IReadOnlyList<DatabaseReport> databases, CancellationToken ct) { Inventories.Add(databases); return Task.CompletedTask; }
-    public Task ReportBackupAsync(BackupReport backup, CancellationToken ct) { Backups.Add(backup); return Task.CompletedTask; }
+    public bool Down { get; set; }
+
+    public Task ReportDatabasesAsync(IReadOnlyList<DatabaseReport> databases, CancellationToken ct)
+    {
+        if (Down) throw new HttpRequestException("BIM fora do ar");
+        Inventories.Add(databases);
+        return Task.CompletedTask;
+    }
+
+    public Task ReportBackupAsync(BackupReport backup, CancellationToken ct)
+    {
+        if (Down) throw new HttpRequestException("BIM fora do ar");
+        Backups.Add(backup);
+        return Task.CompletedTask;
+    }
 }
 
 [Trait("Req", "RF067")]
@@ -55,6 +68,27 @@ public class SqlServerAgentLoopTests
     private SqlServerAgentLoop Loop(bool automatic = true, string[]? only = null, BackupTransfer? transfer = null)
         => new(_monitor, new SqlBackupCoordinator(_executor, transfer, () => _now), new BackupPolicy(new TimeOnly(2, 0), 30),
             automatic, only ?? [], () => _now, TimeSpan.FromSeconds(60));
+
+    [Fact, Trait("CT", "CT011"), Trait("Req", "RF098")]
+    public async Task Backups_continue_while_bim_is_down_and_reports_are_sent_later_in_order()
+    {
+        _monitor.Add("FiadoDigital");
+        var loop = Loop();
+        _gateway.Down = true;
+
+        await loop.RunOnceAsync(_gateway, default);
+        _now = _now.AddSeconds(31);
+        await loop.RunOnceAsync(_gateway, default);
+
+        Assert.Equal([SqlBackupKind.Full, SqlBackupKind.Log], _executor.Runs.Select(r => r.Kind));
+        Assert.Empty(_gateway.Backups);
+
+        _gateway.Down = false;
+        await loop.RunOnceAsync(_gateway, default);
+
+        Assert.Equal(["Full", "TransactionLog"], _gateway.Backups.Take(2).Select(b => b.BackupType));
+        Assert.Single(_gateway.Inventories);
+    }
 
     [Fact, Trait("Req", "RF051")]
     public async Task Reports_inventory_on_first_cycle_and_then_every_interval()

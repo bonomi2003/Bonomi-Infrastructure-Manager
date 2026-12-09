@@ -27,6 +27,17 @@ public class AuditChainTests
     }
 
     [Fact]
+    public void Timestamp_keeps_only_microseconds_so_the_hash_survives_postgresql()
+    {
+        var at = Now.AddTicks(1234567); // 123,4567 ms: o último dígito (100 ns) não cabe em timestamptz
+        var e = AuditEntry.Create(null, "u", "o", "a", "t", "Success", null, at);
+        var roundTripped = e with { At = new DateTimeOffset(e.At.Ticks - e.At.Ticks % 10, TimeSpan.Zero) };
+
+        Assert.Equal(0, e.At.Ticks % 10);
+        Assert.True(AuditEntry.VerifyChain([roundTripped]));
+    }
+
+    [Fact]
     public void Tampering_is_detected()
     {
         var chain = Chain(3);
