@@ -1,10 +1,14 @@
 using Bonomi.BIM.Domain.Audit;
 using Bonomi.BIM.Domain.Servers;
+using Bonomi.BIM.Infrastructure.Identity;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
 namespace Bonomi.BIM.Infrastructure.Persistence;
 
-public sealed class BimDbContext(DbContextOptions<BimDbContext> options) : DbContext(options)
+public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
+    : IdentityDbContext<BimUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Server> Servers => Set<Server>();
     public DbSet<ServerMetricSample> ServerMetrics => Set<ServerMetricSample>();
@@ -12,6 +16,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options) : DbCon
 
     protected override void OnModelCreating(ModelBuilder b)
     {
+        base.OnModelCreating(b);
+
         b.Entity<Server>(e =>
         {
             e.ToTable("servers");

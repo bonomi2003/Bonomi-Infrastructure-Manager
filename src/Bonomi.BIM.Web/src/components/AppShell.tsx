@@ -49,10 +49,12 @@ const drawerWidth = 220;
 interface Props {
   mode: ThemeMode;
   onToggleMode: () => void;
+  userEmail?: string;
+  onLogout?: () => void;
   children: ReactNode;
 }
 
-export function AppShell({ mode, onToggleMode, children }: Props) {
+export function AppShell({ mode, onToggleMode, userEmail, onLogout, children }: Props) {
   const wide = useMediaQuery('(min-width:900px)', { noSsr: true });
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState('Visão geral');
@@ -94,7 +96,9 @@ export function AppShell({ mode, onToggleMode, children }: Props) {
             </IconButton>
           </Tooltip>
           <IconButton aria-label="notificações"><NotificationsIcon fontSize="small" /></IconButton>
-          <IconButton aria-label="usuário"><AccountIcon fontSize="small" /></IconButton>
+          <Tooltip title={userEmail ? `${userEmail} — sair` : 'Sair'}>
+            <IconButton aria-label="sair" onClick={onLogout}><AccountIcon fontSize="small" /></IconButton>
+          </Tooltip>
         </Toolbar>
       </AppBar>
 

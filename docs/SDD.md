@@ -335,3 +335,40 @@ Mapa dos cenários obrigatórios já cobertos no domínio (incremento 1): CT008,
 | R1 | Log a cada 30 s gera ~2.880 arquivos/dia por banco | retenção e limpeza preservando cadeias (seção 6.6) |
 | R2 | Fencing depende da API do provedor das VPS | provedor e método a definir com a Bonomi antes do sprint 6 |
 | R3 | SQL Server Express não tem Agent | agendamento pelo próprio agente BIM (BackgroundService) |
+
+## 12. Sprint 2 — Autenticação, MFA e métricas (parte 1)
+
+### 12.1 Usuários e perfis (RNF004, RNF005, seção 17)
+
+- ASP.NET Core Identity (`BimUser : IdentityUser<Guid>`) no mesmo PostgreSQL, com endpoints `/api/v1/auth/*` (`MapIdentityApi`): `login`, `refresh`, `manage/info`, `manage/2fa`.
+- Rotas de autocadastro e recuperação de senha por e-mail (`register`, `forgotPassword`, `resetPassword`, `confirmEmail`, `resendConfirmationEmail`) ficam **bloqueadas** (404): usuários são criados apenas por SuperAdmin em `POST /api/v1/users`.
+- Tokens bearer do Identity (expiração curta + refresh token).
+- O primeiro SuperAdmin é criado na inicialização a partir de `Bootstrap:AdminEmail` / `Bootstrap:AdminPassword` (variáveis de ambiente), somente se não houver usuários.
+- A chave `X-Api-Key` do incremento 1 é removida.
+
+### 12.2 Permissões
+
+Autorização por permissão, derivada do perfil (`RolePermissions`, função pura testada):
+
+| Permissão | Perfis |
+| --- | --- |
+| `servers.read` | todos |
+| `servers.write` (cadastro, manutenção) | SuperAdmin, InfrastructureAdmin |
+| `agents.revoke` | SuperAdmin, InfrastructureAdmin |
+| `users.manage` | SuperAdmin |
+| `audit.read` | SuperAdmin, Auditor |
+
+### 12.3 MFA obrigatória para administradores
+
+- Perfis administrativos: SuperAdmin, InfrastructureAdmin, DatabaseAdmin, Approver.
+- Um usuário com perfil administrativo só acessa rotas protegidas se o login tiver sido feito com segundo fator (claim `amr=mfa`, emitida pelo Identity no login com TOTP). Sem isso, a API responde 403 com `mfa_required`; as rotas `/auth/manage/*` continuam acessíveis para que ele cadastre o autenticador.
+- `Security:RequireMfaForAdmins` = `true` por padrão; `false` apenas em `Development`.
+
+### 12.4 Métricas
+
+- `MetricsPayload.CollectedAt`: a amostra guarda o horário de coleta do agente (aceito se estiver entre 24 h atrás e 1 min à frente do relógio do BIM; senão, usa o horário de recebimento). Corrige a pendência do incremento 1 para heartbeats reenviados da fila local.
+- Coleta de CPU e memória no Windows via `GetSystemTimes` e `GlobalMemoryStatusEx` (cálculo isolado em função pura testada).
+
+### 12.5 Próximo PR do sprint 2
+
+Canal gRPC com mTLS para agentes: CA interna do BIM, certificado individual emitido no enroll (CSR), rotação e revogação por thumbprint.

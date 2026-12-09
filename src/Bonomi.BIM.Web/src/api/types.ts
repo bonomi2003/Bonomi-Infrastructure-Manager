@@ -22,3 +22,18 @@ export interface DashboardSummary {
   servers: Server[];
   generatedAt: string;
 }
+
+export interface CurrentUser {
+  id: string;
+  email: string;
+  roles: string[];
+  permissions: string[];
+  twoFactorEnabled: boolean;
+  mfaRequired: boolean;
+  mfaSatisfied: boolean;
+}
+
+export type LoginResult =
+  | { status: 'ok'; accessToken: string }
+  | { status: 'requiresTwoFactor' }
+  | { status: 'invalid' };

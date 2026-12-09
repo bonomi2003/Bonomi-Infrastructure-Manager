@@ -42,26 +42,24 @@ cd src/Bonomi.BIM.Web && npm ci && npm test
 ## Executar em desenvolvimento
 
 ```bash
-# API em http://localhost:8080 (banco em memória, chave admin "dev-admin-key")
+# API em http://localhost:8080 (banco em memória)
 dotnet run --project src/Bonomi.BIM.Api
 
 # Frontend em http://localhost:5173 (proxy para a API)
 cd src/Bonomi.BIM.Web
 npm install
-npm run dev   # no modo dev o frontend ja usa a chave dev-admin-key
+npm run dev
 ```
 
-Cadastrar um servidor e registrar um agente:
+Entre com o SuperAdmin de desenvolvimento: **admin@bim.local / Admin@Bim-2026**
+(em `Development` a MFA não é exigida; em produção, perfis administrativos precisam cadastrar o autenticador no primeiro acesso).
 
-```bash
-curl -X POST http://localhost:8080/api/v1/servers \
-  -H "X-Api-Key: dev-admin-key" -H "Content-Type: application/json" \
-  -d '{"name":"APP-01","privateIp":"10.8.0.11","environmentId":"00000000-0000-0000-0000-0000000000aa"}'
-# resposta traz server.id e enrollmentToken (exibido uma única vez, válido por 24 h)
+Cadastrar um servidor e registrar um agente (PowerShell):
 
-Agent__ServerUrl=http://localhost:8080/ Agent__ServerId=<server.id> \
-Agent__EnrollmentToken=<token> Agent__StateDirectory=./.agent-state \
-dotnet run --project src/Bonomi.BIM.Agent
+```powershell
+$t = (Invoke-RestMethod -Method Post http://localhost:8080/api/v1/auth/login -ContentType "application/json" -Body '{"email":"admin@bim.local","password":"Admin@Bim-2026"}').accessToken
+$r = Invoke-RestMethod -Method Post http://localhost:8080/api/v1/servers -Headers @{Authorization="Bearer $t"} -ContentType "application/json" -Body '{"name":"NOTEBOOK","privateIp":"10.0.0.1","environmentId":"00000000-0000-0000-0000-0000000000aa"}'
+dotnet run --project src/Bonomi.BIM.Agent -- --Agent:ServerId=$($r.server.id) --Agent:EnrollmentToken=$($r.enrollmentToken) --Agent:StateDirectory=.agent-state
 ```
 
 ## Executar com Docker Compose (BIM-01)
@@ -80,8 +78,9 @@ ConnectionStrings__Bim="Host=localhost;Database=bim;Username=bim;Password=..." \
 dotnet ef migrations add <Nome> -p src/Bonomi.BIM.Infrastructure -s src/Bonomi.BIM.Api -o Persistence/Migrations
 ```
 
-## Segurança (incremento 1)
+## Segurança
 
-As rotas administrativas exigem `X-Api-Key` (variável `Security__AdminApiKey`); sem chave configurada, a API recusa tudo.
-Agentes usam identidade própria (`Authorization: Bearer <credencial>`) obtida com token de instalação de uso único.
-Identity/OIDC com MFA e gRPC mTLS para agentes chegam no sprint 2 (ver SDD §7 e §9).
+- Usuários: ASP.NET Core Identity (`/api/v1/auth/login`), perfis da seção 17 e permissões por perfil (SDD §12).
+- MFA (TOTP) obrigatória para SuperAdmin, InfrastructureAdmin, DatabaseAdmin e Approver (`Security__RequireMfaForAdmins`).
+- O primeiro SuperAdmin vem de `Bootstrap__AdminEmail` / `Bootstrap__AdminPassword`; novos usuários são criados em `POST /api/v1/users`.
+- Agentes usam identidade própria (`Authorization: Bearer <credencial>`) obtida com token de instalação de uso único. gRPC mTLS chega no próximo PR do sprint 2.

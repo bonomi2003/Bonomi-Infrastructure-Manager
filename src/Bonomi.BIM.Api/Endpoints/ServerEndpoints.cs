@@ -1,4 +1,5 @@
 using Bonomi.BIM.Api.Security;
+using Bonomi.BIM.Application.Security;
 using Bonomi.BIM.Application.Servers;
 using Bonomi.BIM.Contracts.Agents;
 using Bonomi.BIM.Contracts.Servers;
@@ -9,28 +10,31 @@ internal static class ServerEndpoints
 {
     public static void MapServerEndpoints(this RouteGroupBuilder v1)
     {
-        var g = v1.MapGroup("/servers").WithTags("Servers").AddEndpointFilter<AdminApiKeyFilter>();
+        var g = v1.MapGroup("/servers").WithTags("Servers");
 
         g.MapGet("/", async (ServerService svc, Guid? environmentId, int? page, int? pageSize, CancellationToken ct)
-            => Results.Ok(await svc.ListAsync(environmentId, page ?? 1, pageSize ?? 50, ct)));
+            => Results.Ok(await svc.ListAsync(environmentId, page ?? 1, pageSize ?? 50, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
 
         g.MapPost("/", async (CreateServerRequest req, ServerService svc, HttpContext http, CancellationToken ct) =>
         {
-            var result = await svc.RegisterAsync(req, AdminApiKeyFilter.ActorFrom(http), ct);
+            var result = await svc.RegisterAsync(req, http.ToActor(), ct);
             return Results.Created($"/api/v1/servers/{result.Server.Id}", result);
-        });
+        }).RequireAuthorization(Permissions.ServersWrite);
 
         g.MapGet("/{id:guid}", async (Guid id, ServerService svc, CancellationToken ct)
-            => await svc.GetAsync(id, ct) is { } s ? Results.Ok(s) : Results.NotFound());
+            => await svc.GetAsync(id, ct) is { } s ? Results.Ok(s) : Results.NotFound())
+            .RequireAuthorization(Permissions.ServersRead);
 
         g.MapGet("/{id:guid}/metrics", async (Guid id, int? take, ServerService svc, CancellationToken ct)
-            => Results.Ok(await svc.GetMetricsAsync(id, take ?? 120, ct)));
+            => Results.Ok(await svc.GetMetricsAsync(id, take ?? 120, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
 
         g.MapPost("/{id:guid}/maintenance", async (Guid id, MaintenanceRequest req, ServerService svc, HttpContext http, CancellationToken ct) =>
         {
-            await svc.SetMaintenanceAsync(id, req.Enabled, AdminApiKeyFilter.ActorFrom(http), ct);
+            await svc.SetMaintenanceAsync(id, req.Enabled, http.ToActor(), ct);
             return Results.NoContent();
-        });
+        }).RequireAuthorization(Permissions.ServersWrite);
     }
 
     public static void MapAgentEndpoints(this RouteGroupBuilder v1)
@@ -49,9 +53,9 @@ internal static class ServerEndpoints
 
         g.MapPost("/{id:guid}/revoke", async (Guid id, RevokeAgentRequest req, ServerService svc, HttpContext http, CancellationToken ct) =>
         {
-            await svc.RevokeAgentAsync(id, req.Reason, AdminApiKeyFilter.ActorFrom(http), ct);
+            await svc.RevokeAgentAsync(id, req.Reason, http.ToActor(), ct);
             return Results.NoContent();
-        }).AddEndpointFilter<AdminApiKeyFilter>();
+        }).RequireAuthorization(Permissions.AgentsRevoke);
     }
 
     public static void MapDashboardEndpoints(this RouteGroupBuilder v1)
@@ -59,6 +63,6 @@ internal static class ServerEndpoints
         v1.MapGet("/dashboard/summary", async (Guid? environmentId, ServerService svc, CancellationToken ct)
                 => Results.Ok(await svc.GetDashboardSummaryAsync(environmentId, ct)))
             .WithTags("Dashboard")
-            .AddEndpointFilter<AdminApiKeyFilter>();
+            .RequireAuthorization(Permissions.ServersRead);
     }
 }

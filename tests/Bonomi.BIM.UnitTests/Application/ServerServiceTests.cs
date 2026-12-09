@@ -134,3 +134,38 @@ public class ServerServiceTests
         Assert.Contains(_audit.Entries, e => e.Action == "server.maintenance");
     }
 }
+
+public class ServerServiceMetricsTimeTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
+
+    private static async Task<(ServerService svc, InMemoryServerRepository repo, Bonomi.BIM.Contracts.Agents.EnrollAgentResponse agent)> Setup()
+    {
+        var repo = new InMemoryServerRepository();
+        var svc = new ServerService(repo, new InMemoryAuditLog(), new FakeClock(Now));
+        var reg = await svc.RegisterAsync(new CreateServerRequest("APP-01", null, "10.0.0.1", null, Guid.NewGuid(), null, null, null), new Actor("a", "o"), default);
+        var agent = await svc.EnrollAgentAsync(new EnrollAgentRequest(reg.Server.Id, reg.EnrollmentToken, "1.0.0"), "o", default);
+        return (svc, repo, agent);
+    }
+
+    [Fact, Trait("Req", "RF021")]
+    public async Task Metric_keeps_agent_collection_time_when_plausible()
+    {
+        var (svc, repo, agent) = await Setup();
+        var collected = Now.AddMinutes(-10); // reenviado da fila local
+        await svc.RecordHeartbeatAsync(agent.AgentId, agent.Credential,
+            HeartbeatRequest.Empty with { Metrics = new MetricsPayload(10, 20, 30, 0, 0, collected) }, default);
+        Assert.Equal(collected, Assert.Single(repo.Metrics).CollectedAt);
+    }
+
+    [Theory]
+    [InlineData(-60 * 25)] // mais de 24 h atrás
+    [InlineData(5)]        // 5 min no futuro
+    public async Task Implausible_collection_time_falls_back_to_reception_time(int minutes)
+    {
+        var (svc, repo, agent) = await Setup();
+        await svc.RecordHeartbeatAsync(agent.AgentId, agent.Credential,
+            HeartbeatRequest.Empty with { Metrics = new MetricsPayload(10, 20, 30, 0, 0, Now.AddMinutes(minutes)) }, default);
+        Assert.Equal(Now, Assert.Single(repo.Metrics).CollectedAt);
+    }
+}

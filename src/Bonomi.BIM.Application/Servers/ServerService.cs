@@ -63,7 +63,8 @@ public sealed class ServerService(IServerRepository repository, IAuditLog audit,
         server.RecordHeartbeat(new Heartbeat(r.OperatingSystem, r.CpuCount, r.MemoryBytes, r.StorageBytes, r.AgentVersion), now);
         if (r.Metrics is { } m)
         {
-            await repository.AddMetricAsync(new ServerMetricSample(Guid.CreateVersion7(now), server.Id, now,
+            var collectedAt = m.CollectedAt is { } c && c >= now.AddHours(-24) && c <= now.AddMinutes(1) ? c : now;
+            await repository.AddMetricAsync(new ServerMetricSample(Guid.CreateVersion7(now), server.Id, collectedAt,
                 Clamp(m.CpuPercent), Clamp(m.MemoryPercent), Clamp(m.DiskPercent), m.NetworkInBytesPerSec, m.NetworkOutBytesPerSec), ct);
         }
         await repository.SaveChangesAsync(ct);
