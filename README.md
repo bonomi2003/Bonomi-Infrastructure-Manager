@@ -47,8 +47,8 @@ dotnet run --project src/Bonomi.BIM.Api
 
 # Frontend em http://localhost:5173 (proxy para a API)
 cd src/Bonomi.BIM.Web
-echo "VITE_ADMIN_API_KEY=dev-admin-key" > .env.local
-npm run dev
+npm install
+npm run dev   # no modo dev o frontend ja usa a chave dev-admin-key
 ```
 
 Cadastrar um servidor e registrar um agente:
