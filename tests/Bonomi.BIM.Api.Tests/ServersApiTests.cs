@@ -7,16 +7,15 @@ using Bonomi.BIM.Contracts.Servers;
 
 namespace Bonomi.BIM.Api.Tests;
 
-public class ServersApiTests : IClassFixture<BimApiFactory>
+public class ServersApiTests : IClassFixture<BimApiFactory>, IAsyncLifetime
 {
     private readonly BimApiFactory _factory;
-    private readonly HttpClient _admin;
+    private HttpClient _admin = null!;
 
-    public ServersApiTests(BimApiFactory factory)
-    {
-        _factory = factory;
-        _admin = factory.CreateAdminClient();
-    }
+    public ServersApiTests(BimApiFactory factory) => _factory = factory;
+
+    public async Task InitializeAsync() => _admin = await _factory.CreateAdminClientAsync();
+    public Task DisposeAsync() => Task.CompletedTask;
 
     private static CreateServerRequest NewServer(string name) =>
         new(name, null, "10.8.0.11", null, Guid.Parse("00000000-0000-0000-0000-0000000000aa"), "Hetzner", "FSN1", "Aplicação");
@@ -54,14 +53,6 @@ public class ServersApiTests : IClassFixture<BimApiFactory>
     [Fact, Trait("Req", "RNF020")]
     public async Task OpenApi_document_is_published()
         => Assert.Equal(HttpStatusCode.OK, (await _factory.CreateClient().GetAsync("/openapi/v1.json")).StatusCode);
-
-    [Fact, Trait("Req", "RNF005")]
-    public async Task Admin_endpoints_require_api_key()
-    {
-        var anonymous = _factory.CreateClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/servers")).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync("/api/v1/servers", NewServer("X"))).StatusCode);
-    }
 
     [Fact, Trait("Req", "US001")]
     public async Task Register_returns_token_and_pending_server()

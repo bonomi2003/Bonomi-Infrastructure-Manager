@@ -1,24 +1,47 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 
 namespace Bonomi.BIM.Api.Tests;
 
-public sealed class BimApiFactory : WebApplicationFactory<Program>
+public class BimApiFactory : WebApplicationFactory<Program>
 {
-    public const string ApiKey = "test-admin-key";
+    public const string AdminEmail = "admin@bim.test";
+    public const string AdminPassword = "Adm1n!Senha-Forte";
+
+    protected virtual bool RequireMfa => false;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("Database:Provider", "InMemory");
         builder.UseSetting("Database:InMemoryName", $"bim-tests-{Guid.NewGuid()}");
-        builder.UseSetting("Security:AdminApiKey", ApiKey);
+        builder.UseSetting("Database:ApplyMigrations", "true");
+        builder.UseSetting("Bootstrap:AdminEmail", AdminEmail);
+        builder.UseSetting("Bootstrap:AdminPassword", AdminPassword);
+        builder.UseSetting("Security:RequireMfaForAdmins", RequireMfa ? "true" : "false");
     }
 
-    public HttpClient CreateAdminClient()
+    public async Task<HttpResponseMessage> LoginAsync(string email, string password, string? twoFactorCode = null)
+        => await CreateClient().PostAsJsonAsync("/api/v1/auth/login",
+            new Dictionary<string, string?> { ["email"] = email, ["password"] = password, ["twoFactorCode"] = twoFactorCode });
+
+    public async Task<HttpClient> CreateClientForAsync(string email, string password, string? twoFactorCode = null)
     {
+        var resp = await LoginAsync(email, password, twoFactorCode);
+        resp.EnsureSuccessStatusCode();
+        var json = await resp.Content.ReadFromJsonAsync<JsonElement>();
         var client = CreateClient();
-        client.DefaultRequestHeaders.Add("X-Api-Key", ApiKey);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", json.GetProperty("accessToken").GetString());
         return client;
     }
+
+    public Task<HttpClient> CreateAdminClientAsync() => CreateClientForAsync(AdminEmail, AdminPassword);
+}
+
+public sealed class BimApiFactoryWithMfa : BimApiFactory
+{
+    protected override bool RequireMfa => true;
 }

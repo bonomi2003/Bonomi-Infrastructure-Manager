@@ -29,7 +29,9 @@ services:
       ConnectionStrings__Bim: Host=postgres;Database=bim;Username=bim;Password=${POSTGRES_PASSWORD}
       Database__Provider: Postgres
       Database__ApplyMigrations: "true"
-      Security__AdminApiKey: ${BIM_ADMIN_API_KEY:?defina BIM_ADMIN_API_KEY no .env}
+      Security__RequireMfaForAdmins: "true"
+      Bootstrap__AdminEmail: ${BIM_ADMIN_EMAIL:?defina BIM_ADMIN_EMAIL no .env}
+      Bootstrap__AdminPassword: ${BIM_ADMIN_PASSWORD:?defina BIM_ADMIN_PASSWORD no .env}
     ports:
       - "8080:8080"
 

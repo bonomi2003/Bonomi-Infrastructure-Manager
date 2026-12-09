@@ -4,7 +4,9 @@ public sealed record EnrollAgentRequest(Guid ServerId, string EnrollmentToken, s
 
 public sealed record EnrollAgentResponse(Guid AgentId, string Credential, int HeartbeatIntervalSeconds);
 
-public sealed record MetricsPayload(double CpuPercent, double MemoryPercent, double DiskPercent, long NetworkInBytesPerSec, long NetworkOutBytesPerSec);
+public sealed record MetricsPayload(
+    double CpuPercent, double MemoryPercent, double DiskPercent, long NetworkInBytesPerSec, long NetworkOutBytesPerSec,
+    DateTimeOffset? CollectedAt = null);
 
 public sealed record HeartbeatRequest(
     string? OperatingSystem, int? CpuCount, long? MemoryBytes, long? StorageBytes, string? AgentVersion, MetricsPayload? Metrics)
