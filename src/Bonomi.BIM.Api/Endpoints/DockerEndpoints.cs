@@ -35,5 +35,10 @@ internal static class DockerEndpoints
         g.MapGet("/operations/{id:guid}", async (Guid id, DockerService svc, CancellationToken ct)
             => await svc.GetOperationAsync(id, ct) is { } o ? Results.Ok(o) : Results.NotFound())
             .RequireAuthorization(Permissions.ServersRead);
+
+        // Operações de agente de qualquer módulo (Docker, backups): seção 15, "Operações assíncronas".
+        v1.MapGet("/operations/{id:guid}", async (Guid id, DockerService svc, CancellationToken ct)
+            => await svc.GetOperationAsync(id, ct) is { } o ? Results.Ok(o) : Results.NotFound())
+            .WithTags("Operations").RequireAuthorization(Permissions.ServersRead);
     }
 }

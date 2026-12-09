@@ -37,8 +37,10 @@ services:
       AgentGateway__CaPath: /var/lib/bim/ca/agent-ca.pfx
       AgentGateway__CaPassword: ${BIM_CA_PASSWORD:?defina BIM_CA_PASSWORD no .env}
       AgentGateway__ServerNames: ${BIM_GATEWAY_NAMES:-localhost}
+      DataProtection__KeysDirectory: /var/lib/bim/keys   # sessões sobrevivem a restart/recriação do container
     volumes:
       - bimca:/var/lib/bim/ca
+      - bimkeys:/var/lib/bim/keys
     ports:
       - "8080:8080"
       - "8443:8443"   # gRPC mTLS dos agentes (expor somente na rede privada WireGuard)
@@ -55,3 +57,4 @@ services:
 volumes:
   pgdata:
   bimca:
+  bimkeys:

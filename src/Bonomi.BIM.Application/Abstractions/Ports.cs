@@ -42,6 +42,8 @@ public interface IRealtimeNotifier
     Task ServerChangedAsync(Bonomi.BIM.Contracts.Servers.ServerDto server, CancellationToken ct);
     Task ContainersChangedAsync(Guid serverId, CancellationToken ct);
     Task OperationChangedAsync(Bonomi.BIM.Contracts.Docker.OperationDto operation, CancellationToken ct);
+    Task DatabasesChangedAsync(Guid serverId, CancellationToken ct);
+    Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct);
 }
 
 public sealed class NullRealtimeNotifier : IRealtimeNotifier
@@ -50,4 +52,6 @@ public sealed class NullRealtimeNotifier : IRealtimeNotifier
     public Task ServerChangedAsync(Bonomi.BIM.Contracts.Servers.ServerDto server, CancellationToken ct) => Task.CompletedTask;
     public Task ContainersChangedAsync(Guid serverId, CancellationToken ct) => Task.CompletedTask;
     public Task OperationChangedAsync(Bonomi.BIM.Contracts.Docker.OperationDto operation, CancellationToken ct) => Task.CompletedTask;
+    public Task DatabasesChangedAsync(Guid serverId, CancellationToken ct) => Task.CompletedTask;
+    public Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct) => Task.CompletedTask;
 }

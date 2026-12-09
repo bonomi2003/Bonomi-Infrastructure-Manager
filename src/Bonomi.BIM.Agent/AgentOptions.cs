@@ -15,6 +15,25 @@ public sealed class AgentOptions
     public string? GrpcUrl { get; set; }
 
     public DockerAgentOptions Docker { get; set; } = new();
+    public SqlServerAgentOptions SqlServer { get; set; } = new();
+}
+
+/// <summary>Agent:SqlServer (SDD §14). Sem ConnectionString o módulo fica desligado.</summary>
+public sealed class SqlServerAgentOptions
+{
+    public string? ConnectionString { get; set; }
+    /// <summary>Diretório de backup como o SQL Server o vê (ex.: D:\Backups ou /var/opt/mssql/backup).</summary>
+    public string? BackupDirectory { get; set; }
+    /// <summary>O mesmo diretório como o agente o vê, se for diferente (SQL Server em container).</summary>
+    public string? LocalBackupDirectory { get; set; }
+    /// <summary>Destino da cópia verificada por SHA-256 (opcional).</summary>
+    public string? TransferDirectory { get; set; }
+    public bool AutomaticBackups { get; set; } = true;
+    public string FullBackupAtUtc { get; set; } = "02:00";
+    public int LogIntervalSeconds { get; set; } = 30;
+    public int MonitorIntervalSeconds { get; set; } = 60;
+    /// <summary>Bancos com backup agendado; vazio = todos os bancos de usuário.</summary>
+    public string[] Databases { get; set; } = [];
 }
 
 /// <summary>Agent:Docker (SDD §13.4).</summary>

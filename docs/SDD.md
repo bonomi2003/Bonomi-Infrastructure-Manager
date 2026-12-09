@@ -485,3 +485,106 @@ Permissão nova `docker.operate`: SuperAdmin, InfrastructureAdmin e DevOps (seç
 | Fluxo ponta a ponta verificado | agente real com Docker Engine simulado no socket Unix → inventário na tela Containers → "Iniciar" → comando executado pelo agente → tela atualizada ao vivo |
 | Correção | as colunas do certificado do agente (sprint 2) não tinham migração; incluídas em `AddDockerAndAgentCertificates`, e um teste agora falha se o modelo divergir das migrações |
 | Pendências | logs (RF038), volumes e redes (RF041), stacks (RF043); compose ainda não executado em Docker neste ambiente |
+
+## 14. Sprint 4 — SQL Server: monitoramento e backups
+
+Escopo: RF049–RF055, RF058, RF062, RF064, RF066, RF068, RF069, RF070 (cópia local verificada), RF075, RF076 e a entidade BackupFile (seção 13.4 da especificação). Ficam para os próximos sprints: backup diferencial e mensal (RF065), política central editável pela tela (RF063/RF067, hoje na configuração do agente), S3 (RF071), retenção (RF072), restauração (sprint 5), consultas de maior consumo, bloqueios e deadlocks (RF056, RF057).
+
+### 14.1 Componentes
+
+```mermaid
+flowchart LR
+  subgraph SQL-01
+    A[Agente] --> M[SqlServerMonitor]
+    A --> S[BackupScheduler]
+    S --> E[SqlBackupExecutor]
+    E -->|BACKUP ... WITH CHECKSUM| DB[(SQL Server)]
+    E -->|RESTORE VERIFYONLY| DB
+    E -->|msdb.dbo.backupset| DB
+    E --> T[BackupTransfer + SHA-256]
+  end
+  A -->|ReportDatabases / ReportBackup (gRPC mTLS)| BIM[BIM Api]
+  BIM --> H[DashboardHub]
+```
+
+O projeto novo `Bonomi.BIM.Agent.SqlServer` concentra o acesso ao SQL Server (`Microsoft.Data.SqlClient`). O agente só o carrega quando `Agent:SqlServer:ConnectionString` está definido.
+
+### 14.2 Monitoramento (RF049–RF055, RF058, RF062)
+
+| Item | Fonte | Decisão |
+| --- | --- | --- |
+| Instância, versão e edição | `SERVERPROPERTY('ProductVersion'/'Edition'/'EngineEdition')` | EngineEdition 4 = Express |
+| Bancos, estado e modelo de recuperação | `sys.databases` | os bancos de sistema ficam de fora, exceto quando listados em `Agent:SqlServer:Databases` |
+| Tamanho de dados e de log | `sys.master_files` (páginas de 8 KB) | |
+| Uso do log | `sys.dm_os_performance_counters` (`Log File(s) Used Size (KB)`) | |
+| Conexões ativas | `sys.dm_exec_sessions` por `database_id` | |
+| Limite do Express (10 GB de dados por banco) | função pura `ExpressLimits.Evaluate` | `Warning` a partir de 80%, `Critical` a partir de 95% (RF062) |
+| Envio | `ReportDatabases` a cada 60 s (seção 16: "Disco 60 s") | reconciliação por (servidor, instância, nome), mesma lógica do inventário Docker |
+
+### 14.3 Backups (RF064, RF066, RF068, RF069, RF075)
+
+- Comandos: `BACKUP DATABASE [db] TO DISK = @path WITH CHECKSUM, INIT` e `BACKUP LOG [db] TO DISK = @path WITH CHECKSUM, INIT`. O nome do banco só é aceito se existir em `sys.databases`, e é escapado com `]]`. O caminho é montado pelo agente: `{BackupDirectory}/{db}/{db}_{FULL|LOG}_{yyyyMMddHHmmssfff}_{8 hex}.{bak|trn}`, sempre único.
+- Depois do backup: `RESTORE VERIFYONLY FROM DISK = @path WITH CHECKSUM` (RF069). Os metadados vêm do `msdb.dbo.backupset` ligado a `backupmediafamily.physical_device_name = @path`: `first_lsn`, `last_lsn`, `checkpoint_lsn`, `database_backup_lsn`, `backup_set_uuid`, `first_recovery_fork_guid`, `last_recovery_fork_guid`, início, fim e tamanho (RF075).
+- SHA-256 do arquivo calculado em streaming e transmitido com os metadados.
+- Agendamento pelo agente (risco R3: o Express não tem SQL Agent). A função pura `BackupScheduler.Due` recebe a política, o último backup de cada tipo e o relógio. Ela devolve os backups vencidos: completo diário no horário configurado (padrão 02:00 UTC), log a cada `LogIntervalSeconds` (padrão 30 s), e sempre um completo antes do primeiro log. O log só vale para banco em recuperação `FULL`.
+- Execução manual (RF068): `POST /api/v1/databases/{id}/backups` com `{ "type": "Full" | "Log" }` cria o `AgentCommand` `BackupFull`/`BackupLog` e responde 202. A permissão nova `backups.run` vale para SuperAdmin, InfrastructureAdmin e DatabaseAdmin. A ação é auditada como `database.backup.full|log`.
+- Um backup com falha também é reportado (`Status = Failed`, com a mensagem) e auditado.
+
+### 14.4 Transferência (RF070, primeira etapa)
+
+`Agent:SqlServer:TransferDirectory` (opcional) aponta para um diretório montado, como um compartilhamento da réplica ou um disco externo. A cópia vai para um arquivo temporário, o SHA-256 é recalculado no destino e o arquivo só é renomeado para o nome final quando o hash confere. Se o hash diverge, a cópia é apagada e o backup fica `TransferFailed`. A transferência entre agentes pelo canal mTLS entra no sprint 5, junto com a restauração contínua.
+
+### 14.5 Cadeia de backups (RF076)
+
+Função pura `BackupChainAnalyzer.Analyze` sobre os backups `Verified` de um banco, ordenados por `FirstLsn`:
+
+| Regra | Resultado |
+| --- | --- |
+| Sem backup completo | `NoFullBackup` |
+| Para logs consecutivos, `log[n].FirstLsn == log[n-1].LastLsn` | senão `Broken`, com `BrokenAfterLsn` |
+| O primeiro log depois do último completo precisa cobrir o completo: `FirstLsn <= full.LastLsn < LastLsn` | senão `Broken` |
+| `RecoveryForkId` igual ao do completo | senão `ForkMismatch` |
+| Tudo certo | `Healthy`, com `RecoveryPoint` = fim do último log (ou do completo) |
+
+O resultado aparece em `GET /api/v1/databases` e no detalhe. A mesma lista vira `BackupFileMetadata` para o `RestorePlanner` do sprint 5.
+
+### 14.6 API e tempo real
+
+| Método | Endpoint | Permissão |
+| --- | --- | --- |
+| GET | `/api/v1/databases?serverId=` | `servers.read` |
+| GET | `/api/v1/databases/{id}` | `servers.read` |
+| GET | `/api/v1/databases/{id}/backups?take=` | `servers.read` |
+| POST | `/api/v1/databases/{id}/backups` | `backups.run` |
+
+Novos eventos no hub: `databasesChanged(serverId)` e `backupRecorded(BackupDto)`.
+
+### 14.7 Estratégia de testes
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | `ExpressLimitsTests`, `BackupChainAnalyzerTests`, `BackupSchedulerTests`, reconciliação de bancos |
+| Aplicação | `DatabaseServiceTests` (inventário, backup reportado, comando manual, auditoria, cadeia) |
+| API | gRPC `ReportDatabases`/`ReportBackup`, REST, 403 para Viewer, 409 para log em banco SIMPLE |
+| Agente com SQL Server real | `Testcontainers.MsSql` (SQL Server 2022 Express): monitor, backup completo e de log com CHECKSUM, LSNs encadeados de verdade, VERIFYONLY, nome de banco malicioso recusado |
+| Transferência | hash conferido, arquivo corrompido recusado |
+| Frontend | tela Bancos |
+
+### 14.8 Persistência das chaves de sessão
+
+Os tokens bearer do Identity são protegidos pelo Data Protection do ASP.NET Core. Sem configuração, as chaves ficam dentro do container e recriar a API desconectava todos os usuários (achado no teste ponta a ponta). Com `DataProtection:KeysDirectory` as chaves ficam em disco; o compose monta o volume `bimkeys` em `/var/lib/bim/keys`. Teste: `DataProtectionTests` (token emitido antes do restart continua válido depois).
+
+### 14.9 Status do sprint 4
+
+| Item | Situação |
+| --- | --- |
+| Testes de domínio e aplicação | 233 verdes (limites do Express, cadeia de LSN, agendador, DatabaseService, permissões) |
+| Testes de API | 48 verdes (gRPC de bancos e backups, REST, LSN de 25 dígitos, 403/409, eventos do hub, sessão após restart) |
+| Testes do agente | 47 verdes (comando de backup manual, ciclo de comandos) |
+| Testes do agente SQL Server | 22 verdes, incluindo SQL Server 2022 Express real via Testcontainers |
+| Testes do frontend | 60 verdes |
+| Docker Compose | executado pela primeira vez: PostgreSQL 17, quatro migrações aplicadas, `/health/ready` saudável, web servida pelo nginx |
+| Fluxo ponta a ponta verificado | compose + SQL Server real + agente local por mTLS: monitor, backup completo e de log automáticos a cada 30 s, cópia com hash conferido, cadeia "Íntegra" na tela Bancos, backup completo manual pela tela com confirmação, histórico com LSNs |
+| Correções | sessão sobrevivendo a restart (14.8); `libgssapi-krb5-2` na imagem da API (o Npgsql registrava erro ao sondar GSSAPI) |
+| Observação | bancos criados no SQL Server Express nascem com `AUTO_CLOSE` ligado; com o banco fechado, o log em uso não é informado (fica em branco). Sinalizar `AUTO_CLOSE` como alerta é candidato a sprint futuro |
+| Pendências | diferencial/mensal (RF065), política editável na tela (RF063/RF067), S3 (RF071), retenção (RF072), consultas pesadas, bloqueios e deadlocks (RF056, RF057) |

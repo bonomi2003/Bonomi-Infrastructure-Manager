@@ -68,4 +68,42 @@ public static class GrpcMapping
     public static AgentCommandResult ToResult(this CommandResult m)
         => new(Guid.TryParse(m.CommandId, out var id) ? id : Guid.Empty, m.Succeeded,
             string.IsNullOrEmpty(m.Result) ? null : m.Result, string.IsNullOrEmpty(m.Error) ? null : m.Error);
+
+    public static DatabaseInfo ToMessage(this DatabaseReport r)
+    {
+        var m = new DatabaseInfo
+        {
+            InstanceName = r.InstanceName, Version = r.Version, Edition = r.Edition, EngineEdition = r.EngineEdition, Name = r.Name,
+            State = r.State, RecoveryModel = r.RecoveryModel, DataSizeBytes = r.DataSizeBytes, LogSizeBytes = r.LogSizeBytes,
+            ActiveConnections = r.ActiveConnections
+        };
+        if (r.LogUsedBytes is { } used) m.LogUsedBytes = used;
+        return m;
+    }
+
+    public static DatabaseReport ToReport(this DatabaseInfo m) => new(
+        m.InstanceName, m.Version, m.Edition, m.EngineEdition, m.Name, m.State, m.RecoveryModel, m.DataSizeBytes, m.LogSizeBytes,
+        m.HasLogUsedBytes ? m.LogUsedBytes : null, m.ActiveConnections);
+
+    public static BackupMessage ToMessage(this BackupReport r) => new()
+    {
+        InstanceName = r.InstanceName, DatabaseName = r.DatabaseName, BackupType = r.BackupType, Succeeded = r.Succeeded, Error = r.Error ?? "",
+        FileName = r.FileName ?? "", FilePath = r.FilePath ?? "", SizeBytes = r.SizeBytes, Sha256 = r.Sha256 ?? "",
+        FirstLsn = Lsn(r.FirstLsn), LastLsn = Lsn(r.LastLsn), CheckpointLsn = Lsn(r.CheckpointLsn), DatabaseBackupLsn = Lsn(r.DatabaseBackupLsn),
+        RecoveryForkId = r.RecoveryForkId?.ToString() ?? "", FirstRecoveryForkId = r.FirstRecoveryForkId?.ToString() ?? "",
+        BackupSetUuid = r.BackupSetUuid?.ToString() ?? "", StartedAt = Timestamp.FromDateTimeOffset(r.StartedAt),
+        FinishedAt = Timestamp.FromDateTimeOffset(r.FinishedAt), CommandId = r.CommandId?.ToString() ?? "", TransferError = r.TransferError ?? ""
+    };
+
+    public static BackupReport ToReport(this BackupMessage m) => new(
+        m.InstanceName, m.DatabaseName, m.BackupType, m.Succeeded, Empty(m.Error), Empty(m.FileName), Empty(m.FilePath), m.SizeBytes, Empty(m.Sha256),
+        ParseLsn(m.FirstLsn), ParseLsn(m.LastLsn), ParseLsn(m.CheckpointLsn), ParseLsn(m.DatabaseBackupLsn),
+        ParseGuid(m.RecoveryForkId), ParseGuid(m.FirstRecoveryForkId), ParseGuid(m.BackupSetUuid),
+        m.StartedAt?.ToDateTimeOffset() ?? default, m.FinishedAt?.ToDateTimeOffset() ?? default, ParseGuid(m.CommandId), Empty(m.TransferError));
+
+    private static string Lsn(decimal v) => v.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+    private static decimal ParseLsn(string v)
+        => decimal.TryParse(v, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 0;
+    private static Guid? ParseGuid(string v) => Guid.TryParse(v, out var g) ? g : null;
+    private static string? Empty(string v) => string.IsNullOrEmpty(v) ? null : v;
 }

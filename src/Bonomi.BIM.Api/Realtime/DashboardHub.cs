@@ -20,6 +20,8 @@ internal sealed class SignalRRealtimeNotifier(IHubContext<DashboardHub> hub, ILo
     public Task ServerChangedAsync(ServerDto server, CancellationToken ct) => Send("serverChanged", server, ct);
     public Task ContainersChangedAsync(Guid serverId, CancellationToken ct) => Send("containersChanged", serverId, ct);
     public Task OperationChangedAsync(OperationDto operation, CancellationToken ct) => Send("operationChanged", operation, ct);
+    public Task DatabasesChangedAsync(Guid serverId, CancellationToken ct) => Send("databasesChanged", serverId, ct);
+    public Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct) => Send("backupRecorded", backup, ct);
 
     private async Task Send(string method, object payload, CancellationToken ct)
     {

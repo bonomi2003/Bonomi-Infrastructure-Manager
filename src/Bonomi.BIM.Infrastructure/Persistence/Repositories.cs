@@ -1,6 +1,9 @@
 using Bonomi.BIM.Application.Abstractions;
 using Bonomi.BIM.Application.Agents;
+using Bonomi.BIM.Application.Databases;
 using Bonomi.BIM.Application.Docker;
+using Bonomi.BIM.Domain.Databases;
+using Bonomi.BIM.Domain.Replication;
 using Bonomi.BIM.Domain.Agents;
 using Bonomi.BIM.Domain.Audit;
 using Bonomi.BIM.Domain.Docker;
@@ -83,4 +86,25 @@ internal sealed class AgentCommandRepository(BimDbContext db) : IAgentCommandRep
     public async Task<IReadOnlyList<AgentCommand>> ListRecentAsync(Guid? agentId, int take, CancellationToken ct)
         => await (agentId is null ? db.AgentCommands : db.AgentCommands.Where(c => c.AgentId == agentId))
             .OrderByDescending(c => c.CreatedAt).Take(take).ToListAsync(ct);
+}
+
+internal sealed class DatabaseRepository(BimDbContext db) : IDatabaseRepository
+{
+    public async Task<IReadOnlyList<SqlDatabase>> ListAsync(Guid? serverId, CancellationToken ct)
+        => await (serverId is null ? db.SqlDatabases : db.SqlDatabases.Where(d => d.ServerId == serverId)).OrderBy(d => d.Name).ToListAsync(ct);
+
+    public Task<SqlDatabase?> GetAsync(Guid id, CancellationToken ct) => db.SqlDatabases.FirstOrDefaultAsync(d => d.Id == id, ct);
+
+    public Task AddRangeAsync(IEnumerable<SqlDatabase> databases, CancellationToken ct) => db.SqlDatabases.AddRangeAsync(databases, ct);
+
+    public void RemoveRange(IEnumerable<SqlDatabase> databases) => db.SqlDatabases.RemoveRange(databases);
+
+    public async Task AddBackupAsync(BackupRecord backup, CancellationToken ct) => await db.BackupFiles.AddAsync(backup, ct);
+
+    public async Task<IReadOnlyList<BackupRecord>> ListBackupsAsync(Guid databaseId, int take, CancellationToken ct)
+        => await db.BackupFiles.Where(b => b.DatabaseId == databaseId)
+            .OrderByDescending(b => b.RecordedAt).ThenByDescending(b => b.FinishedAt).Take(take).ToListAsync(ct);
+
+    public Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct)
+        => db.BackupFiles.AnyAsync(b => b.DatabaseId == databaseId && b.BackupSetUuid == backupSetUuid, ct);
 }

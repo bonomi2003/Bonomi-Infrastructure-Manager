@@ -164,6 +164,71 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.ToTable("audit_logs", (string)null);
                 });
 
+            modelBuilder.Entity("Bonomi.BIM.Domain.Databases.SqlDatabase", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ActiveConnections")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("DataSizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Edition")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("InstanceName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<bool>("IsExpress")
+                        .HasColumnType("boolean");
+
+                    b.Property<long>("LogSizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("LogUsedBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("RecoveryModel")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<DateTimeOffset>("ReportedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ServerId", "InstanceName", "Name")
+                        .IsUnique();
+
+                    b.ToTable("sql_databases", (string)null);
+                });
+
             modelBuilder.Entity("Bonomi.BIM.Domain.Docker.DockerContainer", b =>
                 {
                     b.Property<Guid>("Id")
@@ -215,6 +280,96 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("docker_containers", (string)null);
+                });
+
+            modelBuilder.Entity("Bonomi.BIM.Domain.Replication.BackupRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("BackupSetUuid")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BackupType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<decimal>("CheckpointLsn")
+                        .HasPrecision(25)
+                        .HasColumnType("numeric(25,0)");
+
+                    b.Property<Guid?>("CommandId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("DatabaseBackupLsn")
+                        .HasPrecision(25)
+                        .HasColumnType("numeric(25,0)");
+
+                    b.Property<Guid>("DatabaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)");
+
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset>("FinishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("FirstLsn")
+                        .HasPrecision(25)
+                        .HasColumnType("numeric(25,0)");
+
+                    b.Property<Guid?>("FirstRecoveryForkId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("LastLsn")
+                        .HasPrecision(25)
+                        .HasColumnType("numeric(25,0)");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RecoveryForkId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DatabaseId", "BackupSetUuid");
+
+                    b.HasIndex("DatabaseId", "RecordedAt");
+
+                    b.ToTable("backup_files", (string)null);
                 });
 
             modelBuilder.Entity("Bonomi.BIM.Domain.Servers.Server", b =>

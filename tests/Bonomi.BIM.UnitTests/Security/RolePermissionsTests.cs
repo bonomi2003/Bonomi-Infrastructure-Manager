@@ -32,6 +32,16 @@ public class RolePermissionsTests
     public void Docker_operations_are_for_infrastructure_and_devops(AccessRole role, bool allowed)
         => Assert.Equal(allowed, RolePermissions.For([role.ToString()]).Contains(Permissions.DockerOperate));
 
+    [Theory, Trait("Req", "RF068")]
+    [InlineData(AccessRole.SuperAdmin, true)]
+    [InlineData(AccessRole.InfrastructureAdmin, true)]
+    [InlineData(AccessRole.DatabaseAdmin, true)]
+    [InlineData(AccessRole.DevOps, false)]
+    [InlineData(AccessRole.Operator, false)]
+    [InlineData(AccessRole.Viewer, false)]
+    public void Manual_backups_are_for_database_and_infrastructure_admins(AccessRole role, bool allowed)
+        => Assert.Equal(allowed, RolePermissions.For([role.ToString()]).Contains(Permissions.BackupsRun));
+
     [Fact]
     public void Only_super_admin_manages_users()
     {

@@ -11,6 +11,8 @@ WORKDIR /app
 COPY --from=build /app .
 EXPOSE 8080 8443
 USER root
-RUN mkdir -p /var/lib/bim/ca && chown $APP_UID /var/lib/bim/ca
+# libgssapi-krb5-2: o Npgsql sonda GSSAPI ao conectar; sem ela o log mostra um erro inofensivo.
+RUN apt-get update && apt-get install -y --no-install-recommends libgssapi-krb5-2 && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /var/lib/bim/ca /var/lib/bim/keys && chown $APP_UID /var/lib/bim/ca /var/lib/bim/keys
 USER $APP_UID
 ENTRYPOINT ["dotnet", "Bonomi.BIM.Api.dll"]

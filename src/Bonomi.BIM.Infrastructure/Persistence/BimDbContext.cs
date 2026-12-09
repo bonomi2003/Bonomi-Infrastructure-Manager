@@ -1,6 +1,8 @@
 using Bonomi.BIM.Domain.Agents;
 using Bonomi.BIM.Domain.Audit;
+using Bonomi.BIM.Domain.Databases;
 using Bonomi.BIM.Domain.Docker;
+using Bonomi.BIM.Domain.Replication;
 using Bonomi.BIM.Domain.Servers;
 using Bonomi.BIM.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
@@ -17,6 +19,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<AuditEntry> AuditLogs => Set<AuditEntry>();
     public DbSet<DockerContainer> DockerContainers => Set<DockerContainer>();
     public DbSet<AgentCommand> AgentCommands => Set<AgentCommand>();
+    public DbSet<SqlDatabase> SqlDatabases => Set<SqlDatabase>();
+    public DbSet<BackupRecord> BackupFiles => Set<BackupRecord>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -95,6 +99,37 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.HasIndex(x => new { x.AgentId, x.IdempotencyKey }).IsUnique();
             e.HasIndex(x => new { x.AgentId, x.Status });
             e.HasIndex(x => x.CreatedAt);
+        });
+
+        b.Entity<SqlDatabase>(e =>
+        {
+            e.ToTable("sql_databases");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.InstanceName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(SqlDatabase.MaxNameLength).IsRequired();
+            e.Property(x => x.Version).HasMaxLength(50);
+            e.Property(x => x.Edition).HasMaxLength(100);
+            e.Property(x => x.State).HasMaxLength(30);
+            e.Property(x => x.RecoveryModel).HasConversion<string>().HasMaxLength(20);
+            e.Ignore(x => x.ExpressLimit);
+            e.HasIndex(x => new { x.ServerId, x.InstanceName, x.Name }).IsUnique();
+        });
+
+        b.Entity<BackupRecord>(e =>
+        {
+            e.ToTable("backup_files");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.BackupType).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.FileName).HasMaxLength(260);
+            e.Property(x => x.FilePath).HasMaxLength(1000);
+            e.Property(x => x.Sha256).HasMaxLength(64);
+            e.Property(x => x.ErrorMessage).HasMaxLength(1000);
+            foreach (var lsn in new[] { nameof(BackupRecord.FirstLsn), nameof(BackupRecord.LastLsn), nameof(BackupRecord.CheckpointLsn), nameof(BackupRecord.DatabaseBackupLsn) })
+                e.Property(lsn).HasPrecision(25, 0);
+            e.Ignore(x => x.Duration);
+            e.HasIndex(x => new { x.DatabaseId, x.RecordedAt });
+            e.HasIndex(x => new { x.DatabaseId, x.BackupSetUuid });
         });
 
         b.Entity<AuditEntry>(e =>

@@ -19,5 +19,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Bonomi.BIM.Contracts\Bonomi.BIM.Contracts.csproj" />
+    <ProjectReference Include="..\Bonomi.BIM.Agent.SqlServer\Bonomi.BIM.Agent.SqlServer.csproj" />
   </ItemGroup>
 </Project>

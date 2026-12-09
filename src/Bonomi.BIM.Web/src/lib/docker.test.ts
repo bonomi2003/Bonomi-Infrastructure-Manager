@@ -31,5 +31,6 @@ describe('formatação de containers', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(300 * 1024 * 1024)).toBe('300 MB');
     expect(formatBytes(1.5 * 1024 ** 3)).toBe('1,5 GB');
+    expect(formatBytes(8.6 * 1024 ** 3)).toBe('8,6 GB');
   });
 });
