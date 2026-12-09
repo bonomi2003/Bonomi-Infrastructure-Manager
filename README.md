@@ -118,6 +118,11 @@ docker compose -f deploy/docker-compose.yml up -d --build
 # Gateway gRPC mTLS dos agentes: https://<BIM_GATEWAY_NAMES>:8443 (CA persistida no volume bimca)
 ```
 
+## Laboratório local
+
+Para testar tudo na sua máquina com dois SQL Server e agentes em containers, veja
+[deploy/lab/LAB.md](deploy/lab/LAB.md).
+
 ## Migrações (PostgreSQL)
 
 ```bash
