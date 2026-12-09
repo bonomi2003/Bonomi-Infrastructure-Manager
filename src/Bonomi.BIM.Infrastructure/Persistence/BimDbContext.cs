@@ -1,4 +1,6 @@
+using Bonomi.BIM.Domain.Agents;
 using Bonomi.BIM.Domain.Audit;
+using Bonomi.BIM.Domain.Docker;
 using Bonomi.BIM.Domain.Servers;
 using Bonomi.BIM.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
@@ -13,6 +15,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<Server> Servers => Set<Server>();
     public DbSet<ServerMetricSample> ServerMetrics => Set<ServerMetricSample>();
     public DbSet<AuditEntry> AuditLogs => Set<AuditEntry>();
+    public DbSet<DockerContainer> DockerContainers => Set<DockerContainer>();
+    public DbSet<AgentCommand> AgentCommands => Set<AgentCommand>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -47,6 +51,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
                 a.Property(p => p.EnrolledAt).HasColumnName("agent_enrolled_at");
                 a.Property(p => p.RevokedAt).HasColumnName("agent_revoked_at");
                 a.Property(p => p.RevocationReason).HasColumnName("agent_revocation_reason").HasMaxLength(500);
+                a.Property(p => p.CertificateThumbprint).HasColumnName("agent_certificate_thumbprint").HasMaxLength(64);
+                a.Property(p => p.CertificateExpiresAt).HasColumnName("agent_certificate_expires_at");
                 a.HasIndex(p => p.Id).IsUnique();
             });
             e.Navigation(x => x.EnrollmentToken).IsRequired(false);
@@ -58,6 +64,37 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.ToTable("server_metrics");
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.ServerId, x.CollectedAt });
+        });
+
+        b.Entity<DockerContainer>(e =>
+        {
+            e.ToTable("docker_containers");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ContainerId).HasMaxLength(64).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(DockerContainer.MaxNameLength).IsRequired();
+            e.Property(x => x.Image).HasMaxLength(DockerContainer.MaxImageLength).IsRequired();
+            e.Property(x => x.StatusText).HasMaxLength(DockerContainer.MaxStatusLength);
+            e.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
+            e.Ignore(x => x.ShortId);
+            e.HasIndex(x => new { x.ServerId, x.ContainerId }).IsUnique();
+        });
+
+        b.Entity<AgentCommand>(e =>
+        {
+            e.ToTable("agent_commands");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.CommandType).HasConversion<string>().HasMaxLength(40);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Payload).HasMaxLength(4000);
+            e.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();
+            e.Property(x => x.RequestedByName).HasMaxLength(200);
+            e.Property(x => x.Target).HasMaxLength(300);
+            e.Property(x => x.Result).HasMaxLength(1000);
+            e.Property(x => x.ErrorMessage).HasMaxLength(1000);
+            e.Ignore(x => x.IsFinished);
+            e.HasIndex(x => new { x.AgentId, x.IdempotencyKey }).IsUnique();
+            e.HasIndex(x => new { x.AgentId, x.Status });
+            e.HasIndex(x => x.CreatedAt);
         });
 
         b.Entity<AuditEntry>(e =>

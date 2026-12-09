@@ -7,19 +7,23 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import CircleIcon from '@mui/icons-material/Circle';
 import type { DashboardSummary, Server } from '../api/types';
+import type { RealtimeSource, RealtimeStatus } from '../api/realtime';
+import Chip from '@mui/material/Chip';
 import { formatPercent, serverStatusLabel, serverStatusTone, serversOnlineLabel, type Tone } from '../lib/format';
 
 interface Props {
   loadSummary: () => Promise<DashboardSummary>;
   environmentLabel: string;
   refreshMs?: number;
+  realtime?: RealtimeSource;
 }
 
-function Kpi({ label, value, tone }: { label: string; value: string; tone?: Tone }) {
+function Kpi({ label, value, tone, caption }: { label: string; value: string; tone?: Tone; caption?: string }) {
   return (
     <Paper sx={{ p: 2 }}>
       <Typography variant="body2" color="text.secondary">{label}</Typography>
       <Typography variant="h5" sx={{ fontWeight: 700, color: tone ? `${tone}.main` : 'text.primary' }}>{value}</Typography>
+      {caption && <Typography variant="caption" color="text.secondary">{caption}</Typography>}
     </Paper>
   );
 }
@@ -50,9 +54,10 @@ function ServerRow({ server }: { server: Server }) {
   );
 }
 
-export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000 }: Props) {
+export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000, realtime }: Props) {
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [live, setLive] = useState<RealtimeStatus>(() => realtime?.status() ?? 'disconnected');
 
   const refresh = useCallback(async () => {
     try {
@@ -69,9 +74,27 @@ export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000
     return () => clearInterval(id);
   }, [refresh, refreshMs]);
 
+  // Tempo real (RF010): cada evento recarrega o resumo; o polling acima fica como reserva.
+  useEffect(() => {
+    if (!realtime) return;
+    const offs = [
+      realtime.subscribe('serverChanged', () => void refresh()),
+      realtime.subscribe('containersChanged', () => void refresh()),
+      realtime.onStatus(setLive),
+    ];
+    setLive(realtime.status());
+    return () => offs.forEach((off) => off());
+  }, [realtime, refresh]);
+
   return (
     <Box>
-      <Typography variant="h5" sx={{ fontWeight: 700 }}>Visão geral</Typography>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Typography variant="h5" sx={{ fontWeight: 700 }}>Visão geral</Typography>
+        {realtime && (
+          <Chip size="small" variant="outlined" color={live === 'connected' ? 'success' : 'default'}
+            label={live === 'connected' ? 'Ao vivo' : live === 'connecting' ? 'Conectando…' : 'Atualização periódica'} />
+        )}
+      </Box>
       <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>{environmentLabel}</Typography>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>Não foi possível carregar os indicadores ({error}).</Alert>}
@@ -80,9 +103,10 @@ export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000
         <Kpi label="Servidores online"
           value={summary ? serversOnlineLabel(summary.serversOnline, summary.serversTotal) : '—'}
           tone={summary && summary.serversOnline === summary.serversTotal ? 'success' : 'warning'} />
-        <Kpi label="Containers ativos" value="—" tone="info" />
+        <Kpi label="Containers ativos" value={summary?.containersRunning !== undefined ? String(summary.containersRunning) : '—'} tone="info"
+          caption={summary?.containersStopped !== undefined ? `${summary.containersStopped} parados` : undefined} />
         <Kpi label="Disponibilidade" value="—" tone="success" />
-        {/* Containers, disponibilidade e incidentes chegam nos sprints 3 e 7. */}
+        {/* Disponibilidade e incidentes chegam no sprint 7. */}
         <Kpi label="Incidentes abertos" value="—" />
       </Box>
 

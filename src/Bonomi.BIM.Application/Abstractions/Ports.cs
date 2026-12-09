@@ -32,3 +32,22 @@ public interface IServerRepository
 public sealed class NotFoundException(string message) : Exception(message);
 
 public sealed class UnauthorizedAgentException() : Exception("Agente não autorizado.");
+
+/// <summary>Conflito com o estado atual do recurso (HTTP 409).</summary>
+public sealed class ConflictException(string message) : Exception(message);
+
+/// <summary>Eventos em tempo real para o dashboard (RF010, SDD §13.5). Falhas de entrega não afetam o caso de uso.</summary>
+public interface IRealtimeNotifier
+{
+    Task ServerChangedAsync(Bonomi.BIM.Contracts.Servers.ServerDto server, CancellationToken ct);
+    Task ContainersChangedAsync(Guid serverId, CancellationToken ct);
+    Task OperationChangedAsync(Bonomi.BIM.Contracts.Docker.OperationDto operation, CancellationToken ct);
+}
+
+public sealed class NullRealtimeNotifier : IRealtimeNotifier
+{
+    public static NullRealtimeNotifier Instance { get; } = new();
+    public Task ServerChangedAsync(Bonomi.BIM.Contracts.Servers.ServerDto server, CancellationToken ct) => Task.CompletedTask;
+    public Task ContainersChangedAsync(Guid serverId, CancellationToken ct) => Task.CompletedTask;
+    public Task OperationChangedAsync(Bonomi.BIM.Contracts.Docker.OperationDto operation, CancellationToken ct) => Task.CompletedTask;
+}

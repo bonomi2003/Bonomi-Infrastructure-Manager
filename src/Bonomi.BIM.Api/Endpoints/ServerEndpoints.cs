@@ -60,8 +60,12 @@ internal static class ServerEndpoints
 
     public static void MapDashboardEndpoints(this RouteGroupBuilder v1)
     {
-        v1.MapGet("/dashboard/summary", async (Guid? environmentId, ServerService svc, CancellationToken ct)
-                => Results.Ok(await svc.GetDashboardSummaryAsync(environmentId, ct)))
+        v1.MapGet("/dashboard/summary", async (Guid? environmentId, ServerService svc, Bonomi.BIM.Application.Docker.DockerService docker, CancellationToken ct) =>
+            {
+                var summary = await svc.GetDashboardSummaryAsync(environmentId, ct);
+                var (running, stopped) = await docker.CountContainersAsync(ct);
+                return Results.Ok(summary with { ContainersRunning = running, ContainersStopped = stopped });
+            })
             .WithTags("Dashboard")
             .RequireAuthorization(Permissions.ServersRead);
     }

@@ -37,3 +37,49 @@ internal sealed class InMemoryAuditLog : IAuditLog
         return Task.CompletedTask;
     }
 }
+
+internal sealed class InMemoryDockerRepository : Bonomi.BIM.Application.Docker.IDockerRepository
+{
+    public List<Bonomi.BIM.Domain.Docker.DockerContainer> Containers { get; } = new();
+
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Docker.DockerContainer>> ListAsync(Guid? serverId, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Docker.DockerContainer>>(
+            Containers.Where(c => serverId is null || c.ServerId == serverId).OrderBy(c => c.Name).ToList());
+    public Task<Bonomi.BIM.Domain.Docker.DockerContainer?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult(Containers.FirstOrDefault(c => c.Id == id));
+    public Task AddRangeAsync(IEnumerable<Bonomi.BIM.Domain.Docker.DockerContainer> containers, CancellationToken ct) { Containers.AddRange(containers); return Task.CompletedTask; }
+    public void RemoveRange(IEnumerable<Bonomi.BIM.Domain.Docker.DockerContainer> containers) { foreach (var c in containers.ToList()) Containers.Remove(c); }
+}
+
+internal sealed class InMemoryAgentCommandRepository : Bonomi.BIM.Application.Agents.IAgentCommandRepository
+{
+    public List<Bonomi.BIM.Domain.Agents.AgentCommand> Commands { get; } = new();
+
+    public Task AddAsync(Bonomi.BIM.Domain.Agents.AgentCommand command, CancellationToken ct) { Commands.Add(command); return Task.CompletedTask; }
+    public Task<Bonomi.BIM.Domain.Agents.AgentCommand?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult(Commands.FirstOrDefault(c => c.Id == id));
+    public Task<Bonomi.BIM.Domain.Agents.AgentCommand?> FindByIdempotencyKeyAsync(Guid agentId, string key, CancellationToken ct)
+        => Task.FromResult(Commands.FirstOrDefault(c => c.AgentId == agentId && c.IdempotencyKey == key));
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Agents.AgentCommand>> ListPendingAsync(Guid agentId, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Agents.AgentCommand>>(Commands
+            .Where(c => c.AgentId == agentId && c.Status == Bonomi.BIM.Domain.Agents.AgentCommandStatus.Pending)
+            .OrderByDescending(c => c.Priority).ThenBy(c => c.CreatedAt).Take(take).ToList());
+    public Task<int> CountPendingAsync(Guid agentId, DateTimeOffset now, CancellationToken ct)
+        => Task.FromResult(Commands.Count(c => c.AgentId == agentId && c.Status == Bonomi.BIM.Domain.Agents.AgentCommandStatus.Pending && !c.IsExpired(now)));
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Agents.AgentCommand>> ListRecentAsync(Guid? agentId, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Agents.AgentCommand>>(Commands
+            .Where(c => agentId is null || c.AgentId == agentId).OrderByDescending(c => c.CreatedAt).Take(take).ToList());
+}
+
+internal sealed class RecordingNotifier : Bonomi.BIM.Application.Abstractions.IRealtimeNotifier
+{
+    public List<string> Events { get; } = new();
+    public List<Bonomi.BIM.Contracts.Docker.OperationDto> Operations { get; } = new();
+
+    public Task ServerChangedAsync(Bonomi.BIM.Contracts.Servers.ServerDto server, CancellationToken ct) { Events.Add($"server:{server.Id}"); return Task.CompletedTask; }
+    public Task ContainersChangedAsync(Guid serverId, CancellationToken ct) { Events.Add($"containers:{serverId}"); return Task.CompletedTask; }
+    public Task OperationChangedAsync(Bonomi.BIM.Contracts.Docker.OperationDto operation, CancellationToken ct)
+    {
+        Events.Add($"operation:{operation.Status}");
+        Operations.Add(operation);
+        return Task.CompletedTask;
+    }
+}

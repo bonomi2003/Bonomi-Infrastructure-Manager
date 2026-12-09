@@ -51,13 +51,17 @@ interface Props {
   onToggleMode: () => void;
   userEmail?: string;
   onLogout?: () => void;
+  selected?: string;
+  onSelect?: (label: string) => void;
   children: ReactNode;
 }
 
-export function AppShell({ mode, onToggleMode, userEmail, onLogout, children }: Props) {
+export function AppShell({ mode, onToggleMode, userEmail, onLogout, selected: selectedProp, onSelect, children }: Props) {
   const wide = useMediaQuery('(min-width:900px)', { noSsr: true });
   const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState('Visão geral');
+  const [internal, setInternal] = useState('Visão geral');
+  const selected = selectedProp ?? internal;
+  const setSelected = (label: string) => { setInternal(label); onSelect?.(label); };
 
   const menu = (
     <List dense sx={{ px: 1 }}>

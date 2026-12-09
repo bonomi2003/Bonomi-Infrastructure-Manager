@@ -1,4 +1,4 @@
-import type { CurrentUser, DashboardSummary, LoginResult } from './types';
+import type { Container, ContainerAction, CurrentUser, DashboardSummary, LoginResult, Operation, OperationAccepted } from './types';
 
 export interface ApiClientOptions {
   baseUrl: string;
@@ -8,15 +8,18 @@ export interface ApiClientOptions {
 }
 
 export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl = fetch }: ApiClientOptions) {
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+  async function request<T>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
+    const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders };
     const token = getToken();
     if (token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
 
     const res = await fetchImpl(`${baseUrl}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (res.status === 401) onUnauthorized?.();
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const problem = await res.json().catch(() => null);
+      throw new Error(problem?.detail ?? problem?.title ?? `HTTP ${res.status}`);
+    }
     return (await res.json()) as T;
   }
 
@@ -35,6 +38,13 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     },
     me: () => request<CurrentUser>('GET', '/api/v1/users/me'),
     getDashboardSummary: () => request<DashboardSummary>('GET', '/api/v1/dashboard/summary'),
+    listContainers: (serverId?: string) =>
+      request<Container[]>('GET', `/api/v1/docker/containers${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
+    containerAction: (id: string, action: ContainerAction, idempotencyKey: string) =>
+      request<OperationAccepted>('POST', `/api/v1/docker/containers/${encodeURIComponent(id)}/${action}`, undefined,
+        { 'Idempotency-Key': idempotencyKey }),
+    listOperations: (serverId?: string) =>
+      request<Operation[]>('GET', `/api/v1/docker/operations${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
     getSharedKey: async () => (await request<{ sharedKey: string }>('POST', '/api/v1/auth/manage/2fa', {})).sharedKey,
     enableTwoFactor: (code: string) =>
       request<{ recoveryCodes: string[] }>('POST', '/api/v1/auth/manage/2fa', { enable: true, twoFactorCode: code, resetSharedKey: false }),

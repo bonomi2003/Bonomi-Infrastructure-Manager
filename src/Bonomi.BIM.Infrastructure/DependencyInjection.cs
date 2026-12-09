@@ -27,10 +27,18 @@ public static class DependencyInjection
 
         services.AddScoped<IServerRepository, ServerRepository>();
         services.AddScoped<IAuditLog, AuditLog>();
+        services.AddScoped<Bonomi.BIM.Application.Docker.IDockerRepository, DockerRepository>();
+        services.AddScoped<Bonomi.BIM.Application.Agents.IAgentCommandRepository, AgentCommandRepository>();
         services.AddSingleton<IClock, SystemClock>();
         services.AddScoped(sp => new ServerService(
             sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<IClock>(),
-            sp.GetService<Bonomi.BIM.Application.Agents.IAgentCertificateAuthority>()));
+            sp.GetService<Bonomi.BIM.Application.Agents.IAgentCertificateAuthority>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(),
+            sp.GetService<IRealtimeNotifier>()));
+        services.AddScoped(sp => new Bonomi.BIM.Application.Docker.DockerService(
+            sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Docker.IDockerRepository>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(), sp.GetRequiredService<IAuditLog>(),
+            sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
         return services;
     }
 }
