@@ -1439,3 +1439,56 @@ Achados que mudaram o desenho:
    alerta.
 3. **Topologia do teste de rede.** Isolar o agente junto com o SQL numa rede vazia também corta o agente do próprio SQL,
    o que não acontece num servidor real (agente e SQL na mesma máquina). O cenário cria uma rede só dos dois.
+
+## 25. Sprint 15 — Diagnóstico do SQL Server e novo banco (RF052–RF056, RF062)
+
+### 25.1 Problema
+
+O BIM já mostra tamanho, conexões, cadeia de backups e o limite do Express (§14). Quando o Fiado Digital fica lento,
+ainda falta responder sem abrir o SSMS: que consulta pesa, quem está bloqueando quem, se houve deadlock e se algum
+banco está com `AUTO_CLOSE` ligado (padrão do Express, que derruba o desempenho e esconde o uso do log). Também
+falta criar um banco pelo BIM (pedido do Alcimar no sprint 11).
+
+### 25.2 Decisões
+
+| # | Decisão |
+| --- | --- |
+| D27 | **Opções do banco no inventário**: o monitor passa a mandar `is_auto_close_on`, `is_auto_shrink_on` e `page_verify_option_desc`. A regra `sqlserver.auto-close` (alerta 1) abre um alerta por banco. A correção é um comando `SetDatabaseOption` só para desligar `AUTO_CLOSE`/`AUTO_SHRINK` e ligar `PAGE_VERIFY CHECKSUM`. Nada que o BIM liga piora o banco. |
+| D28 | **Bloqueios contínuos**: o monitor (60 s) soma por banco as sessões bloqueadas e a maior espera (`sys.dm_exec_requests.blocking_session_id <> 0`). A regra `sqlserver.blocking` (alerta 30 s, crítico 120 s) abre incidente no servidor. |
+| D29 | **Diagnóstico sob demanda**, comando `SqlDiagnostics` com `kind`. Exige `VIEW SERVER STATE`, que o monitor já usa. |
+| D29a | `queries`: as 20 consultas que mais pesam (`sys.dm_exec_query_stats`), ordenadas por CPU, duração ou leituras: execuções, médias, banco e texto (até 1 000 caracteres). |
+| D29b | `blocking`: a cadeia de bloqueio agora, com a sessão que bloqueia na raiz, o login, o host, o programa, a espera e o texto. |
+| D29c | `deadlocks`: os últimos 20 `xml_deadlock_report` do `system_health` (`sys.fn_xe_file_target_read_file`). Para cada um: a hora, a vítima e os processos (spid, banco, login, comando). |
+| D30 | O texto das consultas pode ter dados (literais). Nova permissão `databases.diagnose` (Super admin, Admin de infraestrutura, DBA e Operador). O pedido é auditado; o resultado fica só na operação. |
+| D31 | **Novo banco** (`CreateDatabase`): nome `^[A-Za-z0-9_-]{1,100}$`, modelo de recuperação (FULL padrão) e collation opcional da lista do servidor. O agente cria e já deixa `AUTO_CLOSE OFF` e `PAGE_VERIFY CHECKSUM`. O backup completo inicial sai sozinho pelo agendador (sem completo não há cadeia). Exige a nova permissão `databases.manage` (Super admin, Admin de infraestrutura e DBA) e é auditado. O BIM nunca apaga bancos. |
+
+### 25.3 Contratos
+
+- `DatabaseReport`/`DatabaseInfo` ganham:
+  - `AutoClose`, `AutoShrink`, `PageVerify`;
+  - `BlockedSessions`, `LongestBlockSeconds`.
+- Novos `AgentCommandType`: `SqlDiagnostics`, `SetDatabaseOption`, `CreateDatabase`.
+- API:
+  - `POST /databases/servers/{serverId}/diagnostics` com `{kind, orderBy}` → 202 (`databases.diagnose`).
+  - `POST /databases/{id}/fix-options` → 202 (`databases.manage`).
+  - `POST /databases/servers/{serverId}` com `{name, recoveryModel, collation}` → 202 (`databases.manage`).
+- `DatabaseDto` ganha as opções, os bloqueios e `OptionWarnings` (lista em português).
+
+### 25.4 Tela Bancos
+
+- Botão **Novo banco**: servidor, nome, modelo de recuperação e collation.
+- Na linha do banco:
+  - chips "AUTO_CLOSE ligado", "AUTO_SHRINK ligado" e "PAGE_VERIFY …";
+  - o botão **Corrigir opções**;
+  - o chip "N bloqueadas · Xs".
+- Botão **Diagnóstico** por servidor, com as abas Consultas pesadas, Bloqueios e Deadlocks. Cada aba tem Atualizar.
+
+### 25.5 Testes
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | avisos das opções; nome e collation do banco novo; bloqueio vira valor da regra |
+| Agente (SQL real, Testcontainers) | AUTO_CLOSE detectado e corrigido; bloqueio real entre duas conexões aparece no monitor e na cadeia; consulta pesada aparece no top; deadlock forçado entre duas transações aparece no `system_health`; banco novo criado com as opções certas; nome inválido recusado sem tocar no SQL |
+| Aplicação/API | permissões `databases.diagnose`/`databases.manage`; auditoria; alertas de AUTO_CLOSE e bloqueio |
+| Web | chips, corrigir, novo banco, diálogo de diagnóstico |
+| Laboratório | `deploy/lab/sql_e2e.py`: banco novo pelo BIM, AUTO_CLOSE do LabDb (Express) corrigido, bloqueio de 40 s gera alerta, deadlock aparece no diagnóstico |
