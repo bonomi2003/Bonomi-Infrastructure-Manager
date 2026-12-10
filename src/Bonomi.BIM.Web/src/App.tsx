@@ -13,6 +13,8 @@ import { ApplicationsPage } from './pages/ApplicationsPage';
 import { IncidentsPage } from './pages/IncidentsPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { AuditPage } from './pages/AuditPage';
+import { EnvironmentsPage } from './pages/EnvironmentsPage';
+import { DEFAULT_ENVIRONMENT_ID, ENVIRONMENT_KEY, environmentLabel, pickEnvironment } from './lib/environments';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
 import { LoginPage } from './pages/LoginPage';
@@ -20,12 +22,10 @@ import { MfaSetupPage } from './pages/MfaSetupPage';
 import { buildTheme, type ThemeMode } from './theme';
 import { createApiClient } from './api/client';
 import { createDashboardRealtime, type RealtimeSource } from './api/realtime';
-import type { CurrentUser } from './api/types';
+import type { CurrentUser, EnvironmentInfo } from './api/types';
 
 const TOKEN_KEY = 'bim.token';
-// Ainda não há cadastro de ambientes: as aplicações usam o ambiente configurado no build (padrão: o do laboratório).
-const ENVIRONMENT_ID = import.meta.env.VITE_ENVIRONMENT_ID ?? '00000000-0000-0000-0000-00000000001a';
-const IMPLEMENTED = ['Visão geral', 'Containers', 'Bancos', 'Sincronização', 'Failover', 'Aplicações', 'Incidentes', 'Alertas', 'Auditoria'];
+const IMPLEMENTED = ['Visão geral', 'Containers', 'Bancos', 'Sincronização', 'Failover', 'Aplicações', 'Incidentes', 'Alertas', 'Auditoria', 'Configurações'];
 
 export default function App() {
   const [mode, setMode] = useState<ThemeMode>(() => (localStorage.getItem('bim.theme') as ThemeMode) ?? 'dark');
@@ -33,6 +33,8 @@ export default function App() {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [page, setPage] = useState('Visão geral');
   const [realtime, setRealtime] = useState<RealtimeSource | undefined>(undefined);
+  const [environments, setEnvironments] = useState<EnvironmentInfo[]>([]);
+  const [environmentId, setEnvironmentId] = useState<string | null>(() => localStorage.getItem(ENVIRONMENT_KEY));
   const theme = useMemo(() => buildTheme(mode), [mode]);
 
   const logout = useCallback(() => {
@@ -60,6 +62,24 @@ export default function App() {
     return () => { void rt.stop(); setRealtime(undefined); };
   }, [ready]);
 
+  // Projetos e ambientes (SDD §19.1): o seletor da barra filtra o painel (RF009).
+  const loadEnvironments = useCallback(async () => {
+    const list = await api.listEnvironments().catch(() => [] as EnvironmentInfo[]);
+    setEnvironments(list);
+    setEnvironmentId((current) => pickEnvironment(list, current));
+  }, [api]);
+  useEffect(() => { if (ready) void loadEnvironments(); }, [ready, loadEnvironments]);
+  const changeEnvironment = (id: string) => {
+    localStorage.setItem(ENVIRONMENT_KEY, id);
+    setEnvironmentId(id);
+  };
+  const currentEnvironment = environments.find((e) => e.id === environmentId);
+  const loadSummary = useCallback(() => api.getDashboardSummary(environmentId), [api, environmentId]);
+  const appsApi = useMemo(() => ({
+    ...api,
+    listApplications: async () => (await api.listApplications()).filter((a) => !environmentId || a.environmentId === environmentId),
+  }), [api, environmentId]);
+
   const toggle = () => {
     const next = mode === 'dark' ? 'light' : 'dark';
     localStorage.setItem('bim.theme', next);
@@ -78,9 +98,10 @@ export default function App() {
     content = <MfaSetupPage email={user.email} getSharedKey={api.getSharedKey} enable={api.enableTwoFactor} onDone={logout} />;
   else
     content = (
-      <AppShell mode={mode} onToggleMode={toggle} userEmail={user.email} onLogout={logout} selected={page} onSelect={setPage}>
+      <AppShell mode={mode} onToggleMode={toggle} userEmail={user.email} onLogout={logout} selected={page} onSelect={setPage}
+        environments={environments} environmentId={environmentId} onEnvironmentChange={changeEnvironment}>
         {page === 'Visão geral' && (
-          <DashboardPage loadSummary={api.getDashboardSummary} environmentLabel="Fiado Digital / Produção" realtime={realtime} />
+          <DashboardPage key={environmentId ?? 'todos'} loadSummary={loadSummary} environmentLabel={environmentLabel(currentEnvironment)} realtime={realtime} />
         )}
         {page === 'Containers' && (
           <ContainersPage loadContainers={api.listContainers} runAction={api.containerAction}
@@ -101,7 +122,8 @@ export default function App() {
             canApprove={user.permissions.includes('failover.approve')} canManage={user.permissions.includes('sync.manage')} realtime={realtime} />
         )}
         {page === 'Aplicações' && (
-          <ApplicationsPage api={api} canManage={user.permissions.includes('apps.manage')} environmentId={ENVIRONMENT_ID} realtime={realtime} />
+          <ApplicationsPage key={environmentId ?? 'todos'} api={appsApi} canManage={user.permissions.includes('apps.manage')}
+            environmentId={environmentId ?? DEFAULT_ENVIRONMENT_ID} realtime={realtime} />
         )}
         {page === 'Incidentes' && (
           <IncidentsPage api={api} userEmail={user.email} canManage={user.permissions.includes('incidents.manage')} realtime={realtime} />
@@ -111,6 +133,9 @@ export default function App() {
           user.permissions.includes('audit.read') ? <AuditPage api={api} /> : (
             <Paper sx={{ p: 3 }}><Typography variant="body2" color="text.secondary">Sem permissão para ver a auditoria.</Typography></Paper>
           )
+        )}
+        {page === 'Configurações' && (
+          <EnvironmentsPage api={api} canManage={user.permissions.includes('environments.manage')} onChanged={() => void loadEnvironments()} />
         )}
         {!IMPLEMENTED.includes(page) && (
           <Paper sx={{ p: 3 }}>

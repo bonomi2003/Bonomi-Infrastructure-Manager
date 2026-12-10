@@ -30,7 +30,11 @@ import AccountIcon from '@mui/icons-material/AccountCircleOutlined';
 import LightModeIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeIcon from '@mui/icons-material/DarkModeOutlined';
 import LayersIcon from '@mui/icons-material/LayersOutlined';
+import MenuItem from '@mui/material/MenuItem';
+import TextField from '@mui/material/TextField';
 import type { ThemeMode } from '../theme';
+import type { EnvironmentInfo } from '../api/types';
+import { environmentLabel } from '../lib/environments';
 
 export const menuItems = [
   { label: 'Visão geral', icon: <DashboardIcon fontSize="small" /> },
@@ -57,10 +61,14 @@ interface Props {
   onLogout?: () => void;
   selected?: string;
   onSelect?: (label: string) => void;
+  /** Seletor de ambiente (RF009, SDD §19.1). */
+  environments?: EnvironmentInfo[];
+  environmentId?: string | null;
+  onEnvironmentChange?: (id: string) => void;
   children: ReactNode;
 }
 
-export function AppShell({ mode, onToggleMode, userEmail, onLogout, selected: selectedProp, onSelect, children }: Props) {
+export function AppShell({ mode, onToggleMode, userEmail, onLogout, selected: selectedProp, onSelect, environments, environmentId, onEnvironmentChange, children }: Props) {
   const wide = useMediaQuery('(min-width:900px)', { noSsr: true });
   const [open, setOpen] = useState(false);
   const [internal, setInternal] = useState('Visão geral');
@@ -98,6 +106,12 @@ export function AppShell({ mode, onToggleMode, userEmail, onLogout, selected: se
             <Typography variant="subtitle1" sx={{ fontWeight: 700, lineHeight: 1.1 }}>BONOMI</Typography>
             <Typography variant="caption" color="text.secondary">Infrastructure Manager</Typography>
           </Box>
+          {environments && environments.length > 0 && (
+            <TextField select size="small" label="Ambiente" value={environmentId ?? ''} sx={{ minWidth: { xs: 140, sm: 240 }, mr: 1 }}
+              onChange={(e) => onEnvironmentChange?.(e.target.value)} slotProps={{ select: { inputProps: { 'aria-label': 'Ambiente' } } }}>
+              {environments.map((env) => <MenuItem key={env.id} value={env.id}>{environmentLabel(env)}</MenuItem>)}
+            </TextField>
+          )}
           <Tooltip title={mode === 'dark' ? 'Tema claro' : 'Tema escuro'}>
             <IconButton aria-label={mode === 'dark' ? 'tema claro' : 'tema escuro'} onClick={onToggleMode}>
               {mode === 'dark' ? <LightModeIcon fontSize="small" /> : <DarkModeIcon fontSize="small" />}

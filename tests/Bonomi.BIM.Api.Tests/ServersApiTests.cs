@@ -18,7 +18,7 @@ public class ServersApiTests : IClassFixture<BimApiFactory>, IAsyncLifetime
     public Task DisposeAsync() => Task.CompletedTask;
 
     private static CreateServerRequest NewServer(string name) =>
-        new(name, null, "10.8.0.11", null, Guid.Parse("00000000-0000-0000-0000-0000000000aa"), "Hetzner", "FSN1", "Aplicação");
+        new(name, null, "10.8.0.11", null, Bonomi.BIM.Domain.Environments.DefaultEnvironment.EnvironmentId, "Hetzner", "FSN1", "Aplicação");
 
     private async Task<RegisterServerResponse> RegisterAsync(string name)
     {

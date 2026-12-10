@@ -58,7 +58,7 @@ Cadastrar um servidor e registrar um agente (PowerShell):
 
 ```powershell
 $t = (Invoke-RestMethod -Method Post http://localhost:8080/api/v1/auth/login -ContentType "application/json" -Body '{"email":"admin@bim.local","password":"Admin@Bim-2026"}').accessToken
-$r = Invoke-RestMethod -Method Post http://localhost:8080/api/v1/servers -Headers @{Authorization="Bearer $t"} -ContentType "application/json" -Body '{"name":"NOTEBOOK","privateIp":"10.0.0.1","environmentId":"00000000-0000-0000-0000-0000000000aa"}'
+$r = Invoke-RestMethod -Method Post http://localhost:8080/api/v1/servers -Headers @{Authorization="Bearer $t"} -ContentType "application/json" -Body '{"name":"NOTEBOOK","privateIp":"10.0.0.1","environmentId":"00000000-0000-0000-0000-00000000001a"}'
 dotnet run --project src/Bonomi.BIM.Agent -- --Agent:ServerId=$($r.server.id) --Agent:EnrollmentToken=$($r.enrollmentToken) --Agent:StateDirectory=.agent-state --Agent:GrpcUrl=https://localhost:8443
 ```
 

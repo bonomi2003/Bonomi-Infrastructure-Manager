@@ -1102,8 +1102,11 @@ homologação vai cobrar. Este sprint fecha essas lacunas antes da Fase 2.
 - Ambiente com servidores ou aplicações não pode ser excluído (409).
 - API: `GET/POST /projects`, `GET/POST/PUT/DELETE /environments` (permissão nova `environments.manage`, só SuperAdmin e
   InfrastructureAdmin; leitura com `servers.read`). Auditado.
-- Painel: seletor de ambiente na barra superior (lembrado no navegador); dashboard, Servidores, Aplicações e Incidentes
-  filtram pelo ambiente escolhido (RF009); tela Configurações → Ambientes.
+- Painel: seletor de ambiente na barra superior (lembrado no navegador); o dashboard e Aplicações filtram pelo ambiente
+  escolhido (RF009); tela Configurações → Projetos e ambientes. Incidentes, Bancos e Sincronização continuam mostrando
+  tudo (os grupos de sincronização ainda não têm ambiente; fica para a Fase 2 junto com o multiempresa).
+- Ambientes antigos: a migração cria um ambiente "Importado …" no projeto padrão para cada id já usado por servidores
+  ou aplicações, para nenhum cadastro ficar órfão.
 
 ### 19.2 Política de backup por banco (RF063, RF065, RF067, RF072)
 

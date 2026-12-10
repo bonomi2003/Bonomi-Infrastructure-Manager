@@ -564,6 +564,90 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.ToTable("docker_containers", (string)null);
                 });
 
+            modelBuilder.Entity("Bonomi.BIM.Domain.Environments.Project", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Company")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("projects", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-000000000019"),
+                            Company = "Bonomi Sistemas",
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 10, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Name = "Fiado Digital"
+                        });
+                });
+
+            modelBuilder.Entity("Bonomi.BIM.Domain.Environments.ProjectEnvironment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("environments", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = new Guid("00000000-0000-0000-0000-00000000001a"),
+                            CreatedAt = new DateTimeOffset(new DateTime(2026, 12, 10, 0, 0, 0, 0, DateTimeKind.Unspecified), new TimeSpan(0, 0, 0, 0, 0)),
+                            Kind = "Production",
+                            Name = "Produção",
+                            ProjectId = new Guid("00000000-0000-0000-0000-000000000019")
+                        });
+                });
+
             modelBuilder.Entity("Bonomi.BIM.Domain.Failover.FailoverExecution", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1521,6 +1605,15 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Navigation("Endpoints");
 
                     b.Navigation("Maintenance");
+                });
+
+            modelBuilder.Entity("Bonomi.BIM.Domain.Environments.ProjectEnvironment", b =>
+                {
+                    b.HasOne("Bonomi.BIM.Domain.Environments.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Bonomi.BIM.Domain.Failover.FailoverExecution", b =>

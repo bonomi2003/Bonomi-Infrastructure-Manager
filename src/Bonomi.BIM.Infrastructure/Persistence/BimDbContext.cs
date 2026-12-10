@@ -20,6 +20,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     : IdentityDbContext<BimUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Server> Servers => Set<Server>();
+    public DbSet<Bonomi.BIM.Domain.Environments.Project> Projects => Set<Bonomi.BIM.Domain.Environments.Project>();
+    public DbSet<Bonomi.BIM.Domain.Environments.ProjectEnvironment> Environments => Set<Bonomi.BIM.Domain.Environments.ProjectEnvironment>();
     public DbSet<ServerMetricSample> ServerMetrics => Set<ServerMetricSample>();
     public DbSet<ServerMetricHourly> ServerMetricsHourly => Set<ServerMetricHourly>();
     public DbSet<AuditEntry> AuditLogs => Set<AuditEntry>();
@@ -119,6 +121,39 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.ServerId, x.CollectedAt });
             e.HasIndex(x => x.CollectedAt);
+        });
+
+        // Projetos e ambientes (SDD §19.1). O ambiente padrão mantém o id que o painel já usava.
+        var seededAt = new DateTimeOffset(2026, 12, 10, 0, 0, 0, TimeSpan.Zero);
+        b.Entity<Bonomi.BIM.Domain.Environments.Project>(e =>
+        {
+            e.ToTable("projects");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Company).HasMaxLength(120);
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.HasIndex(x => x.Name).IsUnique();
+            e.HasData(new
+            {
+                Id = Bonomi.BIM.Domain.Environments.DefaultEnvironment.ProjectId, Name = Bonomi.BIM.Domain.Environments.DefaultEnvironment.ProjectName,
+                Company = "Bonomi Sistemas", Description = (string?)null, CreatedAt = seededAt
+            });
+        });
+        b.Entity<Bonomi.BIM.Domain.Environments.ProjectEnvironment>(e =>
+        {
+            e.ToTable("environments");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.HasIndex(x => new { x.ProjectId, x.Name }).IsUnique();
+            e.HasOne<Bonomi.BIM.Domain.Environments.Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            e.HasData(new
+            {
+                Id = Bonomi.BIM.Domain.Environments.DefaultEnvironment.EnvironmentId, ProjectId = Bonomi.BIM.Domain.Environments.DefaultEnvironment.ProjectId,
+                Name = Bonomi.BIM.Domain.Environments.DefaultEnvironment.EnvironmentName, Kind = Bonomi.BIM.Domain.Environments.EnvironmentKind.Production,
+                Description = (string?)null, CreatedAt = seededAt
+            });
         });
 
         b.Entity<ServerMetricHourly>(e =>

@@ -28,4 +28,16 @@ describe('AppShell', () => {
     await userEvent.click(screen.getAllByText('Containers')[0]);
     expect(onSelect).toHaveBeenCalledWith('Containers');
   });
+
+  it('troca o ambiente pelo seletor da barra (RF009)', async () => {
+    const onEnv = vi.fn();
+    const envs = [
+      { id: 'e1', projectId: 'p', projectName: 'Fiado Digital', name: 'Produção', kind: 'Production', description: null, servers: 1, applications: 0 },
+      { id: 'e2', projectId: 'p', projectName: 'Loja', name: 'Homologação', kind: 'Staging', description: null, servers: 0, applications: 0 },
+    ];
+    render(<AppShell mode="dark" onToggleMode={() => {}} environments={envs} environmentId="e1" onEnvironmentChange={onEnv}><div /></AppShell>);
+    await userEvent.click(screen.getByRole('combobox', { name: 'Ambiente' }));
+    await userEvent.click(await screen.findByRole('option', { name: 'Loja / Homologação' }));
+    expect(onEnv).toHaveBeenCalledWith('e2');
+  });
 });

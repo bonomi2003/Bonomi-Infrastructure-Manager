@@ -3,6 +3,7 @@ import type {
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
   NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest,
+  EnvironmentInfo, ProjectInfo, SaveProject, SaveEnvironment,
 } from './types';
 import { auditQuery } from '../lib/monitoring';
 
@@ -60,7 +61,14 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
       return problem?.detail === 'RequiresTwoFactor' ? { status: 'requiresTwoFactor' } : { status: 'invalid' };
     },
     me: () => request<CurrentUser>('GET', '/api/v1/users/me'),
-    getDashboardSummary: () => request<DashboardSummary>('GET', '/api/v1/dashboard/summary'),
+    getDashboardSummary: (environmentId?: string | null) =>
+      request<DashboardSummary>('GET', `/api/v1/dashboard/summary${environmentId ? `?environmentId=${encodeURIComponent(environmentId)}` : ''}`),
+    listEnvironments: () => request<EnvironmentInfo[]>('GET', '/api/v1/environments'),
+    listProjects: () => request<ProjectInfo[]>('GET', '/api/v1/projects'),
+    createProject: (body: SaveProject) => request<ProjectInfo>('POST', '/api/v1/projects', body),
+    createEnvironment: (body: SaveEnvironment) => request<EnvironmentInfo>('POST', '/api/v1/environments', body),
+    updateEnvironment: (id: string, body: SaveEnvironment) => request<EnvironmentInfo>('PUT', `/api/v1/environments/${encodeURIComponent(id)}`, body),
+    deleteEnvironment: (id: string) => request<void>('DELETE', `/api/v1/environments/${encodeURIComponent(id)}`),
     listContainers: (serverId?: string) =>
       request<Container[]>('GET', `/api/v1/docker/containers${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
     containerAction: (id: string, action: ContainerAction, idempotencyKey: string) =>

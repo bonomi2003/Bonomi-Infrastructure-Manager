@@ -505,3 +505,26 @@ export interface RestoreTest {
   durationMs: number | null;
   error: string | null;
 }
+
+// Projetos e ambientes (SDD §19.1)
+export interface EnvironmentInfo {
+  id: string;
+  projectId: string;
+  projectName: string;
+  name: string;
+  kind: string;
+  description: string | null;
+  servers: number;
+  applications: number;
+}
+
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  company: string;
+  description: string | null;
+  environments: EnvironmentInfo[];
+}
+
+export interface SaveProject { name: string; company: string | null; description: string | null }
+export interface SaveEnvironment { projectId: string; name: string; kind: string; description: string | null }

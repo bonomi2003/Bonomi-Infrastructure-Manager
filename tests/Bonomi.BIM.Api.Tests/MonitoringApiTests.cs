@@ -30,7 +30,7 @@ public sealed class MonitoringApiTests : IClassFixture<BimApiFactory>, IClassFix
         return await _f.CreateClientForAsync(email, "Us3r!Senha-Forte");
     }
 
-    private SaveApplicationRequest App(string name, string path) => new(name, Guid.NewGuid(), "teste", null, ["LabDb"],
+    private SaveApplicationRequest App(string name, string path) => new(name, Bonomi.BIM.Domain.Environments.DefaultEnvironment.EnvironmentId, "teste", null, ["LabDb"],
         [new HealthEndpointRequest("Live", $"{_target.HttpUrl}{path}", 200, 2000, 1000, 15)]);
 
     private async Task RunChecksAsync(int times)
