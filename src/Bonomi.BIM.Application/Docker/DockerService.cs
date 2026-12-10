@@ -33,7 +33,9 @@ public sealed class DockerService(
         var server = await servers.AuthenticateCertificateAsync(agentId, thumbprint, now, ct);
         var current = await docker.ListAsync(server.Id, ct);
         var change = DockerInventory.Reconcile(server.Id, current,
-            reported.Select(r => new ContainerSnapshot(r.ContainerId, r.Name, r.Image, r.State, r.Status, r.StartedAt, r.CpuPercent, r.MemoryBytes)).ToList(),
+            reported.Select(r => new ContainerSnapshot(r.ContainerId, r.Name, r.Image, r.State, r.Status, r.StartedAt, r.CpuPercent, r.MemoryBytes,
+                r.Details is { } d ? new ContainerDetails(d.RestartCount, d.RestartPolicy, d.ComposeProject, d.ComposeService, d.Ports, d.Networks,
+                    d.Mounts, d.CpuLimit, d.MemoryLimitBytes) : null)).ToList(),
             now);
         await docker.AddRangeAsync(change.Added, ct);
         docker.RemoveRange(change.Removed);
@@ -72,9 +74,7 @@ public sealed class DockerService(
     {
         var now = clock.UtcNow;
         var container = await docker.GetAsync(containerId, ct) ?? throw new NotFoundException("Container não encontrado.");
-        var server = await servers.GetAsync(container.ServerId, ct) ?? throw new NotFoundException("Servidor não encontrado.");
-        if (server.Agent is not { IsRevoked: false, CertificateThumbprint: not null } agent)
-            throw new ConflictException("O agente deste servidor não está apto a receber comandos.");
+        var (server, agent) = await AgentForAsync(container.ServerId, ct);
 
         var key = string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.CreateVersion7(now).ToString() : idempotencyKey.Trim();
         if (key.Length > 100) throw new DomainException("Idempotency-Key deve ter até 100 caracteres.");
@@ -84,16 +84,120 @@ public sealed class DockerService(
         if (!ContainerActionRules.IsAllowed(action, container.State))
             throw new ConflictException($"Não é possível executar {action} com o container em {container.State}.");
 
-        var command = AgentCommand.Create(agent.Id, action.ToCommandType(),
-            JsonSerializer.Serialize(new { containerId = container.ContainerId }), key, Guid.CreateVersion7(now), now, CommandTtl,
-            requestedByName: actor.Name, target: $"container/{container.Name}");
-        await commands.AddAsync(command, ct);
-        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, action.AuditAction(), $"server/{server.Id}/container/{container.Name}",
-            "Requested", $"operation={command.Id}", now), ct);
+        var command = await QueueAsync(server, agent, container, action.ToCommandType(), new { containerId = container.ContainerId },
+            action.AuditAction(), "", actor, now, ct, key);
         await servers.SaveChangesAsync(ct);
         await _notifier.OperationChangedAsync(ToDto(command, server.Id), ct);
         return Accepted(command);
     }
+
+    public const int MaxLogLines = 2000;
+    public const int MaxLogMinutes = 7 * 24 * 60;
+
+    /// <summary>Logs sob demanda (SDD §24, D20/D21): só o pedido vai para a auditoria, nunca o conteúdo.</summary>
+    public async Task<OperationAcceptedDto> RequestLogsAsync(Guid containerId, ContainerLogsRequest req, Actor actor, CancellationToken ct)
+    {
+        if (req.Tail is < 1 or > MaxLogLines) throw new DomainException($"Linhas devem ficar entre 1 e {MaxLogLines}.");
+        if (req.SinceMinutes is < 1 or > MaxLogMinutes) throw new DomainException("Período deve ficar entre 1 minuto e 7 dias.");
+        var now = clock.UtcNow;
+        var container = await docker.GetAsync(containerId, ct) ?? throw new NotFoundException("Container não encontrado.");
+        var (server, agent) = await AgentForAsync(container.ServerId, ct);
+        var command = await QueueAsync(server, agent, container, AgentCommandType.ContainerLogs,
+            new { containerId = container.ContainerId, tail = req.Tail, sinceMinutes = req.SinceMinutes },
+            "docker.container.logs", $"linhas={req.Tail}{(req.SinceMinutes is { } m ? $" minutos={m}" : "")} ", actor, now, ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.OperationChangedAsync(ToDto(command, server.Id), ct);
+        return Accepted(command);
+    }
+
+    /// <summary>Volumes e redes do Docker do servidor (SDD §24, D24), lidos na hora pelo agente.</summary>
+    public async Task<OperationAcceptedDto> RequestResourcesAsync(Guid serverId, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var (server, agent) = await AgentForAsync(serverId, ct);
+        var command = AgentCommand.Create(agent.Id, AgentCommandType.ListDockerResources, "{}", Guid.CreateVersion7(now).ToString(),
+            Guid.CreateVersion7(now), now, CommandTtl, requestedByName: actor.Name, target: "docker/resources");
+        await commands.AddAsync(command, ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.OperationChangedAsync(ToDto(command, server.Id), ct);
+        return Accepted(command);
+    }
+
+    /// <summary>Limites e política de reinício (SDD §24, D26), auditado com antes e depois.</summary>
+    public async Task<OperationAcceptedDto> RequestSettingsAsync(Guid containerId, ContainerSettingsRequest req, Actor actor, CancellationToken ct)
+    {
+        var settings = ContainerSettings.Create(req.Cpus, req.MemoryMb, req.RestartPolicy);
+        var now = clock.UtcNow;
+        var container = await docker.GetAsync(containerId, ct) ?? throw new NotFoundException("Container não encontrado.");
+        var (server, agent) = await AgentForAsync(container.ServerId, ct);
+        var before = new ContainerSettings(container.CpuLimit, container.MemoryLimitBytes, container.RestartPolicy, 0).Describe();
+        var command = await QueueAsync(server, agent, container, AgentCommandType.UpdateContainer,
+            new { containerId = container.ContainerId, cpus = settings.Cpus, memoryBytes = settings.MemoryBytes, restartPolicy = settings.RestartPolicy,
+                maxRetries = settings.MaxRetries },
+            "docker.container.update", $"antes: {(before.Length == 0 ? "sem limites" : before)}; depois: {settings.Describe()} ", actor, now, ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.OperationChangedAsync(ToDto(command, server.Id), ct);
+        return Accepted(command);
+    }
+
+    public async Task<IReadOnlyList<DockerStackDto>> ListStacksAsync(Guid? serverId, CancellationToken ct)
+    {
+        var list = new List<DockerStackDto>();
+        var names = new Dictionary<Guid, string>();
+        foreach (var stack in DockerStacks.Group(await docker.ListAsync(serverId, ct)))
+        {
+            if (!names.TryGetValue(stack.ServerId, out var name))
+                names[stack.ServerId] = name = (await servers.GetAsync(stack.ServerId, ct))?.Name ?? "";
+            list.Add(new DockerStackDto(stack.ServerId, name, stack.Project, stack.State, stack.Containers.Select(c => ToDto(c, name)).ToList()));
+        }
+        return list.OrderBy(s => s.ServerName).ThenBy(s => s.Project).ToList();
+    }
+
+    /// <summary>Ação na stack (SDD §24, D25): um comando por container elegível, numa só entrada de auditoria.</summary>
+    public async Task<IReadOnlyList<OperationAcceptedDto>> RequestStackActionAsync(Guid serverId, string project, ContainerAction action, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var stack = DockerStacks.Group(await docker.ListAsync(serverId, ct)).FirstOrDefault(s => s.Project == project)
+            ?? throw new NotFoundException("Stack não encontrada neste servidor.");
+        var targets = DockerStacks.Eligible(stack, action);
+        if (targets.Count == 0) throw new ConflictException($"Nenhum container da stack {project} pode receber {action} agora.");
+        var (server, agent) = await AgentForAsync(serverId, ct);
+        var created = new List<AgentCommand>();
+        foreach (var c in targets)
+        {
+            var command = AgentCommand.Create(agent.Id, action.ToCommandType(), JsonSerializer.Serialize(new { containerId = c.ContainerId }),
+                Guid.CreateVersion7(now).ToString(), Guid.CreateVersion7(now), now, CommandTtl, requestedByName: actor.Name, target: $"container/{c.Name}");
+            await commands.AddAsync(command, ct);
+            created.Add(command);
+        }
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, $"docker.stack.{action.ToString().ToLowerInvariant()}",
+            $"server/{server.Id}/stack/{project}", "Requested",
+            $"containers={string.Join(',', targets.Select(t => t.Name))} operations={string.Join(',', created.Select(c => c.Id))}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        foreach (var c in created) await _notifier.OperationChangedAsync(ToDto(c, server.Id), ct);
+        return created.Select(Accepted).ToList();
+    }
+
+    private async Task<(Domain.Servers.Server Server, ServerAgent Agent)> AgentForAsync(Guid serverId, CancellationToken ct)
+    {
+        var server = await servers.GetAsync(serverId, ct) ?? throw new NotFoundException("Servidor não encontrado.");
+        if (server.Agent is not { IsRevoked: false, CertificateThumbprint: not null } agent)
+            throw new ConflictException("O agente deste servidor não está apto a receber comandos.");
+        return (server, agent);
+    }
+
+    private async Task<AgentCommand> QueueAsync(Domain.Servers.Server server, ServerAgent agent, DockerContainer container, AgentCommandType type,
+        object payload, string auditAction, string detail, Actor actor, DateTimeOffset now, CancellationToken ct, string? key = null)
+    {
+        var command = AgentCommand.Create(agent.Id, type, JsonSerializer.Serialize(payload, PayloadJson), key ?? Guid.CreateVersion7(now).ToString(),
+            Guid.CreateVersion7(now), now, CommandTtl, requestedByName: actor.Name, target: $"container/{container.Name}");
+        await commands.AddAsync(command, ct);
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, auditAction, $"server/{server.Id}/container/{container.Name}",
+            "Requested", $"{detail}operation={command.Id}", now), ct);
+        return command;
+    }
+
+    private static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web);
 
     public async Task<IReadOnlyList<AgentCommandEnvelope>> PullCommandsAsync(Guid agentId, string thumbprint, int max, CancellationToken ct)
     {
@@ -128,13 +232,14 @@ public sealed class DockerService(
 
         if (command.Status == AgentCommandStatus.Dispatched) command.MarkRunning(now);
         // A árvore de pastas é o único resultado grande (SDD §21.5).
-        var max = command.CommandType == AgentCommandType.BrowseFolders ? MaxLargeResult : 1000;
+        var max = command.CommandType is AgentCommandType.BrowseFolders or AgentCommandType.SqlDiagnostics or AgentCommandType.ContainerLogs
+            or AgentCommandType.ListDockerResources ? MaxLargeResult : 1000;
         if (result.Succeeded) command.Complete(Limit(result.Result, max) ?? "", now);
         else command.Fail(Limit(result.Error) ?? "Falha sem detalhes.", now);
 
         var action = ContainerActionRules.FromCommandType(command.CommandType);
         await audit.RecordAsync(new AuditRecord($"agent/{agentId}", "mtls",
-            action?.AuditAction() ?? $"agent.command.{command.CommandType}", $"server/{server.Id}/{command.Target}",
+            action?.AuditAction() ?? AuditActionFor(command.CommandType), $"server/{server.Id}/{command.Target}",
             result.Succeeded ? "Success" : "Failed", $"operation={command.Id}{(result.Succeeded ? "" : $" erro={Limit(result.Error)}")}", now), ct);
         await servers.SaveChangesAsync(ct);
         await _notifier.OperationChangedAsync(ToDto(command, server.Id), ct);
@@ -163,6 +268,17 @@ public sealed class DockerService(
 
     public const int MaxLargeResult = 60_000;
 
+    private static string AuditActionFor(AgentCommandType type) => type switch
+    {
+        AgentCommandType.SqlDiagnostics => "database.diagnostics",
+        AgentCommandType.SetDatabaseOption => "database.options.fix",
+        AgentCommandType.CreateDatabase => "database.create",
+        AgentCommandType.ContainerLogs => "docker.container.logs",
+        AgentCommandType.UpdateContainer => "docker.container.update",
+        AgentCommandType.ListDockerResources => "docker.resources.list",
+        _ => $"agent.command.{type}"
+    };
+
     private static string? Limit(string? v, int max = 1000) => v is null ? null : v.Length <= max ? v : v[..max];
 
     private static OperationAcceptedDto Accepted(AgentCommand c)
@@ -172,5 +288,7 @@ public sealed class DockerService(
         c.Id, serverId, c.CommandType.ToString(), c.Status.ToString(), c.Target, c.RequestedByName, c.CreatedAt, c.FinishedAt, c.Result, c.ErrorMessage);
 
     private static ContainerDto ToDto(DockerContainer c, string serverName) => new(
-        c.Id, c.ServerId, serverName, c.ShortId, c.Name, c.Image, c.State.ToString(), c.StatusText, c.StartedAt, c.CpuPercent, c.MemoryBytes, c.ReportedAt);
+        c.Id, c.ServerId, serverName, c.ShortId, c.Name, c.Image, c.State.ToString(), c.StatusText, c.StartedAt, c.CpuPercent, c.MemoryBytes, c.ReportedAt,
+        c.RestartCount, c.RestartsInWindow, c.IsRestartLooping, c.RestartPolicy, c.ComposeProject, c.ComposeService, c.Ports, c.Networks, c.Mounts,
+        c.CpuLimit, c.MemoryLimitBytes);
 }

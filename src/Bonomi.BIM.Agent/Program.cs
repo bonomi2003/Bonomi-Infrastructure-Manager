@@ -25,3 +25,6 @@ builder.Services.AddSingleton(sp => new HeartbeatSender(
 builder.Services.AddHostedService<AgentWorker>();
 
 builder.Build().Run();
+
+// O agente usa ASP.NET só para o recebedor direto (SDD §23); Program fica interno para não colidir com o da API nos testes.
+internal partial class Program;

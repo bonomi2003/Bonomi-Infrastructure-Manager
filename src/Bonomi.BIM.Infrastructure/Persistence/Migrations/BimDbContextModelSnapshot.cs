@@ -567,6 +567,15 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<int>("ActiveConnections")
                         .HasColumnType("integer");
 
+                    b.Property<bool?>("AutoClose")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool?>("AutoShrink")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("BlockedSessions")
+                        .HasColumnType("integer");
+
                     b.Property<long>("DataSizeBytes")
                         .HasColumnType("bigint");
 
@@ -589,10 +598,17 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<long?>("LogUsedBytes")
                         .HasColumnType("bigint");
 
+                    b.Property<int?>("LongestBlockSeconds")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<string>("PageVerify")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<string>("RecoveryModel")
                         .IsRequired()
@@ -629,10 +645,21 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ComposeProject")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ComposeService")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.Property<string>("ContainerId")
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
+
+                    b.Property<double?>("CpuLimit")
+                        .HasColumnType("double precision");
 
                     b.Property<double?>("CpuPercent")
                         .HasColumnType("double precision");
@@ -645,12 +672,40 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<long?>("MemoryBytes")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("MemoryLimitBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Mounts")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<string>("Networks")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("Ports")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<DateTimeOffset>("ReportedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("RestartCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("RestartCountAtWindowStart")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RestartPolicy")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTimeOffset?>("RestartWindowStartedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("ServerId")
@@ -1872,6 +1927,10 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                         {
                             b1.Property<Guid>("Id")
                                 .HasColumnType("uuid");
+
+                            b1.Property<string>("AgentEndpoint")
+                                .HasMaxLength(255)
+                                .HasColumnType("character varying(255)");
 
                             b1.Property<Guid>("GroupId")
                                 .HasColumnType("uuid");

@@ -30,8 +30,9 @@ public sealed class CertificateAuthorityTests : IDisposable
         Assert.Equal($"CN={agentId}", cert.Subject);
         Assert.Equal(cert.GetCertHashString(HashAlgorithmName.SHA256), issued.Thumbprint);
         Assert.Equal(Now.AddDays(30).UtcDateTime, cert.NotAfter.ToUniversalTime(), TimeSpan.FromMinutes(1));
-        Assert.Contains(cert.Extensions.OfType<X509EnhancedKeyUsageExtension>().Single().EnhancedKeyUsages.Cast<Oid>(),
-            o => o.Value == "1.3.6.1.5.5.7.3.2");
+        var ekus = cert.Extensions.OfType<X509EnhancedKeyUsageExtension>().Single().EnhancedKeyUsages.Cast<Oid>().ToList();
+        Assert.Contains(ekus, o => o.Value == "1.3.6.1.5.5.7.3.2");
+        Assert.Contains(ekus, o => o.Value == "1.3.6.1.5.5.7.3.1"); // serverAuth: receptor do envio direto (SDD §23, D18)
         Assert.Equal(key.ExportSubjectPublicKeyInfo(), cert.PublicKey.ExportSubjectPublicKeyInfo()); // chave do agente
         Assert.True(ca.ValidateClientCertificate(cert, Now.AddDays(1)));
     }

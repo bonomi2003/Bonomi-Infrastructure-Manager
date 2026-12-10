@@ -10,7 +10,7 @@ public sealed record RehearsalStep(FailoverStepType Type, RehearsalStatus Status
 /// </summary>
 public sealed record RehearsalFacts(
     bool Planned, IReadOnlyList<string> Reasons, bool PrimaryOnline, string? TargetShippingPath, string? WriteEndpoint, string? TargetSqlEndpoint,
-    int? PotentialLossSeconds, IReadOnlyList<int> PastRtoSeconds);
+    int? PotentialLossSeconds, IReadOnlyList<int> PastRtoSeconds, bool TargetDirectShipping = false);
 
 public sealed record RehearsalPlan(
     bool Ready, IReadOnlyList<RehearsalStep> Steps, int EstimatedRtoSeconds, string RtoBasis, int? EstimatedLossSeconds, IReadOnlyList<string> Blockers);
@@ -44,7 +44,7 @@ public static class FailoverRehearsal
                     f.Planned ? "Réplica íntegra, agentes no ar e grupo livre. No pedido real, outra pessoa aprova." : "Réplica íntegra, agente do alvo no ar e grupo livre. No pedido real, outra pessoa aprova."),
         };
 
-        if (f.Planned && string.IsNullOrWhiteSpace(f.TargetShippingPath))
+        if (f.Planned && string.IsNullOrWhiteSpace(f.TargetShippingPath) && !f.TargetDirectShipping)
         {
             blockers.Add(ShippingMissing);
             steps.Add(new(FailoverStepType.FencePrimary, RehearsalStatus.Blocked, "Rebaixar o primário",
@@ -52,7 +52,8 @@ public static class FailoverRehearsal
         }
         else if (f.Planned)
             steps.Add(new(FailoverStepType.FencePrimary, RehearsalStatus.Ok, "Rebaixar o primário",
-                "O agente do primário faz o último backup de log, deixa o banco em RESTORING e passa a receber logs do novo primário."));
+                "O agente do primário faz o último backup de log, deixa o banco em RESTORING e passa a receber logs do novo primário"
+                + (f.TargetDirectShipping ? " (o último log vai ao alvo por envio direto entre agentes)." : ".")));
         else
             steps.Add(new(FailoverStepType.FencePrimary, RehearsalStatus.Warning, "Isolar o primário",
                 "Numa queda de verdade, o BIM exige quórum (testemunhas confirmando a queda) e que você declare o isolamento do primário"

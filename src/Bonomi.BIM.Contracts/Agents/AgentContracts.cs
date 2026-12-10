@@ -38,12 +38,18 @@ public sealed record AgentCommandResult(Guid CommandId, bool Succeeded, string? 
 /// <summary>Container reportado pelo agente (inventário Docker, SDD §13.2).</summary>
 public sealed record ContainerReport(
     string ContainerId, string Name, string Image, string? State, string? Status,
-    DateTimeOffset? StartedAt, double? CpuPercent, long? MemoryBytes);
+    DateTimeOffset? StartedAt, double? CpuPercent, long? MemoryBytes, ContainerReportDetails? Details = null);
+
+/// <summary>Detalhes do inspect (SDD §24, D22).</summary>
+public sealed record ContainerReportDetails(
+    int? RestartCount, string? RestartPolicy, string? ComposeProject, string? ComposeService,
+    string? Ports, string? Networks, string? Mounts, double? CpuLimit, long? MemoryLimitBytes);
 
 /// <summary>Banco reportado pelo agente (SDD §14.2). EngineEdition 4 = Express.</summary>
 public sealed record DatabaseReport(
     string InstanceName, string Version, string Edition, int EngineEdition, string Name, string State, string RecoveryModel,
-    long DataSizeBytes, long LogSizeBytes, long? LogUsedBytes, int ActiveConnections);
+    long DataSizeBytes, long LogSizeBytes, long? LogUsedBytes, int ActiveConnections,
+    bool? AutoClose = null, bool? AutoShrink = null, string? PageVerify = null, int? BlockedSessions = null, int? LongestBlockSeconds = null);
 
 /// <summary>Resultado de um backup executado pelo agente (SDD §14.3). BackupType: Full | TransactionLog.</summary>
 public sealed record BackupReport(

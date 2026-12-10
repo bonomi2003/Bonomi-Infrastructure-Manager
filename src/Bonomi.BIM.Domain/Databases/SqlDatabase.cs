@@ -16,7 +16,10 @@ public static class RecoveryModels
 /// <summary>Banco como o agente o viu (RF049–RF055). EngineEdition 4 = Express.</summary>
 public sealed record DatabaseSnapshot(
     string InstanceName, string Version, string Edition, int EngineEdition, string Name, string State, string RecoveryModel,
-    long DataSizeBytes, long LogSizeBytes, long? LogUsedBytes, int ActiveConnections);
+    long DataSizeBytes, long LogSizeBytes, long? LogUsedBytes, int ActiveConnections, DatabaseOptions? Options = null);
+
+/// <summary>Opções e bloqueios do banco (SDD §25, D27/D28). Agentes antigos não mandam.</summary>
+public sealed record DatabaseOptions(bool? AutoClose, bool? AutoShrink, string? PageVerify, int? BlockedSessions, int? LongestBlockSeconds);
 
 /// <summary>Banco de uma instância SQL Server de um servidor monitorado.</summary>
 public sealed class SqlDatabase
@@ -38,6 +41,26 @@ public sealed class SqlDatabase
     public long? LogUsedBytes { get; private set; }
     public int ActiveConnections { get; private set; }
     public DateTimeOffset ReportedAt { get; private set; }
+    public bool? AutoClose { get; private set; }
+    public bool? AutoShrink { get; private set; }
+    public string? PageVerify { get; private set; }
+    public int? BlockedSessions { get; private set; }
+    public int? LongestBlockSeconds { get; private set; }
+
+    /// <summary>Opções que pioram o banco e que o BIM sabe corrigir (D27).</summary>
+    public IReadOnlyList<string> OptionWarnings
+    {
+        get
+        {
+            var list = new List<string>();
+            if (AutoClose == true) list.Add("AUTO_CLOSE ligado");
+            if (AutoShrink == true) list.Add("AUTO_SHRINK ligado");
+            if (PageVerify is { } pv && !string.Equals(pv, "CHECKSUM", StringComparison.OrdinalIgnoreCase)) list.Add($"PAGE_VERIFY {pv}");
+            return list;
+        }
+    }
+
+    public bool NeedsOptionFix => OptionWarnings.Count > 0;
 
     internal static SqlDatabase From(Guid serverId, DatabaseSnapshot s, DateTimeOffset now)
     {
@@ -58,6 +81,11 @@ public sealed class SqlDatabase
         LogUsedBytes = s.LogUsedBytes is >= 0 ? s.LogUsedBytes : null;
         ActiveConnections = Math.Max(0, s.ActiveConnections);
         ReportedAt = now;
+        AutoClose = s.Options?.AutoClose;
+        AutoShrink = s.Options?.AutoShrink;
+        PageVerify = s.Options?.PageVerify is { Length: > 0 } pv ? Clip(pv, 40) : null;
+        BlockedSessions = s.Options?.BlockedSessions is >= 0 ? s.Options.BlockedSessions : null;
+        LongestBlockSeconds = s.Options?.LongestBlockSeconds is >= 0 ? s.Options.LongestBlockSeconds : null;
     }
 
     public ExpressLimitEvaluation ExpressLimit => ExpressLimits.Evaluate(IsExpress, DataSizeBytes);
@@ -110,4 +138,32 @@ public static class ExpressLimits
         var status = pct >= 95 ? ExpressLimitStatus.Critical : pct >= 80 ? ExpressLimitStatus.Warning : ExpressLimitStatus.Ok;
         return new(status, pct);
     }
+}
+
+/// <summary>Banco novo pedido pelo BIM (SDD §25, D31). O agente valida de novo antes de criar.</summary>
+public sealed partial record NewDatabaseSpec(string Name, string RecoveryModel, string? Collation)
+{
+    private static readonly string[] Models = ["FULL", "SIMPLE", "BULK_LOGGED"];
+    private static readonly string[] System = ["master", "model", "msdb", "tempdb", "distribution", "resource"];
+
+    public static NewDatabaseSpec Create(string? name, string? recoveryModel, string? collation, IReadOnlyCollection<string> knownCollations,
+        IEnumerable<string>? existing = null)
+    {
+        var n = (name ?? "").Trim();
+        if (!NameRegex().IsMatch(n)) throw new DomainException("Nome do banco: só letras, números, _ e -, até 100 caracteres.");
+        if (System.Contains(n, StringComparer.OrdinalIgnoreCase)) throw new DomainException("Nome reservado do SQL Server.");
+        if (existing?.Contains(n, StringComparer.OrdinalIgnoreCase) == true) throw new DomainException($"Já existe um banco {n} neste servidor.");
+        var model = (recoveryModel ?? "FULL").Trim().ToUpperInvariant();
+        if (!Models.Contains(model)) throw new DomainException("Modelo de recuperação deve ser FULL, SIMPLE ou BULK_LOGGED.");
+        var c = string.IsNullOrWhiteSpace(collation) ? null : collation.Trim();
+        if (c is not null && (!CollationRegex().IsMatch(c) || (knownCollations.Count > 0 && !knownCollations.Contains(c, StringComparer.OrdinalIgnoreCase))))
+            throw new DomainException("Collation desconhecida neste servidor.");
+        return new NewDatabaseSpec(n, model, c);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[A-Za-z0-9_-]{1,100}$")]
+    private static partial System.Text.RegularExpressions.Regex NameRegex();
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[A-Za-z0-9_]{1,128}$")]
+    private static partial System.Text.RegularExpressions.Regex CollationRegex();
 }

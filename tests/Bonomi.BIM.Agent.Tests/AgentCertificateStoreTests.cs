@@ -9,7 +9,7 @@ public sealed class AgentCertificateStoreTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"bim-certs-{Guid.NewGuid()}");
 
-    private static (string certPem, string caPem) SignWithTestCa(string csrPem, DateTimeOffset notAfter)
+    private static (string certPem, string caPem) SignWithTestCa(string csrPem, DateTimeOffset notAfter, params string[] ekus)
     {
         using var caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var caReq = new CertificateRequest("CN=Test CA", caKey, HashAlgorithmName.SHA256);
@@ -17,6 +17,12 @@ public sealed class AgentCertificateStoreTests : IDisposable
         using var ca = caReq.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
         var csr = CertificateRequest.LoadSigningRequestPem(csrPem, HashAlgorithmName.SHA256);
         var req = new CertificateRequest(new X500DistinguishedName("CN=agent"), csr.PublicKey, HashAlgorithmName.SHA256);
+        if (ekus.Length > 0)
+        {
+            var oids = new OidCollection();
+            foreach (var e in ekus) oids.Add(new Oid(e));
+            req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(oids, true));
+        }
         using var cert = req.Create(ca, DateTimeOffset.UtcNow.AddMinutes(-1), notAfter, [1, 2, 3]);
         return (cert.ExportCertificatePem(), ca.ExportCertificatePem());
     }
@@ -64,6 +70,19 @@ public sealed class AgentCertificateStoreTests : IDisposable
     {
         var store = new AgentCertificateStore(_dir);
         var (cert, ca) = SignWithTestCa(store.CreatePendingCsr("x"), DateTimeOffset.UtcNow.AddDays(daysLeft));
+        store.CompletePending(cert, ca);
+        Assert.Equal(expected, store.NeedsRenewal(DateTimeOffset.UtcNow));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void Certificate_without_server_auth_is_renewed_for_the_peer_receiver(bool serverAuth, bool expected)
+    {
+        // SDD §23.2, D18: certificados antigos só tinham clientAuth; o receptor precisa de serverAuth.
+        var store = new AgentCertificateStore(_dir);
+        var ekus = serverAuth ? new[] { "1.3.6.1.5.5.7.3.2", "1.3.6.1.5.5.7.3.1" } : new[] { "1.3.6.1.5.5.7.3.2" };
+        var (cert, ca) = SignWithTestCa(store.CreatePendingCsr("x"), DateTimeOffset.UtcNow.AddDays(30), ekus);
         store.CompletePending(cert, ca);
         Assert.Equal(expected, store.NeedsRenewal(DateTimeOffset.UtcNow));
     }

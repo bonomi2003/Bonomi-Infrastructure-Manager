@@ -1,3 +1,4 @@
+using Bonomi.BIM.Contracts.Sync;
 using System.Globalization;
 using System.Text.Json;
 using Bonomi.BIM.Application.Abstractions;
@@ -54,7 +55,8 @@ public sealed partial class FailoverService(
         foreach (var w in req.WitnessServerIds ?? [])
             if (await servers.GetAsync(w, ct) is not { Agent: { IsRevoked: false, CertificateThumbprint: not null } })
                 throw new DomainException("Cada testemunha precisa de um agente ativo no canal mTLS.");
-        g.ConfigureFailover((req.Endpoints ?? []).GroupBy(e => e.ServerId).ToDictionary(e => e.Key, e => e.Last().SqlEndpoint), req.WitnessServerIds ?? [], now);
+        g.ConfigureFailover((req.Endpoints ?? []).GroupBy(e => e.ServerId).ToDictionary(e => e.Key, e => e.Last().SqlEndpoint), req.WitnessServerIds ?? [], now,
+            (req.Endpoints ?? []).Where(e => e.AgentEndpoint is not null).GroupBy(e => e.ServerId).ToDictionary(e => e.Key, e => e.Last().AgentEndpoint));
         await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "failover.settings", $"sync-group/{g.Id}", "Success",
             $"testemunhas={g.WitnessServerIds.Count} endpoint={g.WriteEndpoint}", now), ct);
         await servers.SaveChangesAsync(ct);
@@ -129,7 +131,7 @@ public sealed partial class FailoverService(
             .OrderByDescending(o => o.FinishedAt).Select(o => (int)o.ObservedRto!.Value.TotalSeconds).ToList();
         int? loss = check.RecoveryPoint is { } rp && check.PrimaryLastBackupAt is { } lb ? (int)Math.Max(0, (lb - rp).TotalSeconds) : null;
         var plan = FailoverRehearsal.Plan(new RehearsalFacts(req.Planned, check.Reasons, await AgentOnlineAsync(primary.ServerId, now, ct),
-            target.ShippingPath, g.WriteEndpoint, target.SqlEndpoint, loss, pastRto));
+            target.ShippingPath, g.WriteEndpoint, target.SqlEndpoint, loss, pastRto, target.AgentEndpoint is not null));
 
         var targetName = (await servers.GetAsync(target.ServerId, ct))?.Name ?? "";
         var record = FailoverRehearsalRecord.Create(g.Id, target.ServerId, req.Planned, plan.Ready, actor.Name, now, "{}");
@@ -164,7 +166,9 @@ public sealed partial class FailoverService(
             declaration = new FencingDeclaration(method, req.FencingEvidence ?? "");
         }
         var kind = req.Planned ? FailoverKind.PlannedSwitchover : FailoverKind.Failover;
-        var op = FailoverExecution.Request(kind, g.Id, target.Id, g.Generation, actor.UserId ?? Guid.Empty, actor.Name, now, declaration, req.FormerPrimaryShippingPath);
+        var former = g.Members.Single(m => m.Id == g.PrimaryMemberId);
+        var op = FailoverExecution.Request(kind, g.Id, target.Id, g.Generation, actor.UserId ?? Guid.Empty, actor.Name, now, declaration, req.FormerPrimaryShippingPath,
+            directShipping: former.AgentEndpoint is not null);
 
         var fencing = declaration is null ? null : new FencingProof(g.PrimaryMemberId, declaration.Method, true, g.Generation, now);
         var check = await CheckAsync(g, target, req.Planned, approval: null, fencing, now, ct);
@@ -195,10 +199,11 @@ public sealed partial class FailoverService(
         if (member.Role != MemberRole.Fenced) throw new ConflictException("Só um membro isolado (antigo primário) é reconstruído.");
         if (await failovers.HasActiveAsync(g.Id, ct)) throw new ConflictException("Já existe uma operação de failover em andamento neste grupo.");
 
-        var op = FailoverExecution.Request(FailoverKind.Rebuild, g.Id, member.Id, g.Generation, actor.UserId ?? Guid.Empty, actor.Name, now, null, req.ShippingPath);
+        var op = FailoverExecution.Request(FailoverKind.Rebuild, g.Id, member.Id, g.Generation, actor.UserId ?? Guid.Empty, actor.Name, now, null, req.ShippingPath,
+            directShipping: member.AgentEndpoint is not null);
         await failovers.AddAsync(op, ct);
         await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "failback.request", $"failover/{op.Id}", "Success",
-            $"grupo={g.Name} servidor={member.ServerId} pasta={op.ShippingPath}", now), ct);
+            $"grupo={g.Name} servidor={member.ServerId} {(op.ShippingPath is null ? $"direto={member.AgentEndpoint}" : $"pasta={op.ShippingPath}")}", now), ct);
         await servers.SaveChangesAsync(ct);
         await _notifier.FailoverChangedAsync(op.Id, ct);
         return await ToDtoAsync(op, ct);
@@ -345,8 +350,17 @@ public sealed partial class FailoverService(
                     return null;
                 }
                 var primary = g.Members.Single(x => x.Id == g.PrimaryMemberId);
-                var cmd = await EnsureCommandAsync(op, step, primary.ServerId, AgentCommandType.FenceServer,
-                    new FenceCommandPayload(dbs, target.ShippingPath ?? throw new DomainException("O alvo não tem pasta de entrega.")), now, ct);
+                FenceCommandPayload payload;
+                if (target.AgentEndpoint is { } endpoint)
+                {
+                    var agent = (await servers.GetAsync(target.ServerId, ct))?.Agent;
+                    if (agent is not { IsRevoked: false, CertificateThumbprint: { } thumb })
+                        return "O agente do alvo não tem certificado mTLS vigente para o envio direto.";
+                    payload = new FenceCommandPayload(dbs, target.ShippingPath ?? "", new ShippingTarget(target.ServerId, target.ShippingPath, endpoint, agent.Id, thumb),
+                        g.Id, g.Generation);
+                }
+                else payload = new FenceCommandPayload(dbs, target.ShippingPath ?? throw new DomainException("O alvo não tem pasta de entrega."));
+                var cmd = await EnsureCommandAsync(op, step, primary.ServerId, AgentCommandType.FenceServer, payload, now, ct);
                 return Follow(op, step, cmd, now, r => r);
             }
             case FailoverStepType.ApplyRemainingLogs:
@@ -371,7 +385,8 @@ public sealed partial class FailoverService(
                 {
                     // Geração primeiro (RF105): o BIM deixa de reconhecer o antigo primário antes do RECOVERY.
                     var validated = new FailoverValidationResult(true, [], g.Id, target.Id, op.BaseGeneration);
-                    g.Promote(target.Id, validated, op.BaseGeneration, now, op.Kind == FailoverKind.PlannedSwitchover ? op.ShippingPath : null);
+                    g.Promote(target.Id, validated, op.BaseGeneration, now, op.Kind == FailoverKind.PlannedSwitchover ? op.ShippingPath : null,
+                        planned: op.Kind == FailoverKind.PlannedSwitchover);
                     await audit.RecordAsync(new AuditRecord("bim", "orchestrator", "failover.generation", $"sync-group/{g.Id}", "Success",
                         $"geracao={g.Generation} primario={target.ServerId}", now), ct);
                     await servers.SaveChangesAsync(ct);
@@ -399,7 +414,7 @@ public sealed partial class FailoverService(
             }
             case FailoverStepType.ReinitializeReplica:
             {
-                g.Rebuild(target.Id, op.ShippingPath!, now);
+                g.Rebuild(target.Id, op.ShippingPath ?? "", now);
                 var primary = g.Members.Single(x => x.Id == g.PrimaryMemberId);
                 var primaryDbs = await databases.ListAsync(primary.ServerId, ct);
                 var cmds = new List<AgentCommand>();

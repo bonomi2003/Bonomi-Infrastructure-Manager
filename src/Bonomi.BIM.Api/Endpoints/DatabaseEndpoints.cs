@@ -20,6 +20,25 @@ internal static class DatabaseEndpoints
             => await svc.GetDatabaseAsync(id, ct) is { } d ? Results.Ok(d) : Results.NotFound())
             .RequireAuthorization(Permissions.ServersRead);
 
+        // Sprint 15 (SDD §25).
+        g.MapPost("/servers/{serverId:guid}/diagnostics", async (Guid serverId, SqlDiagnosticsRequest req, DatabaseService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var accepted = await svc.RequestDiagnosticsAsync(serverId, req, http.ToActor(), ct);
+            return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
+        }).RequireAuthorization(Permissions.DatabasesDiagnose);
+
+        g.MapPost("/servers/{serverId:guid}", async (Guid serverId, CreateDatabaseRequest req, DatabaseService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var accepted = await svc.RequestCreateDatabaseAsync(serverId, req, http.ToActor(), ct);
+            return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
+        }).RequireAuthorization(Permissions.DatabasesManage);
+
+        g.MapPost("/{id:guid}/fix-options", async (Guid id, DatabaseService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var accepted = await svc.RequestFixOptionsAsync(id, http.ToActor(), ct);
+            return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
+        }).RequireAuthorization(Permissions.DatabasesManage);
+
         g.MapGet("/{id:guid}/backups", async (Guid id, int? take, DatabaseService svc, CancellationToken ct)
             => Results.Ok(await svc.ListBackupsAsync(id, take ?? 100, ct)))
             .RequireAuthorization(Permissions.ServersRead);

@@ -7,7 +7,15 @@ public sealed record BackupChainDto(
 public sealed record DatabaseDto(
     Guid Id, Guid ServerId, string ServerName, string InstanceName, string Name, string Version, string Edition, bool IsExpress,
     string State, string RecoveryModel, long DataSizeBytes, long LogSizeBytes, long? LogUsedBytes, int ActiveConnections,
-    string ExpressLimitStatus, double ExpressUsagePercent, BackupChainDto BackupChain, DateTimeOffset ReportedAt);
+    string ExpressLimitStatus, double ExpressUsagePercent, BackupChainDto BackupChain, DateTimeOffset ReportedAt,
+    bool? AutoClose = null, bool? AutoShrink = null, string? PageVerify = null, IReadOnlyList<string>? OptionWarnings = null,
+    int? BlockedSessions = null, int? LongestBlockSeconds = null);
+
+/// <summary>Diagnóstico sob demanda (SDD §25, D29). Kind: queries | blocking | deadlocks. OrderBy (queries): cpu | duration | reads.</summary>
+public sealed record SqlDiagnosticsRequest(string Kind, string? OrderBy = null);
+
+/// <summary>Banco novo (SDD §25, D31).</summary>
+public sealed record CreateDatabaseRequest(string Name, string? RecoveryModel = "FULL", string? Collation = null);
 
 public sealed record BackupDto(
     Guid Id, Guid DatabaseId, Guid ServerId, string DatabaseName, string BackupType, string Status, string? FileName, long SizeBytes,

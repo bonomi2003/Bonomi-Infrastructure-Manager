@@ -58,6 +58,18 @@ public sealed class FailoverRehearsalTests
         Assert.Contains("TargetShippingPathMissing", p.Blockers);
     }
 
+    [Fact, Trait("Req", "RF085")]
+    public void Planned_switchover_with_direct_shipping_does_not_need_a_folder()
+    {
+        // SDD §23: com envio direto (endpoint do agente do alvo) a troca planejada não usa pasta.
+        var p = FailoverRehearsal.Plan(Facts(shipping: null) with { TargetDirectShipping = true });
+
+        Assert.True(p.Ready);
+        Assert.Equal(RehearsalStatus.Ok, Step(p, FailoverStepType.FencePrimary).Status);
+        Assert.Contains("envio direto", Step(p, FailoverStepType.FencePrimary).Explanation);
+        Assert.DoesNotContain("TargetShippingPathMissing", p.Blockers);
+    }
+
     [Fact]
     public void Unplanned_with_primary_up_warns_about_quorum_and_fencing_without_blocking()
     {

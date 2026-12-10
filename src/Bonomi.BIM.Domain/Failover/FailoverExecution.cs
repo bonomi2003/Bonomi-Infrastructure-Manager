@@ -106,7 +106,7 @@ public sealed class FailoverExecution
         ? new FailoverApproval(by, role, at, at + ApprovalValidity, BaseGeneration) : null;
 
     public static FailoverExecution Request(FailoverKind kind, Guid groupId, Guid targetMemberId, long baseGeneration, Guid requestedBy,
-        string requestedByName, DateTimeOffset now, FencingDeclaration? fencing, string? shippingPath)
+        string requestedByName, DateTimeOffset now, FencingDeclaration? fencing, string? shippingPath, bool directShipping = false)
     {
         if (kind == FailoverKind.Failover)
         {
@@ -116,7 +116,7 @@ public sealed class FailoverExecution
             if (string.IsNullOrWhiteSpace(fencing.Evidence) || fencing.Evidence.Trim().Length < FencingDeclaration.MinEvidenceLength)
                 throw new DomainException("Descreva a evidência do isolamento (mínimo de 10 caracteres).");
         }
-        else if (string.IsNullOrWhiteSpace(shippingPath))
+        else if (string.IsNullOrWhiteSpace(shippingPath) && !directShipping)
         {
             throw new DomainException("Informe a pasta de entrega do servidor que passa a ser secundário.");
         }
@@ -134,7 +134,7 @@ public sealed class FailoverExecution
             RequestedAt = now,
             FencingMethod = kind == FailoverKind.Failover ? fencing!.Method : null,
             FencingEvidence = kind == FailoverKind.Failover ? Clip(fencing!.Evidence.Trim(), 1000) : null,
-            ShippingPath = kind == FailoverKind.Failover ? null : shippingPath!.Trim(),
+            ShippingPath = kind == FailoverKind.Failover || string.IsNullOrWhiteSpace(shippingPath) ? null : shippingPath.Trim(),
             Status = FailoverExecutionStatus.AwaitingApproval
         };
         var flow = kind == FailoverKind.Rebuild ? RebuildFlow : SwitchFlow;

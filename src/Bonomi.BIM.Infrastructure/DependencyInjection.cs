@@ -100,7 +100,8 @@ public static class DependencyInjection
             sp.GetServices<Bonomi.BIM.Application.Monitoring.INotificationSender>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.ISecretProtector>(), sp.GetRequiredService<IAuditLog>(),
             sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>(),
-            sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>()));
+            sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Docker.IDockerRepository>()));
         return services;
     }
 }
