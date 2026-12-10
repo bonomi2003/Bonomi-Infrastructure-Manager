@@ -110,7 +110,7 @@ describe('DatabasesPage', () => {
     realtime.emit('databasesChanged', 's1');
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
     realtime.emit('backupRecorded', { ...backups[1] });
-    expect(await screen.findByText(/backup Full de FiadoDigital falhou/i)).toBeInTheDocument();
+    expect(await screen.findByText(/backup completo de FiadoDigital falhou/i)).toBeInTheDocument();
   });
   it('mostra e dispara testes de restauração em banco isolado (CT019)', async () => {
     const realtime = createFakeRealtime();
@@ -138,5 +138,32 @@ describe('DatabasesPage', () => {
     tests = [{ ...tests[0], id: 'r2', status: 'Failed', error: 'Nenhum backup completo disponível.', checkDb: null, rows: null, logsApplied: null }, ...tests];
     act(() => realtime.emit('operationChanged', { operationType: 'RestoreTest', status: 'Failed' }));
     expect(await screen.findByText('Nenhum backup completo disponível.')).toBeInTheDocument();
+  });
+
+  it('abre a política de backup e mostra diferencial e mensal no histórico', async () => {
+    const policy = {
+      databaseId: 'd1', databaseName: 'FiadoDigital', isDefault: true, fullAtUtc: '02:00', fullEnabled: true, logIntervalSeconds: 30,
+      differentialIntervalHours: 6, monthlyDay: 1, monthlyAtUtc: '03:00', fullRetentionDays: 30, differentialRetentionDays: 7,
+      logRetentionDays: 7, monthlyRetentionMonths: 12, retentionEnabled: false, restoreTestDay: 'Sunday', restoreTestAtUtc: '04:00',
+      updatedAt: null, updatedBy: null,
+    };
+    const loadPolicy = vi.fn((_: string) => Promise.resolve(policy));
+    const history: Backup[] = [{ ...backups[0], id: 'b9', backupType: 'Differential' }, { ...backups[0], id: 'b10', backupType: 'Monthly' }];
+    render(
+      <ThemeProvider theme={buildTheme('dark')}>
+        <DatabasesPage loadDatabases={() => Promise.resolve(dbs)} loadBackups={() => Promise.resolve(history)}
+          requestBackup={() => Promise.resolve(accepted)} canRunBackups loadBackupPolicy={loadPolicy}
+          saveBackupPolicy={(_, b) => Promise.resolve({ ...policy, ...b })} />
+      </ThemeProvider>,
+    );
+    await userEvent.click(await screen.findByLabelText('Política de backup de FiadoDigital'));
+    expect(await screen.findByText('Política de backup de FiadoDigital')).toBeInTheDocument();
+    expect(loadPolicy).toHaveBeenCalledWith('d1');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+    await userEvent.click(screen.getByLabelText('Histórico de FiadoDigital'));
+    const table = await screen.findByRole('table', { name: 'backups' });
+    expect(within(table).getByText('Diferencial')).toBeInTheDocument();
+    expect(within(table).getByText('Mensal')).toBeInTheDocument();
   });
 });

@@ -39,12 +39,14 @@ services:
       AgentGateway__ServerNames: ${BIM_GATEWAY_NAMES:-localhost}
       DataProtection__KeysDirectory: /var/lib/bim/keys   # sessões sobrevivem a restart/recriação do container
       Network__TrustedProxies: 172.16.0.0/12           # nginx do painel (rede do compose) informa o IP real do cliente
+      Security__Hsts: ${BIM_HSTS:-false}               # true quando o painel é servido por HTTPS (R4 do pentest)
     volumes:
       - bimca:/var/lib/bim/ca
       - bimkeys:/var/lib/bim/keys
     ports:
       - "8080:8080"
-      - "8443:8443"   # gRPC mTLS dos agentes (expor somente na rede privada WireGuard)
+      # gRPC mTLS dos agentes: publicado só no endereço da rede privada/WireGuard (R3 do pentest, SDD §19.4).
+      - "${BIM_AGENT_BIND:-127.0.0.1}:8443:8443"
 
   web:
     build:

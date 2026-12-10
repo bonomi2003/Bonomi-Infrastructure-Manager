@@ -43,12 +43,18 @@ internal static class Hardening
     public static void UseBimHardening(this WebApplication app)
     {
         app.UseForwardedHeaders();
+        // R4 do pentest (SDD §19.4): com o TLS terminado no proxy da homologação/produção, Security:Hsts=true. O navegador
+        // ignora o cabeçalho recebido por HTTP, então ele pode ir sempre; fica desligado por padrão para não prender o
+        // domínio em HTTPS antes da hora.
+        var hsts = app.Configuration.GetValue("Security:Hsts", false)
+            ? $"max-age={app.Configuration.GetValue("Security:HstsMaxAgeSeconds", 31_536_000)}" : null;
         app.Use(async (ctx, next) =>
         {
             var h = ctx.Response.Headers;
             h.XContentTypeOptions = "nosniff";
             h.XFrameOptions = "DENY";
             h["Referrer-Policy"] = "no-referrer";
+            if (hsts is not null) h.StrictTransportSecurity = hsts;
             // A API só devolve JSON, CSV e Markdown: nada de scripts, estilos ou frames.
             if (!ctx.Request.Path.StartsWithSegments("/hubs")) h.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
             h.CacheControl = ctx.Request.Path.StartsWithSegments("/api") ? "no-store" : h.CacheControl;

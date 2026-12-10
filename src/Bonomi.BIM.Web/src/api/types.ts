@@ -528,3 +528,28 @@ export interface ProjectInfo {
 
 export interface SaveProject { name: string; company: string | null; description: string | null }
 export interface SaveEnvironment { projectId: string; name: string; kind: string; description: string | null }
+
+/** Política de backup de um banco (SDD §19.2). Horários "HH:mm" em UTC; restoreTestDay em inglês (Sunday…) ou nulo. */
+export interface SaveBackupPolicy {
+  fullAtUtc: string;
+  fullEnabled: boolean;
+  logIntervalSeconds: number;
+  differentialIntervalHours: number;
+  monthlyDay: number;
+  monthlyAtUtc: string;
+  fullRetentionDays: number;
+  differentialRetentionDays: number;
+  logRetentionDays: number;
+  monthlyRetentionMonths: number;
+  retentionEnabled: boolean;
+  restoreTestDay: string | null;
+  restoreTestAtUtc: string;
+}
+
+export interface BackupPolicy extends SaveBackupPolicy {
+  databaseId: string;
+  databaseName: string;
+  isDefault: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}

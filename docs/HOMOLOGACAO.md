@@ -22,10 +22,12 @@ O mesmo roteiro já roda automático no laboratório (`deploy/lab/dr_suite.py`);
 ## 2. Instalar o control plane (BIM-01)
 
 1. `cp deploy/.env.example deploy/.env` e troque todas as senhas (`POSTGRES_PASSWORD`, `BIM_ADMIN_PASSWORD`, `BIM_CA_PASSWORD`).
+   Defina `BIM_AGENT_BIND` com o IP do BIM-01 no WireGuard (a 8443 só é publicada nele) e `BIM_HSTS=true`.
 2. `docker compose -f deploy/docker-compose.yml up -d --build`.
-3. No proxy TLS, encaminhe para o nginx (porta 8081) e ligue HSTS (pendência R4 do `docs/PENTEST.md`).
+3. No proxy TLS, encaminhe para o nginx (porta 8081). Confira com `ss -ltn` que a 8443 escuta só no IP do WireGuard.
 4. Ajuste `Network__TrustedProxies` para o endereço do proxy, para a auditoria e o limite de login verem o IP real do operador.
 5. Entre como SuperAdmin, cadastre o autenticador (MFA obrigatória) e crie os usuários: operadores, DBA e um **aprovador** diferente de quem pede o failover.
+6. Em **Configurações**, cadastre o projeto e os ambientes (Produção, Homologação); ao cadastrar servidores e aplicações, escolha o ambiente.
 
 ## 3. Instalar os agentes
 

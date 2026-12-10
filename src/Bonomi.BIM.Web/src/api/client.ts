@@ -2,7 +2,7 @@ import type {
   Backup, Container, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
-  NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest,
+  NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy,
   EnvironmentInfo, ProjectInfo, SaveProject, SaveEnvironment,
 } from './types';
 import { auditQuery } from '../lib/monitoring';
@@ -80,6 +80,9 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     requestBackup: (databaseId: string, type: 'Full' | 'Log', idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups`, { type },
         { 'Idempotency-Key': idempotencyKey }),
+    getBackupPolicy: (databaseId: string) => request<BackupPolicy>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/backup-policy`),
+    saveBackupPolicy: (databaseId: string, body: SaveBackupPolicy) =>
+      request<BackupPolicy>('PUT', `/api/v1/databases/${encodeURIComponent(databaseId)}/backup-policy`, body),
     listRestoreTests: (databaseId: string) => request<RestoreTest[]>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/restore-tests?take=20`),
     requestRestoreTest: (databaseId: string, idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/restore-tests`, undefined, { 'Idempotency-Key': idempotencyKey }),
