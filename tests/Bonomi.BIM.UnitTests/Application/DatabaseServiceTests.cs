@@ -189,4 +189,45 @@ public class DatabaseServiceTests
         await _sut.ReportDatabasesAsync(agentId, thumb, [Db("Grande", data: 10_400_000_000)], default);
         Assert.Equal("Critical", (await _sut.ListDatabasesAsync(serverId, default)).Single().ExpressLimitStatus);
     }
+
+    [Fact, Trait("Req", "CT019")]
+    public async Task Restore_test_is_queued_idempotent_audited_and_reported()
+    {
+        var (_, agentId, thumb, dbId) = await WithDatabaseAsync();
+
+        var op = await _sut.RequestRestoreTestAsync(dbId, "rt-1", Dba, default);
+
+        Assert.Equal("RestoreTest", op.OperationType);
+        var cmd = Assert.Single(_commands.Commands);
+        Assert.Equal(AgentCommandType.RestoreTest, cmd.CommandType);
+        Assert.Contains("FiadoDigital", cmd.Payload);
+        Assert.Contains(_audit.Entries, e => e.Action == "database.restore-test" && e.Result == "Requested");
+        Assert.Equal(op.OperationId, (await _sut.RequestRestoreTestAsync(dbId, "rt-1", Dba, default)).OperationId);
+
+        var pulled = Assert.Single(await _docker.PullCommandsAsync(agentId, thumb, 10, default));
+        await _docker.ReportCommandResultAsync(agentId, thumb, AgentCommandResult.Success(pulled.Id,
+            """{"fullFile":"F.bak","logsApplied":4,"recoveryPoint":"2026-12-09T11:59:30+00:00","checkDb":"OK","rows":120,"durationMs":2100}"""), default);
+
+        var t = Assert.Single(await _sut.ListRestoreTestsAsync(dbId, 10, default));
+        Assert.Equal("Succeeded", t.Status);
+        Assert.Equal(4, t.LogsApplied);
+        Assert.Equal("OK", t.CheckDb);
+        Assert.Equal(120, t.Rows);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-09T11:59:30Z"), t.RecoveryPoint);
+        Assert.Equal("dba@bonomi", t.RequestedBy);
+    }
+
+    [Fact, Trait("Req", "CT019")]
+    public async Task Restore_test_failure_keeps_the_error()
+    {
+        var (_, agentId, thumb, dbId) = await WithDatabaseAsync();
+        await _sut.RequestRestoreTestAsync(dbId, null, Dba, default);
+        var pulled = Assert.Single(await _docker.PullCommandsAsync(agentId, thumb, 10, default));
+        await _docker.ReportCommandResultAsync(agentId, thumb, AgentCommandResult.Failure(pulled.Id, "Nenhum backup completo disponível."), default);
+
+        var t = Assert.Single(await _sut.ListRestoreTestsAsync(dbId, 10, default));
+        Assert.Equal("Failed", t.Status);
+        Assert.Equal("Nenhum backup completo disponível.", t.Error);
+        Assert.Null(t.LogsApplied);
+    }
 }

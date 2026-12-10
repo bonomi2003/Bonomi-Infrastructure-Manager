@@ -12,6 +12,7 @@ public interface IAgentCommandRepository
     Task<IReadOnlyList<AgentCommand>> ListPendingAsync(Guid agentId, int take, CancellationToken ct);
     Task<int> CountPendingAsync(Guid agentId, DateTimeOffset now, CancellationToken ct);
     Task<IReadOnlyList<AgentCommand>> ListRecentAsync(Guid? agentId, int take, CancellationToken ct);
+    Task<IReadOnlyList<AgentCommand>> ListByTypeAsync(Guid agentId, AgentCommandType type, string target, int take, CancellationToken ct);
 }
 
 public static class AgentAuthentication

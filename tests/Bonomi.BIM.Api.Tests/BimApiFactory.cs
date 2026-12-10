@@ -12,6 +12,7 @@ public class BimApiFactory : WebApplicationFactory<Program>
     public const string AdminPassword = "Adm1n!Senha-Forte";
 
     protected virtual bool RequireMfa => false;
+    protected virtual int AuthRateLimit => 100_000;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -20,6 +21,7 @@ public class BimApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Database:InMemoryName", $"bim-tests-{Guid.NewGuid()}");
         builder.UseSetting("Database:ApplyMigrations", "true");
         builder.UseSetting("Monitoring:WorkersEnabled", "false");
+        builder.UseSetting("Security:AuthRateLimitPerMinute", AuthRateLimit.ToString());
         builder.UseSetting("Bootstrap:AdminEmail", AdminEmail);
         builder.UseSetting("Bootstrap:AdminPassword", AdminPassword);
         builder.UseSetting("Security:RequireMfaForAdmins", RequireMfa ? "true" : "false");

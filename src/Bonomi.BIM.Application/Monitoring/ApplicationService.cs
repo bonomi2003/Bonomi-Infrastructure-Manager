@@ -21,6 +21,12 @@ public interface IApplicationRepository
     Task SaveChangesAsync(CancellationToken ct);
 }
 
+/// <summary>Resultado de uma rodada de checagens. Falha ou mudança de estado pede avaliação imediata dos alertas (SDD §18.3).</summary>
+public sealed record HealthCheckRound(int Checked, int Failed, int ApplicationsChanged)
+{
+    public bool NeedsEvaluation => Failed > 0 || ApplicationsChanged > 0;
+}
+
 /// <summary>Faz uma checagem HTTP/HTTPS (RF117–RF119). Nunca lança: falha vira resultado com Up=false.</summary>
 public interface IHealthProbe
 {
@@ -146,8 +152,8 @@ public sealed class ApplicationService(IApplicationRepository apps, IAuditLog au
         return list;
     }
 
-    /// <summary>Checa os endpoints vencidos (a cada IntervalSeconds) e guarda os resultados. Devolve quantos checou.</summary>
-    public async Task<int> RunDueChecksAsync(IHealthProbe probe, IDictionary<Guid, DateTimeOffset> lastRun, CancellationToken ct)
+    /// <summary>Checa os endpoints vencidos (a cada IntervalSeconds) e guarda os resultados. Devolve quantos checou, quantos falharam e quantas aplicações mudaram de estado.</summary>
+    public async Task<HealthCheckRound> RunDueChecksAsync(IHealthProbe probe, IDictionary<Guid, DateTimeOffset> lastRun, CancellationToken ct)
     {
         var now = clock.UtcNow;
         var due = new List<(MonitoredApplication App, HealthEndpoint Endpoint)>();
@@ -169,7 +175,7 @@ public sealed class ApplicationService(IApplicationRepository apps, IAuditLog au
         }
         await apps.SaveChangesAsync(ct);
         foreach (var id in changed) await _notifier.ApplicationChangedAsync(id, ct);
-        return results.Length;
+        return new HealthCheckRound(results.Length, results.Count(r => !r.Result.Up), changed.Count);
     }
 
     public async Task<int> PurgeAsync(CancellationToken ct) => await apps.DeleteResultsBeforeAsync(clock.UtcNow - Retention, ct);

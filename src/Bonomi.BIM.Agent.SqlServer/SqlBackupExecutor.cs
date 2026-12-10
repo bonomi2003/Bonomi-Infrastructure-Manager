@@ -19,6 +19,10 @@ public sealed record LastBackups(DateTimeOffset? Full, DateTimeOffset? Log);
 public sealed partial class SqlBackupExecutor(string connectionString, string serverBackupDirectory, string? localBackupDirectory = null)
     : IBackupExecutor, Sync.IShippingSource
 {
+    /// <summary>Caminho do arquivo de backup visto pelo SQL Server.</summary>
+    public string ServerPathOf(string database, string fileName)
+        => $"{serverBackupDirectory.TrimEnd('/', '\\')}{_serverSeparator}{SafeName(database)}{_serverSeparator}{fileName}";
+
     public string LocalPathOf(BackupReport report) => Path.Combine(_local, SafeName(report.DatabaseName), report.FileName!);
 
     private readonly string _local = localBackupDirectory ?? serverBackupDirectory;
@@ -120,14 +124,20 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
         catch (SqlException) { }
     }
 
-    /// <summary>Último backup de cada tipo registrado no msdb (o agendamento continua certo depois de reiniciar).</summary>
+    /// <summary>
+    /// Último backup de cada tipo registrado no msdb (o agendamento continua certo depois de reiniciar), só da encarnação
+    /// atual do banco: depois de restaurado (reconstrução, promoção) o database_guid muda e o primeiro completo é pedido já.
+    /// </summary>
     public async Task<LastBackups> GetLastBackupsAsync(string database, CancellationToken ct)
     {
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand("""
             SELECT type, MAX(DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), backup_finish_date))
-            FROM msdb.dbo.backupset WHERE database_name = @n AND type IN ('D', 'L') GROUP BY type
+            FROM msdb.dbo.backupset
+            WHERE database_name = @n AND type IN ('D', 'L')
+              AND database_guid = (SELECT database_guid FROM sys.database_recovery_status WHERE database_id = DB_ID(@n))
+            GROUP BY type
             """, conn);
         cmd.Parameters.AddWithValue("@n", database);
         DateTimeOffset? full = null, log = null;

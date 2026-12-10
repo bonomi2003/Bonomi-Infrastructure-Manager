@@ -55,12 +55,19 @@ public static class DependencyInjection
             sp.GetRequiredService<Bonomi.BIM.Application.Sync.ISyncRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Failover.IFailoverRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(), sp.GetRequiredService<IAuditLog>(),
             sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
+        services.AddScoped<Bonomi.BIM.Application.Retention.IRetentionRepository, RetentionRepository>();
+        var retention = config.GetSection("Retention").Get<Bonomi.BIM.Application.Retention.RetentionOptions>() ?? new();
+        retention.Validate();
+        services.AddSingleton(retention);
+        services.AddScoped<Bonomi.BIM.Application.Retention.RetentionService>();
         services.AddScoped<Bonomi.BIM.Application.Monitoring.IApplicationRepository, ApplicationRepository>();
         services.AddScoped<Bonomi.BIM.Application.Monitoring.IAlertRepository, AlertRepository>();
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.ISecretProtector, Monitoring.DataProtectionSecretProtector>();
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.IHealthProbe>(sp => new Monitoring.HttpHealthProbe(
-            sp.GetRequiredService<IClock>(), config.GetValue("Monitoring:AcceptInvalidCertificates", false)));
-        services.AddHttpClient("notifications");
+            sp.GetRequiredService<IClock>(), config.GetValue("Monitoring:AcceptInvalidCertificates", false),
+            config.GetValue("Monitoring:AllowPrivateTargets", true)));
+        services.AddHttpClient("notifications")
+            .ConfigurePrimaryHttpMessageHandler(() => Monitoring.OutboundGuard.Handler(config.GetValue("Monitoring:AllowPrivateTargets", true)));
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender>(sp =>
             new Monitoring.WebhookSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient("notifications")));
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender>(sp =>

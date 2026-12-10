@@ -55,6 +55,7 @@ public sealed class AgentWorker(
             {
                 handlers.AddRange(SqlBackupCommandHandler.All(coordinator!, () => _gateway));
                 handlers.AddRange(FailoverCommandHandler.All(actions!));
+                if (_restoreTester is { } tester) handlers.Add(new RestoreTestCommandHandler(tester.RunAsync));
                 loops.Add(RunSqlLoopAsync(sqlLoopInstance, ct));
             }
             // Mesmo sem SQL Server o agente participa como testemunha do quórum (D9).
@@ -112,6 +113,8 @@ public sealed class AgentWorker(
     }
 
     /// <summary>Módulo SQL Server (SDD §14): só com Agent:SqlServer:ConnectionString e BackupDirectory.</summary>
+    private RestoreTester? _restoreTester;
+
     private (SqlServerAgentLoop? Loop, SqlBackupCoordinator? Coordinator, SyncAgentLoop Sync, FailoverActions? Actions) CreateSqlServer(SqlServerAgentOptions s)
     {
         var probe = new TcpPrimaryProbe();
@@ -126,6 +129,7 @@ public sealed class AgentWorker(
         var executor = new SqlBackupExecutor(s.ConnectionString, s.BackupDirectory, s.LocalBackupDirectory);
         var transfer = string.IsNullOrWhiteSpace(s.TransferDirectory) ? null : new BackupTransfer(s.TransferDirectory);
         var coordinator = new SqlBackupCoordinator(executor, transfer, clock);
+        _restoreTester = new RestoreTester(s.ConnectionString, executor);
         var policy = new BackupPolicy(TimeOnly.TryParse(s.FullBackupAtUtc, out var at) ? at : new TimeOnly(2, 0), Math.Max(0, s.LogIntervalSeconds));
         logger.LogInformation("SQL Server monitorado; backups automáticos {State} (completo às {Full} UTC, log a cada {Log} s).",
             s.AutomaticBackups ? "ligados" : "desligados", policy.FullAtUtc, policy.LogIntervalSeconds);

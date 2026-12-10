@@ -23,26 +23,21 @@ public sealed class HttpHealthProbe : IHealthProbe, IDisposable
         public SslPolicyErrors Errors;
     }
 
-    public HttpHealthProbe(IClock clock, bool acceptInvalidCertificates = false)
+    public HttpHealthProbe(IClock clock, bool acceptInvalidCertificates = false, bool allowPrivateTargets = true)
     {
         _clock = clock;
-        var handler = new SocketsHttpHandler
+        var handler = OutboundGuard.Handler(allowPrivateTargets);
+        handler.SslOptions = new SslClientAuthenticationOptions
         {
-            UseProxy = false,
-            AllowAutoRedirect = false,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            SslOptions = new SslClientAuthenticationOptions
+            RemoteCertificateValidationCallback = (_, cert, _, errors) =>
             {
-                RemoteCertificateValidationCallback = (_, cert, _, errors) =>
+                if (_capture.Value is { } c)
                 {
-                    if (_capture.Value is { } c)
-                    {
-                        if (cert is X509Certificate2 x) c.ExpiresAt = new DateTimeOffset(x.NotAfter.ToUniversalTime());
-                        else if (cert is not null) c.ExpiresAt = new DateTimeOffset(new X509Certificate2(cert).NotAfter.ToUniversalTime());
-                        c.Errors = errors;
-                    }
-                    return acceptInvalidCertificates || errors == SslPolicyErrors.None;
-                },
+                    if (cert is X509Certificate2 x) c.ExpiresAt = new DateTimeOffset(x.NotAfter.ToUniversalTime());
+                    else if (cert is not null) c.ExpiresAt = new DateTimeOffset(new X509Certificate2(cert).NotAfter.ToUniversalTime());
+                    c.Errors = errors;
+                }
+                return acceptInvalidCertificates || errors == SslPolicyErrors.None;
             },
         };
         _client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };

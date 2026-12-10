@@ -110,4 +110,22 @@ public sealed class SqlServerAgentTests(SqlServerFixture sql)
         Assert.NotNull(last.Full);
         Assert.Null(last.Log);
     }
+
+    [Fact, Trait("CT", "CT019")]
+    public async Task Last_backups_ignore_an_earlier_incarnation_so_a_promoted_replica_takes_its_own_full()
+    {
+        // Depois de reconstruído e promovido, o banco é outra encarnação (database_guid novo): os completos antigos do
+        // msdb não servem de base para a cadeia nem para o teste de restauração, então o agendador pede um completo já.
+        var db = await sql.CreateDatabaseAsync(Unique("Inc"));
+        var full = await Executor().BackupAsync(db, SqlBackupKind.Full, default);
+        Assert.True(full.Succeeded, full.Error);
+        await sql.ExecAsync("master", $"DROP DATABASE [{db}]");
+        await new Sync.SqlRestoreExecutor(sql.ConnectionString).RestoreFullAsync(db, Executor().ServerPathOf(db, full.FileName!), default);
+        await sql.ExecAsync("master", $"RESTORE DATABASE [{db}] WITH RECOVERY");
+
+        var last = await Executor().GetLastBackupsAsync(db, default);
+
+        Assert.Null(last.Full);
+        Assert.Equal([SqlBackupKind.Full], BackupScheduler.Due(new BackupPolicy(new TimeOnly(2, 0), 30), "FULL", last, DateTimeOffset.UtcNow));
+    }
 }

@@ -60,6 +60,7 @@ services:
       AgentGateway__CaPassword: lab-ca
       AgentGateway__ServerNames: api,localhost
       DataProtection__KeysDirectory: /var/lib/bim/keys
+      Network__TrustedProxies: 172.16.0.0/12   # nginx do painel informa o IP real do cliente (auditoria)
     volumes:
       - bimca:/var/lib/bim/ca
       - bimkeys:/var/lib/bim/keys

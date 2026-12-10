@@ -67,6 +67,9 @@ internal sealed class InMemoryAgentCommandRepository : Bonomi.BIM.Application.Ag
     public Task<IReadOnlyList<Bonomi.BIM.Domain.Agents.AgentCommand>> ListRecentAsync(Guid? agentId, int take, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Agents.AgentCommand>>(Commands
             .Where(c => agentId is null || c.AgentId == agentId).OrderByDescending(c => c.CreatedAt).Take(take).ToList());
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Agents.AgentCommand>> ListByTypeAsync(Guid agentId, Bonomi.BIM.Domain.Agents.AgentCommandType type, string target, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Agents.AgentCommand>>(Commands
+            .Where(c => c.AgentId == agentId && c.CommandType == type && c.Target == target).OrderByDescending(c => c.CreatedAt).Take(take).ToList());
 }
 
 internal sealed class RecordingNotifier : Bonomi.BIM.Application.Abstractions.IRealtimeNotifier

@@ -6,6 +6,8 @@ import { DatabasesPage } from './DatabasesPage';
 import { buildTheme } from '../theme';
 import type { Backup, Database, OperationAccepted } from '../api/types';
 import { createFakeRealtime } from '../api/realtime';
+import { act } from 'react';
+import type { RestoreTest } from '../api/types';
 
 const chain = (state: string, extra: Partial<Database['backupChain']> = {}) => ({
   state, recoveryPoint: '2026-12-09T20:59:30Z', brokenAfterLsn: null, logsSinceFull: 12, lastFullAt: '2026-12-09T02:00:05Z',
@@ -109,5 +111,32 @@ describe('DatabasesPage', () => {
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
     realtime.emit('backupRecorded', { ...backups[1] });
     expect(await screen.findByText(/backup Full de FiadoDigital falhou/i)).toBeInTheDocument();
+  });
+  it('mostra e dispara testes de restauração em banco isolado (CT019)', async () => {
+    const realtime = createFakeRealtime();
+    let tests: RestoreTest[] = [
+      { id: 'r1', status: 'Succeeded', requestedBy: 'dba@lab', requestedAt: '2026-12-09T20:00:00Z', finishedAt: '2026-12-09T20:00:05Z',
+        fullFile: 'F.bak', logsApplied: 7, recoveryPoint: '2026-12-09T19:59:30Z', checkDb: 'OK', rows: 1234, durationMs: 4200, error: null },
+    ];
+    const loadRestoreTests = vi.fn((_: string) => Promise.resolve(tests));
+    const requestRestoreTest = vi.fn((_: string, _k: string) => Promise.resolve({ ...accepted, operationType: 'RestoreTest' }));
+    render(
+      <ThemeProvider theme={buildTheme('dark')}>
+        <DatabasesPage loadDatabases={() => Promise.resolve(dbs)} loadBackups={() => Promise.resolve([])} requestBackup={vi.fn<Request>()}
+          canRunBackups realtime={realtime} loadRestoreTests={loadRestoreTests} requestRestoreTest={requestRestoreTest} />
+      </ThemeProvider>,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Testes de restauração de FiadoDigital' }));
+    const table = await screen.findByRole('table', { name: 'testes de restauração' });
+    expect(within(table).getByText('Aprovado')).toBeInTheDocument();
+    expect(within(table).getByText('1234')).toBeInTheDocument();
+    expect(within(table).getByText('4,2 s')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Testar agora' }));
+    expect(requestRestoreTest).toHaveBeenCalledWith('d1', expect.any(String));
+
+    tests = [{ ...tests[0], id: 'r2', status: 'Failed', error: 'Nenhum backup completo disponível.', checkDb: null, rows: null, logsApplied: null }, ...tests];
+    act(() => realtime.emit('operationChanged', { operationType: 'RestoreTest', status: 'Failed' }));
+    expect(await screen.findByText('Nenhum backup completo disponível.')).toBeInTheDocument();
   });
 });

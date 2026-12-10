@@ -35,6 +35,11 @@ public sealed class FailoverService(
     public static readonly TimeSpan HeartbeatStale = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan CommandTtl = TimeSpan.FromMinutes(10);
     public static readonly TimeSpan SynchronizationTimeout = TimeSpan.FromMinutes(30);
+    /// <summary>
+    /// Tempo que uma réplica reconstruída pode ficar com a cadeia quebrada antes de bloquear: um completo antigo pode chegar
+    /// antes do completo da reconstrução, e o agente recomeça pelo novo assim que ele chega (suíte de desastre, sprint 8).
+    /// </summary>
+    public static readonly TimeSpan ChainBreakGrace = TimeSpan.FromMinutes(2);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly IRealtimeNotifier _notifier = notifier ?? NullRealtimeNotifier.Instance;
 
@@ -368,7 +373,8 @@ public sealed class FailoverService(
                 var ok = dbs.All(db => states.Any(s => string.Equals(s.DatabaseName, db, StringComparison.OrdinalIgnoreCase)
                     && s.RestoredLsn is not null && s.BlockReason is null && string.Equals(s.SqlState, "RESTORING", StringComparison.OrdinalIgnoreCase)));
                 if (ok) { op.CompleteStep(step, now, "réplica restaurando, sem bloqueio"); return null; }
-                if (states.FirstOrDefault(s => ReplicaBlockReasons.BreaksChain(s.BlockReason)) is { } broken)
+                if (now - started > ChainBreakGrace
+                    && states.FirstOrDefault(s => ReplicaBlockReasons.BreaksChain(s.BlockReason)) is { } broken)
                     return $"Réplica {broken.DatabaseName} bloqueada: {broken.BlockReason}. Reconstrua de novo depois de corrigir a pasta de entrada.";
                 return now - started > SynchronizationTimeout ? "A réplica não começou a restaurar em 30 minutos." : null;
             }

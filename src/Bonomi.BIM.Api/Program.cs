@@ -53,6 +53,7 @@ builder.Services.Configure<Microsoft.AspNetCore.Authentication.BearerToken.Beare
         };
     });
 builder.Services.AddBimAuthorization();
+builder.AddBimHardening();
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
 builder.Services.AddHostedService<Bonomi.BIM.Api.Endpoints.FailoverOrchestrator>();
@@ -61,11 +62,13 @@ if (builder.Configuration.GetValue("Monitoring:WorkersEnabled", true))
 
 var app = builder.Build();
 
+app.UseBimHardening();
 app.UseExceptionHandler();
 app.UseBlockedIdentityRoutes();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapOpenApi();
+// Documentação OpenAPI (RNF020) só para usuários autenticados: o mapa da API não fica público (pentest, SDD §18.5).
+app.MapOpenApi().RequireAuthorization();
 
 // Health checks padronizados (seção 9): o banco afeta readiness, não liveness.
 app.MapHealthChecks("/health/live", new() { Predicate = _ => false });

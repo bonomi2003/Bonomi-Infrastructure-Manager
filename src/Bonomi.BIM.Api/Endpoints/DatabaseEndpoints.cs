@@ -29,5 +29,15 @@ internal static class DatabaseEndpoints
             var accepted = await svc.RequestBackupAsync(id, req.Type, http.Request.Headers["Idempotency-Key"].ToString(), http.ToActor(), ct);
             return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
         }).RequireAuthorization(Permissions.BackupsRun);
+
+        // CT019: teste de restauração em banco isolado (SDD §18.4).
+        g.MapGet("/{id:guid}/restore-tests", async (Guid id, int? take, DatabaseService svc, CancellationToken ct)
+            => Results.Ok(await svc.ListRestoreTestsAsync(id, take ?? 20, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        g.MapPost("/{id:guid}/restore-tests", async (Guid id, DatabaseService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var accepted = await svc.RequestRestoreTestAsync(id, http.Request.Headers["Idempotency-Key"].ToString(), http.ToActor(), ct);
+            return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
+        }).RequireAuthorization(Permissions.BackupsRun);
     }
 }

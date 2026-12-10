@@ -18,7 +18,7 @@ internal static class UserEndpoints
 
     public static void MapAuthEndpoints(this RouteGroupBuilder v1)
     {
-        v1.MapGroup("/auth").WithTags("Auth").MapIdentityApi<BimUser>();
+        v1.MapGroup("/auth").WithTags("Auth").RequireRateLimiting(Bonomi.BIM.Api.Security.Hardening.AuthPolicy).MapIdentityApi<BimUser>();
     }
 
     /// <summary>Autocadastro e recuperação por e-mail ficam desabilitados (SDD §12.1). Roda antes do model binding.</summary>

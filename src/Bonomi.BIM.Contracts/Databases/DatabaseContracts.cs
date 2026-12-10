@@ -16,3 +16,7 @@ public sealed record BackupDto(
 
 /// <summary>Type: Full | Log.</summary>
 public sealed record RequestBackupRequest(string Type);
+
+/// <summary>Teste de restauração em banco isolado (CT019, SDD §18.4).</summary>
+public sealed record RestoreTestDto(Guid Id, string Status, string? RequestedBy, DateTimeOffset RequestedAt, DateTimeOffset? FinishedAt,
+    string? FullFile, int? LogsApplied, DateTimeOffset? RecoveryPoint, string? CheckDb, long? Rows, int? DurationMs, string? Error);

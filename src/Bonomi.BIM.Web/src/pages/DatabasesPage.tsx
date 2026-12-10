@@ -23,7 +23,8 @@ import Typography from '@mui/material/Typography';
 import BackupIcon from '@mui/icons-material/BackupOutlined';
 import ReceiptIcon from '@mui/icons-material/ReceiptLongOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
-import type { Backup, Database, Operation, OperationAccepted } from '../api/types';
+import RestoreIcon from '@mui/icons-material/SettingsBackupRestoreOutlined';
+import type { Backup, Database, Operation, OperationAccepted, RestoreTest } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatBytes } from '../lib/docker';
 import { chainLabel, chainTone, formatDateTime, formatDuration } from '../lib/databases';
@@ -36,12 +37,21 @@ interface Props {
   requestBackup: (databaseId: string, type: BackupKind, idempotencyKey: string) => Promise<OperationAccepted>;
   canRunBackups: boolean;
   realtime?: RealtimeSource;
+  /** CT019: teste de restauração em banco isolado. */
+  loadRestoreTests?: (databaseId: string) => Promise<RestoreTest[]>;
+  requestRestoreTest?: (databaseId: string, idempotencyKey: string) => Promise<OperationAccepted>;
 }
+
+const restoreStatus: Record<string, { label: string; color: 'success' | 'error' | 'info' | 'warning' }> = {
+  Succeeded: { label: 'Aprovado', color: 'success' }, Failed: { label: 'Falhou', color: 'error' }, Expired: { label: 'Expirado', color: 'warning' },
+  Pending: { label: 'Aguardando', color: 'info' }, Dispatched: { label: 'Executando', color: 'info' }, Running: { label: 'Executando', color: 'info' },
+};
 
 const kindLabel: Record<BackupKind, string> = { Full: 'Backup completo', Log: 'Backup de log' };
 const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
-export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRunBackups, realtime }: Props) {
+export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRunBackups, realtime, loadRestoreTests, requestRestoreTest }: Props) {
+  const [restoreTests, setRestoreTests] = useState<{ db: Database; items: RestoreTest[] | null } | null>(null);
   const [databases, setDatabases] = useState<Database[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ db: Database; kind: BackupKind } | null>(null);
@@ -65,6 +75,28 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
 
   useEffect(() => { void refresh(); }, [refresh]);
 
+  const openRestoreTests = useCallback(async (db: Database) => {
+    if (!loadRestoreTests) return;
+    setRestoreTests((cur) => (cur && cur.db.id === db.id ? cur : { db, items: null }));
+    try {
+      const items = await loadRestoreTests(db.id);
+      setRestoreTests((cur) => (cur && cur.db.id === db.id ? { db, items } : cur));
+    } catch (e) {
+      setNotice({ text: `Não foi possível carregar os testes de restauração: ${e instanceof Error ? e.message : e}`, severity: 'error' });
+    }
+  }, [loadRestoreTests]);
+
+  const runRestoreTest = async (db: Database) => {
+    if (!requestRestoreTest) return;
+    try {
+      await requestRestoreTest(db.id, newKey());
+      setNotice({ text: `Teste de restauração de ${db.name} solicitado. O banco de produção não é alterado.`, severity: 'info' });
+      await openRestoreTests(db);
+    } catch (e) {
+      setNotice({ text: `Não foi possível solicitar o teste: ${e instanceof Error ? e.message : e}`, severity: 'error' });
+    }
+  };
+
   useEffect(() => {
     if (!realtime) return;
     const offs = [
@@ -77,13 +109,17 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
       }),
       realtime.subscribe('operationChanged', (payload) => {
         const op = payload as Operation;
+        if (op.operationType === 'RestoreTest') {
+          setRestoreTests((cur) => { if (cur) void openRestoreTests(cur.db); return cur; });
+          return;
+        }
         if (!op.operationType.startsWith('Backup')) return;
         if (op.status === 'Succeeded') setNotice({ text: `${op.target ?? 'Backup'}: backup concluído e verificado.`, severity: 'success' });
         if (op.status === 'Expired') setNotice({ text: `${op.target ?? 'Backup'}: o agente não executou a tempo.`, severity: 'error' });
       }),
     ];
     return () => offs.forEach((off) => off());
-  }, [realtime, refresh]);
+  }, [realtime, refresh, openRestoreTests]);
 
   const confirm = async () => {
     if (!pending) return;
@@ -164,6 +200,13 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
                   <Tooltip title="Histórico de backups">
                     <IconButton size="small" aria-label={`Histórico de ${d.name}`} onClick={() => void openHistory(d)}><HistoryIcon fontSize="small" /></IconButton>
                   </Tooltip>
+                  {loadRestoreTests && (
+                    <Tooltip title="Testes de restauração">
+                      <IconButton size="small" aria-label={`Testes de restauração de ${d.name}`} onClick={() => void openRestoreTests(d)}>
+                        <RestoreIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  )}
                   {canRunBackups && (
                     <>
                       <Tooltip title={kindLabel.Full}>
@@ -241,6 +284,60 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
           )}
         </DialogContent>
         <DialogActions><Button onClick={() => setHistory(null)}>Fechar</Button></DialogActions>
+      </Dialog>
+
+      <Dialog open={restoreTests !== null} onClose={() => setRestoreTests(null)} maxWidth="lg" fullWidth>
+        <DialogTitle>{restoreTests ? `Testes de restauração de ${restoreTests.db.name}` : ''}</DialogTitle>
+        <DialogContent>
+          <DialogContentText sx={{ mb: 2 }}>
+            O agente restaura o último backup completo e os logs em um banco separado, roda DBCC CHECKDB e apaga o banco de teste.
+            O banco de produção não é alterado.
+          </DialogContentText>
+          {restoreTests?.items === null && <LinearProgress />}
+          {restoreTests?.items?.length === 0 && <Typography variant="body2" color="text.secondary">Nenhum teste ainda.</Typography>}
+          {!!restoreTests?.items?.length && (
+            <Table size="small" aria-label="testes de restauração">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Pedido</TableCell>
+                  <TableCell>Situação</TableCell>
+                  <TableCell>Ponto de recuperação</TableCell>
+                  <TableCell align="right">Logs</TableCell>
+                  <TableCell>CHECKDB</TableCell>
+                  <TableCell align="right">Linhas</TableCell>
+                  <TableCell align="right">Duração</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {restoreTests.items.map((t) => (
+                  <TableRow key={t.id}>
+                    <TableCell>
+                      {formatDateTime(t.requestedAt)}
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{t.requestedBy ?? ''}</Typography>
+                    </TableCell>
+                    <TableCell>
+                      <Chip size="small" variant="outlined" label={restoreStatus[t.status]?.label ?? t.status} color={restoreStatus[t.status]?.color ?? 'info'} />
+                      {t.error && <Typography variant="caption" color="error" sx={{ display: 'block' }}>{t.error}</Typography>}
+                    </TableCell>
+                    <TableCell>{formatDateTime(t.recoveryPoint)}</TableCell>
+                    <TableCell align="right">{t.logsApplied ?? '—'}</TableCell>
+                    <TableCell>{t.checkDb ?? '—'}</TableCell>
+                    <TableCell align="right">{t.rows ?? '—'}</TableCell>
+                    <TableCell align="right">{t.durationMs === null ? '—' : formatDuration(t.durationMs / 1000)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </DialogContent>
+        <DialogActions>
+          {canRunBackups && requestRestoreTest && restoreTests && (
+            <Button variant="contained" disabled={restoreTests.db.state !== 'ONLINE'} onClick={() => void runRestoreTest(restoreTests.db)}>
+              Testar agora
+            </Button>
+          )}
+          <Button onClick={() => setRestoreTests(null)}>Fechar</Button>
+        </DialogActions>
       </Dialog>
 
       <Snackbar open={notice !== null} autoHideDuration={6000} onClose={() => setNotice(null)}>
