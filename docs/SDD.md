@@ -1886,3 +1886,22 @@ backups completos por dia) mostrou três comportamentos perigosos ou que travam 
 
 Fora deste sprint (próximo): alerta no painel quando o agente não consegue entrar no SQL Server (hoje só aparece no log do
 Windows, como o erro 18456 do SRV-1).
+
+## 31. Sprint 21 — Erro de e-mail legível
+
+Na produção, o teste do canal de e-mail com Gmail/Google Workspace só mostrava "The SMTP server has unexpectedly
+disconnected.", sem dizer em que etapa nem o que o servidor respondeu. A rede da VPS até `smtp.gmail.com:587` estava
+OK (STARTTLS completo de dentro do container da API) e credencial inventada recebe `535` normalmente.
+
+- **D60.** O `SmtpSender` grava a conversa SMTP em memória (`ProtocolLogger` com `RedactSecrets`) e, em caso de falha,
+  lança `SmtpDeliveryException` com a etapa (conexão, autenticação ou envio), o servidor e a porta, a mensagem original
+  e a última resposta do servidor. Desconexão durante a autenticação ganha a dica de login bloqueado/senha de app do
+  Google. A senha nunca aparece (é trocada por `***` se vier em alguma mensagem). O texto vai para o "Último erro" do
+  canal e para as entregas, como antes.
+
+| Teste (SmtpSenderTests, servidor SMTP falso) | Decisão |
+| --- | --- |
+| Desconexão no AUTH: etapa, servidor, dica, sem senha | D60 |
+| Resposta 454 antes de fechar aparece no erro | D60 |
+| 535 mostra código e texto | D60 |
+| Porta fechada: etapa conexão | D60 |
