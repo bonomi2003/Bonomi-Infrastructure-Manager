@@ -1439,3 +1439,60 @@ Achados que mudaram o desenho:
    alerta.
 3. **Topologia do teste de rede.** Isolar o agente junto com o SQL numa rede vazia também corta o agente do próprio SQL,
    o que não acontece num servidor real (agente e SQL na mesma máquina). O cenário cria uma rede só dos dois.
+
+## 26. Sprint 16 — Ensaio de failover, retenção dos health checks e checkpoint assinado da auditoria (RF113, R2)
+
+### 26.1 Problema
+
+- **RF113.** O único jeito de ensaiar um failover hoje é o laboratório (`deploy/lab`). Em produção, o operador só
+  descobre que algo impede a troca (pasta de entrega, testemunha, réplica atrasada) na hora do problema.
+- **Retenção.** Os resultados brutos dos health checks ficam 7 dias, fixo no código (§17.1). A disponibilidade de
+  30 dias (RF124) usa só os períodos de indisponibilidade, mas quem quer ver o histórico bruto além de 7 dias não pode.
+- **R2.** A cadeia de hash da auditoria (RNF012) detecta a alteração de um registro. Ela não detecta quem tem acesso
+  de escrita ao Postgres e reescreve a cadeia inteira, recalculando os hashes. Além disso, `GET /audit` verifica a
+  cadeia toda a cada consulta.
+
+### 26.2 Decisões
+
+| # | Decisão |
+| --- | --- |
+| D32 | **Ensaio guiado** (`POST /failovers/rehearsals`, `failover.request`): não muda nada, nem manda comando para agente. Roda as mesmas verificações do pedido real e monta, etapa por etapa, o que a execução faria, com `Ok`, `Atenção` ou `Bloqueia` e a explicação em português. É auditado (`failover.rehearsal`) e guardado para o histórico de ensaios. |
+| D33 | No ensaio de failover não planejado com o primário no ar, a falta de quórum e de isolamento é o esperado. Essas etapas aparecem como `Atenção`, com o que vai acontecer numa queda de verdade, e não bloqueiam o ensaio. |
+| D34 | **RTO estimado**: a mediana do RTO observado nos últimos 5 failovers/trocas do grupo que deram certo. Sem histórico, 60 s, marcado como "sem histórico". A **perda estimada** é a do validador (US004). |
+| D35 | **Retenção dos health checks** configurável em `Retention:HealthCheckDays` (padrão 7, de 1 a 90). A tela Aplicações mostra a retenção em uso. Os períodos de indisponibilidade continuam guardados. |
+| D36 | **Checkpoint assinado**: de hora em hora (`Audit:CheckpointIntervalMinutes`, padrão 60), se a cadeia cresceu, o BIM assina `sequência + hash + horário` do último registro com uma chave ECDSA P-256. A chave fica em arquivo fora do Postgres (`Audit:CheckpointKeyPath`; é gerada na primeira vez, com permissão 600). Cada checkpoint também é gravado num arquivo JSONL, só de acréscimo, ao lado da chave (`checkpoints.jsonl`). Assim, apagar ou trocar checkpoints no banco aparece na verificação. |
+| D37 | **Verificação** (`GET /audit/verify`, `audit.read`): cadeia completa, assinatura de cada checkpoint, hash do registro na sequência do checkpoint e comparação com o arquivo. Ela devolve o primeiro problema encontrado. `GET /audit` passa a verificar só do último checkpoint válido em diante. `GET /audit/checkpoints` exporta os checkpoints com a chave pública (PEM), para guardar fora do BIM. |
+
+### 26.3 Ensaio: etapas e regras
+
+| Etapa (igual à execução) | Bloqueia quando | Atenção quando |
+| --- | --- | --- |
+| Validar condições | alvo não secundário, réplica não íntegra, agente do alvo fora, grupo ocupado; na troca planejada, o primário fora | — |
+| Isolar o primário | troca planejada sem pasta de entrega no alvo (o antigo primário vira réplica por ela) | failover: quórum e isolamento seriam exigidos (D33) |
+| Aplicar logs restantes | — | a perda estimada passa de 5 min |
+| Promover a réplica | — | — |
+| Atualizar o roteamento | — | o grupo não tem endpoint de escrita publicado |
+| Validar a aplicação | — | o alvo não tem endpoint SQL configurado |
+| Registrar o resultado | — | — |
+
+O ensaio fica `Pronto` quando nenhuma etapa bloqueia.
+
+### 26.4 Contratos
+
+- Ensaio:
+  - `POST /failovers/rehearsals {groupId, targetServerId, planned}` → `RehearsalDto`, com `ready`, `steps[]`, `estimatedRtoSeconds`, `rtoBasis`, `estimatedLossSeconds`, `blockers[]`, `quorum` e `at`.
+  - `GET /failovers/rehearsals?groupId=` lista os últimos 20.
+- Auditoria:
+  - `GET /audit/verify` → `{chainValid, entries, checkpoints, checkpointsValid, lastCheckpoint, keyId, problem}`.
+  - `GET /audit/checkpoints` → `{publicKeyPem, keyId, items[]}`.
+- Aplicações: `GET /applications/settings` → `{healthCheckRetentionDays}`.
+
+### 26.5 Testes (TDD)
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | ensaio pronto; cada bloqueio vira a etapa certa; D33 com o primário no ar; RTO pela mediana e sem histórico; checkpoint: payload estável, assinatura válida, registro adulterado, cadeia reescrita sem a chave, checkpoint apagado (arquivo × banco) |
+| Aplicação | ensaio não cria operação nem comando e audita; checkpoint só quando a cadeia cresce; retenção configurável na limpeza e na leitura |
+| API | permissões; ensaio de grupo inexistente; verificação ok e depois de adulterar um registro direto no banco |
+| Web | tela de ensaio (etapas e estimativas); verificação da auditoria; retenção na tela Aplicações |
+| Laboratório | `deploy/lab/rehearsal_e2e.py`: ensaio pronto com a réplica saudável; com o agent02 parado, o ensaio bloqueia e nada muda no grupo; checkpoint criado e verificação ok |
