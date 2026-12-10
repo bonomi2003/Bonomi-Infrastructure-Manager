@@ -1846,3 +1846,39 @@ pede `dotnet publish` em cada servidor e edição de JSON à mão, e o compose d
 | Laboratório (`install_e2e.py`) | pacotes de 45–48 MB com SHA-256; Debian limpo instalou pelo `curl … \| sh`, `agent.json` 0600, Online em 3 s; reexecução manteve a configuração |
 | Caddyfile / nginx.conf | `caddy validate` e `nginx -t` sem erros |
 | CI | instalação real como serviço systemd (Ubuntu) e serviço Windows pelo Windows PowerShell 5.1, seguida de desinstalação |
+
+## 30. Sprint 20 — Ajustes da instalação real (SRV-1 com 22 bancos e Acronis)
+
+### 30.1 Objetivo
+
+A primeira instalação em produção (SRV-1: SQL Server 2017 Standard com 22 bancos, de 4 MB a 297 GB, e Acronis fazendo 3
+backups completos por dia) mostrou três comportamentos perigosos ou que travam o agente:
+
+1. Sem `Agent:SqlServer:Databases`, o agente fazia backup automático de **todos** os bancos do servidor (inclusive os de
+   centenas de GB, num disco já em 75%) e backup de log a cada 30 s de todos os bancos em FULL.
+2. A base da cadeia era o último backup completo do `msdb`, de qualquer ferramenta. Com o completo do Acronis, o agente ia
+   direto para os backups de log, sobre uma base que o BIM não tem como restaurar.
+3. `xp_create_subdir` só roda para `sysadmin`, mesmo com `GRANT EXECUTE`. O login de privilégio mínimo do roteiro (§29,
+   HOMOLOGACAO §3.1) nunca conseguia gravar um backup.
+
+### 30.2 Decisões
+
+| # | Decisão |
+|---|---|
+| D55 | Backup automático é **opt-in por banco**: só os bancos de `Agent:SqlServer:Databases` (o instalador aceita `-Databases` / `--database`). Lista vazia = nenhum backup automático (o agente avisa no log); `*` = todos, como antes. Monitoramento, backup manual pelo painel e restaurações continuam valendo para todos. Banco de grupo de sincronização precisa estar na lista dos dois servidores (vale após um failover). |
+| D56 | A base da cadeia do BIM é o último backup completo **gravado na pasta de backup do agente** (`BackupDirectory`). Completos de outras ferramentas (Acronis, planos de manutenção) não contam: sem completo próprio, o primeiro backup automático é um completo. Completos externos não quebram a cadeia de log; quem trunca o log (ex.: "Truncate logs" do Acronis) quebra, e isso fica no roteiro. |
+| D57 | A pasta do banco dentro de `BackupDirectory` é criada pelo `xp_create_subdir` e, se o SQL negar (erro 229 ou "must be a member of sysadmin"), pelo próprio agente (`Directory.CreateDirectory`, herdando a permissão da pasta-mãe). Com isso o login do agente não precisa de `sysadmin`. No Linux (laboratório) segue o `xp_create_subdir`, que cria a pasta como `mssql`. |
+| D58 | No Windows o login recomendado é a autenticação integrada do serviço (`NT AUTHORITY\SYSTEM`, sem senha gravada), com os mesmos papéis mínimos; o `bim_agent` com senha continua como alternativa e exige o modo misto. |
+
+### 30.3 Testes (TDD)
+
+| Teste | Garante |
+|---|---|
+| `SqlServerAgentLoopTests`: sem lista, nenhum backup automático; com lista, só os listados (sem diferenciar maiúsculas); `*` = todos | D55 |
+| `BackupSqlTests` (SQL Server real): completo feito fora da pasta do agente não conta como base; com completo próprio, conta | D56 |
+| `BackupFolderTests`: permissão negada no `xp_create_subdir` cai para a criação local; outro erro do SQL é repassado | D57 |
+| `test_install_ps1.py` / `test_install_sh.py`: `-Databases` / `--database` gravam `Agent:SqlServer:Databases:N` | D55 |
+| Laboratório: `LabDb` na lista dos dois agentes; E2Es de backup e sincronização continuam passando | D55 |
+
+Fora deste sprint (próximo): alerta no painel quando o agente não consegue entrar no SQL Server (hoje só aparece no log do
+Windows, como o erro 18456 do SRV-1).

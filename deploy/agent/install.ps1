@@ -16,7 +16,8 @@
 .EXAMPLE
   # Servidor SQL: acrescente a conexao e as pastas (pode ser numa segunda execucao; o resto fica como estava).
   ... -SqlConnection "Server=localhost;User Id=bim_agent;Password=...;TrustServerCertificate=True" `
-      -BackupDirectory D:\BIM\Backups -InboxDirectory D:\BIM\Inbox -ShippingRoots D:\BIM -PeerPort 8444
+      -BackupDirectory D:\BIM\Backups -InboxDirectory D:\BIM\Inbox -ShippingRoots D:\BIM -PeerPort 8444 -Databases FiadoDigital
+  # -Databases: bancos com backup automatico (sem a lista, nenhum; "*" = todos).
 #>
 [CmdletBinding()]
 param(
@@ -28,6 +29,7 @@ param(
     [string]$BackupDirectory,
     [string]$InboxDirectory,
     [string[]]$ShippingRoots,
+    [string[]]$Databases,
     [int]$PeerPort = 0,
     [string]$PeerAllowFrom = 'LocalSubnet',
     [switch]$DockerOperations,
@@ -143,6 +145,9 @@ try {
     $i = 0
     # Aceita lista do PowerShell (-ShippingRoots D:\A, E:\B) ou texto com virgulas (powershell -File ... "D:\A,E:\B").
     foreach ($r in @($ShippingRoots | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() })) { if ($r) { $pairs += "Agent:SqlServer:ShippingRoots:$i=$r"; $i++ } }
+    # Backup automatico so dos bancos listados (SDD secao 30, D55); "*" = todos.
+    $i = 0
+    foreach ($d in @($Databases | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() })) { if ($d) { $pairs += "Agent:SqlServer:Databases:$i=$d"; $i++ } }
     & $Exe configure --config $ConfigPath @pairs | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail "nao consegui gravar $ConfigPath." }
 

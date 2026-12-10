@@ -122,6 +122,12 @@ public sealed class SqlServerAgentLoop(
     private IReadOnlyList<DatabaseReport> _databases = [];
     private bool _inventoryUnsent;
 
+    /// <summary>
+    /// Backup automático é opt-in por banco (SDD §30, D55): só os de Agent:SqlServer:Databases; "*" = todos; vazio = nenhum.
+    /// </summary>
+    private bool IsListed(string database)
+        => onlyDatabases.Any(n => n == "*" || string.Equals(n, database, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Com o BIM fora do ar, monitoramento e backups seguem; os relatórios vão quando ele voltar (RF098, CT011).</summary>
     public async Task RunOnceAsync(ISqlGateway gateway, CancellationToken ct)
     {
@@ -146,7 +152,7 @@ public sealed class SqlServerAgentLoop(
         if (!automaticBackups) return;
         if (policies is not null) await policies.RefreshAsync(gateway, ct);
         foreach (var db in _databases.Where(d => d.State == "ONLINE" && fenced?.Contains(d.Name) != true
-                     && (onlyDatabases.Count == 0 || onlyDatabases.Contains(d.Name, StringComparer.OrdinalIgnoreCase))))
+                     && IsListed(d.Name)))
         {
             if (coordinator.IsBlocked(db.Name)) continue;
             var dbPolicy = _policies.For(db.Name);

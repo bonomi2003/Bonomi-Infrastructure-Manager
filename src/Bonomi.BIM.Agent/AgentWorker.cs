@@ -171,6 +171,10 @@ public sealed class AgentWorker(
         var policy = new BackupPolicy(TimeOnly.TryParse(s.FullBackupAtUtc, out var at) ? at : new TimeOnly(2, 0), Math.Max(0, s.LogIntervalSeconds));
         logger.LogInformation("SQL Server monitorado; backups automáticos {State} (padrão local até chegar a política do BIM: completo às {Full} UTC, log a cada {Log} s).",
             s.AutomaticBackups ? "ligados" : "desligados", policy.FullAtUtc, policy.LogIntervalSeconds);
+        if (s.AutomaticBackups && s.Databases.Length == 0)
+            logger.LogWarning("Nenhum banco em Agent:SqlServer:Databases: sem backup automático (use a lista de bancos ou \"*\" para todos).");
+        else if (s.AutomaticBackups)
+            logger.LogInformation("Backup automático de: {Databases}.", string.Join(", ", s.Databases));
         // Sincronização (SDD §15): o mesmo agente pode ser primário de um grupo e secundário de outro.
         RestoreWorker? restorer = null;
         if (!string.IsNullOrWhiteSpace(s.InboxDirectory))

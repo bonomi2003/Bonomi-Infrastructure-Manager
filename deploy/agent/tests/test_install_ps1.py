@@ -52,7 +52,7 @@ class InstallPs1Tests(unittest.TestCase):
                          "-Grpc", "https://10.8.0.10:8443", "-ServerId", "6a1b6b2e-6f1c-4b9a-9a55-2f1e8f0b7c11", "-Token", "tok=en",
                          "-SqlConnection", "Server=localhost;User Id=bim_agent;Password=p@ss w;TrustServerCertificate=True",
                          "-BackupDirectory", r"D:\BIM\Backups", "-InboxDirectory", r"D:\BIM\Inbox",
-                         "-ShippingRoots", r"D:\BIM,E:\Envio", "-PeerPort", "8444")
+                         "-ShippingRoots", r"D:\BIM,E:\Envio", "-PeerPort", "8444", "-Databases", "FiadoDigital,Outro")
         self.assertTrue(os.path.exists(os.path.join(self.install_dir(), "appsettings.json")))
         cfg = json.load(open(self.cfg_path()))
         self.assertEqual("https://bim.exemplo.com.br/", cfg["Agent:ServerUrl"])
@@ -66,6 +66,8 @@ class InstallPs1Tests(unittest.TestCase):
         self.assertEqual(r"D:\BIM", cfg["Agent:SqlServer:ShippingRoots:0"])
         self.assertEqual(r"E:\Envio", cfg["Agent:SqlServer:ShippingRoots:1"])
         self.assertEqual("8444", cfg["Agent:Peer:Port"])
+        self.assertEqual("FiadoDigital", cfg["Agent:SqlServer:Databases:0"])  # backup automático opt-in (SDD §30, D55)
+        self.assertEqual("Outro", cfg["Agent:SqlServer:Databases:1"])
 
     def test_wrong_hash_aborts_without_installing(self):
         r = self.run_install("-Package", self.pkg, "-Sha256", "0" * 64, "-Bim", "https://b", ok=False)

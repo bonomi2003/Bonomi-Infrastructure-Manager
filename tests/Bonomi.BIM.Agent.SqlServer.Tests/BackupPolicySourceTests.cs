@@ -23,7 +23,7 @@ public class BackupPolicySourceTests : IDisposable
     private BackupPolicySource Source() => new(Fallback, Path.Combine(_dir, "backup-policies.json"), () => _now, TimeSpan.FromMinutes(1));
 
     private SqlServerAgentLoop Loop(BackupPolicySource source)
-        => new(_monitor, new SqlBackupCoordinator(_executor, null, () => _now), Fallback, true, [], () => _now, TimeSpan.FromSeconds(60),
+        => new(_monitor, new SqlBackupCoordinator(_executor, null, () => _now), Fallback, true, ["*"], () => _now, TimeSpan.FromSeconds(60),
             policies: source);
 
     [Fact]
