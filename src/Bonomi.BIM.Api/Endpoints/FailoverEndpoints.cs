@@ -26,6 +26,12 @@ internal static class FailoverEndpoints
             .RequireAuthorization(Permissions.ServersRead);
 
         var f = v1.MapGroup("/failovers").WithTags("Failover");
+        // Ensaio guiado (RF113, SDD §26): não muda nada.
+        f.MapPost("/rehearsals", async (RehearsalRequest req, FailoverService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.RehearseAsync(req, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.FailoverRequest);
+        f.MapGet("/rehearsals", async (Guid? groupId, FailoverService svc, CancellationToken ct) => Results.Ok(await svc.ListRehearsalsAsync(groupId, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
         f.MapPost("/validate", async (ValidateFailoverRequest req, FailoverService svc, CancellationToken ct) => Results.Ok(await svc.ValidateAsync(req, ct)))
             .RequireAuthorization(Permissions.FailoverRequest);
         f.MapPost("/", async (CreateFailoverRequest req, FailoverService svc, HttpContext http, CancellationToken ct) =>

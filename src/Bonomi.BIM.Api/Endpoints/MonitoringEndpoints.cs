@@ -13,6 +13,7 @@ internal static class MonitoringEndpoints
         var apps = v1.MapGroup("/applications").WithTags("Applications");
         apps.MapGet("/", async (ApplicationService svc, CancellationToken ct) => Results.Ok(await svc.ListAsync(ct)))
             .RequireAuthorization(Permissions.ServersRead);
+        apps.MapGet("/settings", (ApplicationService svc) => Results.Ok(svc.Settings)).RequireAuthorization(Permissions.ServersRead);
         apps.MapPost("/", async (SaveApplicationRequest req, ApplicationService svc, HttpContext http, CancellationToken ct) =>
         {
             var app = await svc.CreateAsync(req, http.ToActor(), ct);
@@ -102,7 +103,7 @@ internal static class MonitoringEndpoints
 /// (SDD §19.3) e, de hora em hora, retenção (SDD §18.2).
 /// Monitoring:WorkersEnabled=false desliga (testes de API que controlam o tempo).
 /// </summary>
-internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe probe, ILogger<MonitoringWorker> logger) : BackgroundService
+internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe probe, ILogger<MonitoringWorker> logger, IConfiguration config) : BackgroundService
 {
     public static readonly TimeSpan Tick = TimeSpan.FromSeconds(5);
     private readonly Dictionary<Guid, DateTimeOffset> _lastRun = new();
@@ -112,6 +113,8 @@ internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe
         await Safe("regras", async sp => await sp.GetRequiredService<AlertService>().EnsureRulesAsync(stoppingToken));
         var tick = 0L;
         var lastRetention = DateTimeOffset.MinValue;
+        var lastCheckpoint = DateTimeOffset.MinValue;
+        var checkpointEvery = TimeSpan.FromMinutes(Math.Clamp(config.GetValue("Audit:CheckpointIntervalMinutes", 60), 1, 1440));
         using var timer = new PeriodicTimer(Tick);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
@@ -129,6 +132,16 @@ internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe
                     var n = await sp.GetRequiredService<Bonomi.BIM.Application.Databases.DatabaseService>().RequestDueRestoreTestsAsync(stoppingToken);
                     if (n > 0) logger.LogInformation("Teste de restauração semanal pedido para {Count} banco(s).", n);
                 });
+            if (DateTimeOffset.UtcNow - lastCheckpoint > checkpointEvery)
+            {
+                lastCheckpoint = DateTimeOffset.UtcNow;
+                // Checkpoint assinado da auditoria (SDD §26, D36): só se a cadeia cresceu.
+                await Safe("checkpoint da auditoria", async sp =>
+                {
+                    var c = await sp.GetRequiredService<Bonomi.BIM.Application.Audit.AuditCheckpointService>().CreateIfDueAsync(stoppingToken);
+                    if (c is not null) logger.LogInformation("Checkpoint da auditoria assinado na sequência {Sequence}.", c.Sequence);
+                });
+            }
             if (DateTimeOffset.UtcNow - lastRetention > TimeSpan.FromHours(1))
             {
                 lastRetention = DateTimeOffset.UtcNow;

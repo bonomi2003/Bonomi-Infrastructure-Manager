@@ -196,4 +196,16 @@ Ele cria um banco `LabDiagNNNNN` no SQL-01 e o apaga no fim:
 ```
 docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
   -v ./deploy/lab:/suite:ro bootstrap python -u /suite/sql_e2e.py
+
+## Ensaio de failover e checkpoint da auditoria (sprint 16, SDD §26)
+
+- Na tela **Failover**, o botão **Ensaiar** mostra, etapa por etapa, o que uma troca planejada ou um failover faria agora. Ele mostra também o RTO e a perda estimados. Nada muda no grupo e nenhum comando vai para os agentes. Os ensaios ficam no histórico e na auditoria.
+- Na tela **Auditoria**, **Verificar integridade** confere a cadeia e os checkpoints assinados, e **Baixar checkpoints** exporta as assinaturas com a chave pública. A chave e o `checkpoints.jsonl` ficam em `/var/lib/bim/keys/audit` (volume `bimkeys`).
+- A retenção dos resultados brutos dos health checks é `Retention__HealthCheckDays` (padrão 7, de 1 a 90).
+
+Roteiro automático (cerca de 1 min; para e religa o agent02):
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v ./deploy/lab:/suite:ro bootstrap python -u /suite/rehearsal_e2e.py
 ```

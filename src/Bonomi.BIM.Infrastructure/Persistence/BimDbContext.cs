@@ -34,6 +34,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<ReplicaState> ReplicaStates => Set<ReplicaState>();
     public DbSet<ReplicationOperation> ReplicationOperations => Set<ReplicationOperation>();
     public DbSet<FailoverExecution> FailoverOperations => Set<FailoverExecution>();
+    public DbSet<FailoverRehearsalRecord> FailoverRehearsals => Set<FailoverRehearsalRecord>();
+    public DbSet<AuditCheckpoint> AuditCheckpoints => Set<AuditCheckpoint>();
     public DbSet<QuorumVoteRecord> QuorumVotes => Set<QuorumVoteRecord>();
     public DbSet<MonitoredApplication> Applications => Set<MonitoredApplication>();
     public DbSet<HealthCheckRow> HealthChecks => Set<HealthCheckRow>();
@@ -488,6 +490,25 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.ToTable("quorum_votes");
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.GroupId, x.VoterId }).IsUnique();
+        });
+
+        b.Entity<FailoverRehearsalRecord>(e =>
+        {
+            e.ToTable("failover_rehearsals");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RequestedBy).HasMaxLength(200);
+            e.HasIndex(x => new { x.ReplicationGroupId, x.At });
+        });
+
+        b.Entity<AuditCheckpoint>(e =>
+        {
+            e.ToTable("audit_checkpoints");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.Sequence);
+            e.Property(x => x.EntryHash).HasMaxLength(64);
+            e.Property(x => x.KeyId).HasMaxLength(64);
+            e.Property(x => x.Signature).HasMaxLength(200);
+            e.Ignore(x => x.Payload);
         });
 
         b.Entity<AuditEntry>(e =>

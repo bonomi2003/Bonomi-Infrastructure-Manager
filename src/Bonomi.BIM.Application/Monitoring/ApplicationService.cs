@@ -35,11 +35,14 @@ public interface IHealthProbe
 
 /// <summary>Aplicações e health checks (MOD-09, SDD §17.1).</summary>
 public sealed class ApplicationService(IApplicationRepository apps, IAuditLog audit, IClock clock, IRealtimeNotifier? notifier = null,
-    Environments.IEnvironmentDirectory? environments = null)
+    Environments.IEnvironmentDirectory? environments = null, Retention.RetentionOptions? retention = null)
 {
     /// <summary>Resultados usados para o estado atual de cada endpoint.</summary>
     public const int StatusWindow = 10;
-    public static readonly TimeSpan Retention = TimeSpan.FromDays(7);
+    /// <summary>Resultados brutos guardados (SDD §26, D35: Retention:HealthCheckDays, padrão 7).</summary>
+    private readonly TimeSpan _retention = TimeSpan.FromDays((retention ?? new()).HealthCheckDays);
+
+    public ApplicationSettingsDto Settings => new((int)_retention.TotalDays);
     private readonly IRealtimeNotifier _notifier = notifier ?? NullRealtimeNotifier.Instance;
 
     public async Task<IReadOnlyList<ApplicationDto>> ListAsync(CancellationToken ct)
@@ -112,7 +115,7 @@ public sealed class ApplicationService(IApplicationRepository apps, IAuditLog au
         var app = await apps.GetAsync(id, ct) ?? throw new NotFoundException("Aplicação não encontrada.");
         var result = new List<HealthCheckDto>();
         foreach (var e in app.Endpoints.Where(e => endpointId is null || e.Id == endpointId))
-            result.AddRange((await apps.ListResultsAsync(e.Id, clock.UtcNow - Retention, Math.Clamp(take, 1, 1000), ct))
+            result.AddRange((await apps.ListResultsAsync(e.Id, clock.UtcNow - _retention, Math.Clamp(take, 1, 1000), ct))
                 .Select(r => new HealthCheckDto(e.Id, r.At, r.Up, r.StatusCode, r.DurationMs, r.Error)));
         return result.OrderByDescending(r => r.At).Take(Math.Clamp(take, 1, 1000)).ToList();
     }
@@ -123,7 +126,7 @@ public sealed class ApplicationService(IApplicationRepository apps, IAuditLog au
         var app = await apps.GetAsync(id, ct) ?? throw new NotFoundException("Aplicação não encontrada.");
         var list = new List<OutageDto>();
         foreach (var e in app.Endpoints)
-            list.AddRange(HealthEvaluator.Outages(await apps.ListResultsAsync(e.Id, now - Retention, int.MaxValue, ct))
+            list.AddRange(HealthEvaluator.Outages(await apps.ListResultsAsync(e.Id, now - _retention, int.MaxValue, ct))
                 .Select(o => new OutageDto(e.Id, e.Kind.ToString(), o.StartedAt, o.EndedAt, (int)o.DurationUntil(now).TotalSeconds, o.LastError)));
         return list.OrderByDescending(o => o.StartedAt).ToList();
     }
@@ -151,7 +154,7 @@ public sealed class ApplicationService(IApplicationRepository apps, IAuditLog au
         var now = clock.UtcNow;
         var list = new List<(HealthEndpoint, EndpointStatus)>();
         foreach (var e in app.Endpoints)
-            list.Add((e, HealthEvaluator.Evaluate(await apps.ListResultsAsync(e.Id, now - Retention, StatusWindow, ct), e.Settings, app.InMaintenance(now))));
+            list.Add((e, HealthEvaluator.Evaluate(await apps.ListResultsAsync(e.Id, now - _retention, StatusWindow, ct), e.Settings, app.InMaintenance(now))));
         return list;
     }
 
@@ -170,7 +173,7 @@ public sealed class ApplicationService(IApplicationRepository apps, IAuditLog au
         foreach (var (app, endpoint, result) in results)
         {
             lastRun[endpoint.Id] = now;
-            var history = (await apps.ListResultsAsync(endpoint.Id, now - Retention, StatusWindow, ct)).ToList();
+            var history = (await apps.ListResultsAsync(endpoint.Id, now - _retention, StatusWindow, ct)).ToList();
             var before = HealthEvaluator.Evaluate(history, endpoint.Settings, false).Health;
             history.Add(result);
             if (HealthEvaluator.Evaluate(history, endpoint.Settings, false).Health != before) changed.Add(app.Id);
@@ -181,7 +184,7 @@ public sealed class ApplicationService(IApplicationRepository apps, IAuditLog au
         return new HealthCheckRound(results.Length, results.Count(r => !r.Result.Up), changed.Count);
     }
 
-    public async Task<int> PurgeAsync(CancellationToken ct) => await apps.DeleteResultsBeforeAsync(clock.UtcNow - Retention, ct);
+    public async Task<int> PurgeAsync(CancellationToken ct) => await apps.DeleteResultsBeforeAsync(clock.UtcNow - _retention, ct);
 
     private async Task<ApplicationDto> ToDtoAsync(MonitoredApplication app, CancellationToken ct)
     {

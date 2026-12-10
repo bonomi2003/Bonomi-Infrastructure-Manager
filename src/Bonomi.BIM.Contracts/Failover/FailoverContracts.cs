@@ -55,3 +55,13 @@ public sealed record ReplicaPoint(string? Lsn, DateTimeOffset? RecoveryPoint);
 
 /// <summary>PromoteReplica, ValidatePrimary e RebuildReplica.</summary>
 public sealed record DatabasesPayload(IReadOnlyList<string> Databases);
+
+/// <summary>Ensaio guiado de failover (RF113, SDD §26): não muda nada.</summary>
+public sealed record RehearsalRequest(Guid GroupId, Guid TargetServerId, bool Planned = true);
+
+public sealed record RehearsalStepDto(string Type, string Status, string Title, string Explanation);
+
+public sealed record RehearsalDto(
+    Guid Id, Guid GroupId, string GroupName, Guid TargetServerId, string TargetServerName, bool Planned, bool Ready,
+    IReadOnlyList<RehearsalStepDto> Steps, int EstimatedRtoSeconds, string RtoBasis, int? EstimatedLossSeconds, IReadOnlyList<string> Blockers,
+    QuorumDto Quorum, string RequestedBy, DateTimeOffset At);
