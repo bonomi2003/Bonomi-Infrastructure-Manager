@@ -142,6 +142,14 @@ internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe
                     if (c is not null) logger.LogInformation("Checkpoint da auditoria assinado na sequência {Sequence}.", c.Sequence);
                 });
             }
+            // Acronis (SDD §28, D44): confere a cada minuto se a sincronização venceu.
+            if (tick % 12 == 6)
+                await Safe("Acronis", async sp =>
+                {
+                    var svc = sp.GetRequiredService<Bonomi.BIM.Application.Acronis.AcronisService>();
+                    var r = await svc.SyncIfDueAsync(TimeSpan.FromMinutes((await svc.GetAsync(stoppingToken)).SyncMinutes), stoppingToken);
+                    if (r is { Ok: false }) logger.LogWarning("Acronis: sincronização falhou: {Error}", r.Error);
+                });
             if (DateTimeOffset.UtcNow - lastRetention > TimeSpan.FromHours(1))
             {
                 lastRetention = DateTimeOffset.UtcNow;

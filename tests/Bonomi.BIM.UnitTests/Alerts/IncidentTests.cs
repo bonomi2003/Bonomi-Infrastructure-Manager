@@ -37,7 +37,7 @@ public class AlertRuleTests
         Assert.Equal((3d, 5d), (d["container.restart-loop"].Warning, d["container.restart-loop"].Critical)); // SDD §24, D23
         Assert.Equal((1d, 2d), (d["sqlserver.auto-close"].Warning, d["sqlserver.auto-close"].Critical)); // SDD §25, D27
         Assert.Equal((30d, 120d), (d["sqlserver.blocking"].Warning, d["sqlserver.blocking"].Critical)); // SDD §25, D28
-        Assert.Equal(13, d.Count);
+        Assert.Equal(16, d.Count);
     }
 }
 

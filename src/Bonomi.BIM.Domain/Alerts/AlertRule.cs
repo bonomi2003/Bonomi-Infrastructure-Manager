@@ -57,6 +57,9 @@ public sealed class AlertRule
         public const string ContainerRestartLoop = "container.restart-loop";
         public const string SqlAutoClose = "sqlserver.auto-close";
         public const string SqlBlocking = "sqlserver.blocking";
+        public const string AcronisBackupAge = "acronis.backup.age";
+        public const string AcronisStatus = "acronis.status";
+        public const string AcronisSync = "acronis.sync";
     }
 
     /// <summary>Valores iniciais da seção 10 da especificação.</summary>
@@ -75,6 +78,9 @@ public sealed class AlertRule
         Create(Keys.ContainerRestartLoop, "Reinícios de container em 10 min", 3, 5, 1, false),
         Create(Keys.SqlAutoClose, "Banco com AUTO_CLOSE ligado", 1, 2, 1, false),
         Create(Keys.SqlBlocking, "Bloqueio no SQL Server (s)", 30, 120, 1, false),
+        Create(Keys.AcronisBackupAge, "Acronis: horas desde o último backup com sucesso", 26, 50, 1, false),
+        Create(Keys.AcronisStatus, "Acronis: estado da proteção (1 aviso, 2 erro)", 1, 2, 1, false),
+        Create(Keys.AcronisSync, "Acronis: minutos sem sincronizar", 60, 180, 1, false),
     ];
 }
 

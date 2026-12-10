@@ -103,7 +103,21 @@ public static class DependencyInjection
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.ISecretProtector>(), sp.GetRequiredService<IAuditLog>(),
             sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(),
-            sp.GetRequiredService<Bonomi.BIM.Application.Docker.IDockerRepository>()));
+            sp.GetRequiredService<Bonomi.BIM.Application.Docker.IDockerRepository>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Acronis.IAcronisRepository>()));
+
+        // Acronis Cyber Protect Cloud (SDD §28): somente leitura, saída pela proteção contra SSRF (D43).
+        services.AddScoped<Bonomi.BIM.Application.Acronis.IAcronisRepository, AcronisRepository>();
+        services.AddHttpClient("acronis")
+            .ConfigurePrimaryHttpMessageHandler(() => Monitoring.OutboundGuard.Handler(config.GetValue("Monitoring:AllowPrivateTargets", true)));
+        services.AddSingleton<Bonomi.BIM.Application.Acronis.IAcronisClient>(sp =>
+            new Acronis.AcronisHttpClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("acronis")));
+        var acronisMinutes = config.GetValue("Acronis:SyncMinutes", 10);
+        if (acronisMinutes is < 5 or > 60) throw new InvalidOperationException("Acronis:SyncMinutes deve ficar entre 5 e 60.");
+        services.AddScoped(sp => new Bonomi.BIM.Application.Acronis.AcronisService(
+            sp.GetRequiredService<Bonomi.BIM.Application.Acronis.IAcronisRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Acronis.IAcronisClient>(),
+            sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.ISecretProtector>(),
+            sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<IClock>(), acronisMinutes));
         return services;
     }
 }

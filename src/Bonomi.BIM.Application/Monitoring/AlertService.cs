@@ -55,7 +55,8 @@ public sealed record AlertObservation(AlertKey Key, string RootResource, string 
 public sealed class AlertService(
     IAlertRepository alerts, IServerRepository servers, IDatabaseRepository databases, IApplicationRepository apps, SyncService sync,
     ApplicationService applications, IEnumerable<INotificationSender> senders, ISecretProtector secrets, IAuditLog audit, IClock clock,
-    IRealtimeNotifier? notifier = null, Agents.IAgentCommandRepository? commands = null, Docker.IDockerRepository? docker = null)
+    IRealtimeNotifier? notifier = null, Agents.IAgentCommandRepository? commands = null, Docker.IDockerRepository? docker = null,
+    Acronis.IAcronisRepository? acronis = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly IRealtimeNotifier _notifier = notifier ?? NullRealtimeNotifier.Instance;
@@ -291,6 +292,8 @@ public sealed class AlertService(
                 }
             }
         }
+        // Cópia externa no Acronis (SDD §28).
+        if (acronis is not null) list.AddRange(await Acronis.AcronisService.ObserveAsync(acronis, serverList, now, ct));
         return list;
     }
 

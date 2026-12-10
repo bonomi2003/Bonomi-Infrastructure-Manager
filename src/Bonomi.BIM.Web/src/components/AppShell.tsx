@@ -27,6 +27,7 @@ import NotificationsIcon from '@mui/icons-material/NotificationsNoneOutlined';
 import AccountIcon from '@mui/icons-material/AccountCircleOutlined';
 import LightModeIcon from '@mui/icons-material/LightModeOutlined';
 import DarkModeIcon from '@mui/icons-material/DarkModeOutlined';
+import CloudDoneIcon from '@mui/icons-material/CloudDoneOutlined';
 import LayersIcon from '@mui/icons-material/LayersOutlined';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
@@ -39,6 +40,7 @@ export const menuItems = [
   { label: 'Servidores', icon: <DnsIcon fontSize="small" /> },
   { label: 'Containers', icon: <ViewInArIcon fontSize="small" /> },
   { label: 'Bancos', icon: <StorageIcon fontSize="small" /> },
+  { label: 'Backup externo', icon: <CloudDoneIcon fontSize="small" /> },
   { label: 'Sincronização', icon: <SyncIcon fontSize="small" /> },
   { label: 'Failover', icon: <SwapIcon fontSize="small" /> },
   { label: 'Aplicações', icon: <AppsIcon fontSize="small" /> },

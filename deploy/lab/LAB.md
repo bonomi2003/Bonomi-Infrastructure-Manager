@@ -224,3 +224,19 @@ docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock
 ```
 
 Para usar a sua Evolution API de verdade, troque a URL, a instância, o destino e a chave na tela e clique em Testar.
+
+## Backup externo: Acronis (sprint 18, SDD §28)
+
+A página **Backup externo** mostra as máquinas do Acronis Cyber Protect Cloud, com estado, último backup com sucesso e
+o servidor do BIM ligado pelo nome. No laboratório o serviço `hooks` imita a API do Acronis em `http://localhost:9000`
+com o cliente de API `lab-acronis` / `lab-acronis-segredo` e três máquinas (sql-01, sql-02 e NOTEBOOK-LAB).
+
+Roteiro automático (secret errado, sincronização, falha do backup do SQL-01 abrindo incidente e volta ao normal):
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v ./deploy/lab:/suite:ro bootstrap python -u /suite/acronis_e2e.py
+```
+
+Para mudar o estado de uma máquina à mão: `POST http://api:9000/acronis/state` com
+`{"sql-01.lab.local": {"status": "error", "hours": 60}}` (de outro container da rede do laboratório) e clicar em
+"Sincronizar agora". Para usar a sua conta real, troque a URL, o client id e o secret na tela.

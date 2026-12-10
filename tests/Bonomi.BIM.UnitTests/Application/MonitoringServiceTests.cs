@@ -144,6 +144,7 @@ public class AlertServiceTests
     private readonly InMemoryAgentCommandRepository _commands = new();
     private readonly InMemoryApplicationRepository _apps = new();
     private readonly InMemoryAlertRepository _alerts = new();
+    private readonly InMemoryAcronisRepository _acronis = new();
     private readonly InMemoryAuditLog _audit = new();
     private readonly RecordingNotifier _notifier = new();
     private readonly RecordingSender _webhook = new(NotificationChannelKind.Webhook);
@@ -161,7 +162,7 @@ public class AlertServiceTests
     }
 
     private AlertService NewService() => new(_alerts, _servers, _dbs, _apps, new SyncService(_servers, _dbs, _sync, _commands, _audit, _clock),
-        _applications, [_webhook, _telegram], new FakeSecretProtector(), _audit, _clock, _notifier, _commands, _docker);
+        _applications, [_webhook, _telegram], new FakeSecretProtector(), _audit, _clock, _notifier, _commands, _docker, _acronis);
 
     private readonly InMemoryDockerRepository _docker = new();
 
@@ -197,7 +198,7 @@ public class AlertServiceTests
     public async Task Default_rules_are_created_and_editable_with_audit()
     {
         var rules = await _sut.ListRulesAsync(default);
-        Assert.Equal(13, rules.Count);
+        Assert.Equal(16, rules.Count);
         var updated = await _sut.UpdateRuleAsync("cpu.sustained", new UpdateAlertRuleRequest(70, 85, 3, true), Ops, default);
         Assert.Equal(70, updated.Warning);
         Assert.Contains(_audit.Entries, e => e.Action == "alert.rule.update" && e.Details!.Contains("antes=75/90/4"));
@@ -223,6 +224,31 @@ public class AlertServiceTests
         Assert.Contains("[BIM] Crítico: SQL-01: CPU em 95 %", _alerts.Deliveries[0].Subject);
         Assert.Contains($"incident:{incident.Id}", _notifier.Events);
         Assert.Contains(_audit.Entries, e => e.Action == "incident.open");
+    }
+
+    [Fact, Trait("Req", "RF071")]
+    public async Task Stale_acronis_backup_opens_incident_on_linked_server_and_closes_after_success()
+    {
+        await ServerAsync();
+        await ChannelsAsync();
+        var client = new FakeAcronisClient();
+        var acronis = new Bonomi.BIM.Application.Acronis.AcronisService(_acronis, client, _servers, new FakeSecretProtector(), _audit, _clock);
+        await acronis.SaveAsync(new Bonomi.BIM.Contracts.Acronis.SaveAcronisIntegrationRequest(true, "https://br01-cloud.acronis.com", "c", null, "s"), Ops, default);
+        Bonomi.BIM.Domain.Acronis.AcronisResourceStatus Machine(double hours) => new("m1", "sql-01.bonomi.local", "ok", "Diário",
+            [new("policy.backup.machine", _clock.UtcNow.AddHours(-hours), _clock.UtcNow.AddHours(-hours), null)]);
+        client.Machines.Add(Machine(52));
+        await acronis.SyncAsync(default);
+        await _sut.EvaluateAsync(default);
+
+        var incident = Assert.Single(_alerts.Incidents);
+        Assert.Equal($"server/{_server.Id}", incident.RootResource);
+        Assert.Equal(AlertLevel.Critical, incident.Severity);
+        Assert.Contains("último backup de sql-01.bonomi.local com sucesso há 52 h", incident.Alerts.Single().Message);
+
+        client.Machines[0] = Machine(1);
+        await acronis.SyncAsync(default);
+        await _sut.EvaluateAsync(default);
+        Assert.Equal(IncidentStatus.Resolved, Assert.Single(_alerts.Incidents).Status);
     }
 
     [Fact, Trait("Req", "RF132"), Trait("Req", "RF137")]
