@@ -31,7 +31,7 @@ import PointInTimeIcon from '@mui/icons-material/HistoryToggleOffOutlined';
 import type { Backup, BackupPolicy, Database, Operation, OperationAccepted, RestoreTest, SaveBackupPolicy } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatBytes } from '../lib/docker';
-import { chainLabel, chainTone, formatDateTime, formatDuration } from '../lib/databases';
+import { chainLabel, isReplica, chainTone, formatDateTime, formatDuration } from '../lib/databases';
 
 type BackupKind = 'Full' | 'Log';
 
@@ -211,12 +211,22 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
                 </TableCell>
                 <TableCell align="right">{d.activeConnections}</TableCell>
                 <TableCell>
-                  <Tooltip title={d.backupChain.brokenAfterLsn ? `Falta log depois do LSN ${d.backupChain.brokenAfterLsn}` : ''}>
-                    <Chip size="small" variant="outlined" color={chainTone(d.backupChain.state)} label={chainLabel(d.backupChain.state)} />
-                  </Tooltip>
-                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                    {d.backupChain.recoveryPoint ? `Recuperável até ${formatDateTime(d.backupChain.recoveryPoint)}` : 'Sem ponto de recuperação'}
-                  </Typography>
+                  {isReplica(d) ? (
+                    <>
+                      {/* Réplica em RESTORING não faz backup próprio: a cadeia que vale é a do primário. */}
+                      <Chip size="small" variant="outlined" color="info" label="Réplica" />
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>Backups feitos no primário</Typography>
+                    </>
+                  ) : (
+                    <>
+                      <Tooltip title={d.backupChain.brokenAfterLsn ? `Falta log depois do LSN ${d.backupChain.brokenAfterLsn}` : ''}>
+                        <Chip size="small" variant="outlined" color={chainTone(d.backupChain.state)} label={chainLabel(d.backupChain.state)} />
+                      </Tooltip>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                        {d.backupChain.recoveryPoint ? `Recuperável até ${formatDateTime(d.backupChain.recoveryPoint)}` : 'Sem ponto de recuperação'}
+                      </Typography>
+                    </>
+                  )}
                 </TableCell>
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                   <Tooltip title="Histórico de backups">

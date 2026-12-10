@@ -7,6 +7,9 @@ const chainLabels: Record<string, string> = {
   NoFullBackup: 'Sem backup completo',
 };
 
+/** Banco de réplica (log shipping): fica em RESTORING e não tem cadeia de backups própria. */
+export const isReplica = (d: { state: string }): boolean => d.state.toUpperCase() === 'RESTORING';
+
 export const chainLabel = (state: string): string => chainLabels[state] ?? state;
 
 export function chainTone(state: string): Tone {

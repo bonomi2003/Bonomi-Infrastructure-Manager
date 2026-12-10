@@ -98,18 +98,22 @@ public static class BackupChainAnalyzer
         var full = verified.Where(b => b.BackupType == BackupType.Full).OrderByDescending(b => b.FinishedAt).FirstOrDefault();
         if (full is null) return new(BackupChainState.NoFullBackup, null, null, 0, null, lastLogAt);
 
+        // Só logs depois do completo: os de um banco recriado (outra encarnação, LSNs que se sobrepõem) ficam de fora.
         var logs = verified
-            .Where(b => b.BackupType == BackupType.TransactionLog && b.LastLsn > full.LastLsn)
-            .DistinctBy(b => (b.FirstLsn, b.LastLsn))
+            .Where(b => b.BackupType == BackupType.TransactionLog && b.LastLsn > full.LastLsn && b.FinishedAt >= full.FinishedAt)
+            .DistinctBy(b => (b.FirstLsn, b.LastLsn, b.RecoveryForkId))
             .OrderBy(b => b.FirstLsn).ThenBy(b => b.LastLsn)
             .ToList();
 
         var current = full.LastLsn;
         var point = full.FinishedAt;
+        var fork = full.RecoveryForkId;
         foreach (var log in logs)
         {
-            if (log.RecoveryForkId != full.RecoveryForkId)
+            // Um log que começa no fork atual leva a cadeia para o novo (failover, SDD §16.8), como no RestorePlanner.
+            if (log.RecoveryForkId != fork && log.FirstRecoveryForkId != fork)
                 return new(BackupChainState.ForkMismatch, point, current, logs.Count, full.FinishedAt, lastLogAt);
+            fork = log.RecoveryForkId;
             if (log.FirstLsn > current)
                 return new(BackupChainState.Broken, point, current, logs.Count, full.FinishedAt, lastLogAt);
             current = log.LastLsn;

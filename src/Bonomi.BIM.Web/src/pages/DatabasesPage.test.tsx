@@ -23,6 +23,10 @@ const dbs: Database[] = [
     edition: 'Express Edition (64-bit)', isExpress: true, state: 'ONLINE', recoveryModel: 'Simple', dataSizeBytes: 1024 ** 3,
     logSizeBytes: 64 * 1024 ** 2, logUsedBytes: null, activeConnections: 0, expressLimitStatus: 'Ok', expressUsagePercent: 10,
     backupChain: chain('Broken', { brokenAfterLsn: '46000000123456702001' }), reportedAt: '2026-12-09T21:00:00Z' },
+  { id: 'd3', serverId: 's2', serverName: 'SQL-02', instanceName: 'MSSQLSERVER', name: 'Replica', version: '16.0.4135.4',
+    edition: 'Developer Edition', isExpress: false, state: 'RESTORING', recoveryModel: 'Full', dataSizeBytes: 1024 ** 3,
+    logSizeBytes: 64 * 1024 ** 2, logUsedBytes: 0, activeConnections: 0, expressLimitStatus: 'Ok', expressUsagePercent: 0,
+    backupChain: chain('NoFullBackup'), reportedAt: '2026-12-09T21:00:00Z' },
 ];
 
 const backups: Backup[] = [
@@ -62,6 +66,14 @@ describe('DatabasesPage', () => {
     expect(within(row).getByText('Íntegra')).toBeInTheDocument();
     const broken = screen.getByText('Relatorios').closest('tr')!;
     expect(within(broken).getByText('Quebrada')).toBeInTheDocument();
+  });
+
+  it('réplica em RESTORING não acusa falta de backup: quem faz backup é o primário', async () => {
+    renderPage();
+    const row = (await screen.findByText('Replica')).closest('tr')!;
+    expect(within(row).getByText('Réplica')).toBeInTheDocument();
+    expect(within(row).getByText('Backups feitos no primário')).toBeInTheDocument();
+    expect(within(row).queryByText('Sem backup completo')).not.toBeInTheDocument();
   });
 
   it('mostra o log em uso só quando o agente informa', async () => {

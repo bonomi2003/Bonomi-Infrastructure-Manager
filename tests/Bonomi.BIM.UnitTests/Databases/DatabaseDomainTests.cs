@@ -75,9 +75,9 @@ public class BackupChainAnalyzerTests
             $"full_{last}.bak", $"/b/full_{last}.bak", 1000, new string('a', 64), first, last, first, 0, fork ?? Fork, fork ?? Fork,
             Guid.NewGuid(), T0.AddMinutes(minutes), T0.AddMinutes(minutes).AddSeconds(5)), null, T0);
 
-    private static BackupRecord Log(decimal first, decimal last, int minutes, Guid? fork = null)
+    private static BackupRecord Log(decimal first, decimal last, int minutes, Guid? fork = null, Guid? firstFork = null)
         => BackupRecord.Succeeded(Db, Guid.NewGuid(), BackupType.TransactionLog, new BackupDetails(
-            $"log_{last}.trn", $"/b/log_{last}.trn", 100, new string('b', 64), first, last, first, 0, fork ?? Fork, fork ?? Fork,
+            $"log_{last}.trn", $"/b/log_{last}.trn", 100, new string('b', 64), first, last, first, 0, fork ?? Fork, firstFork ?? fork ?? Fork,
             Guid.NewGuid(), T0.AddMinutes(minutes), T0.AddMinutes(minutes).AddSeconds(1)), null, T0);
 
     [Fact]
@@ -130,6 +130,29 @@ public class BackupChainAnalyzerTests
         var r = BackupChainAnalyzer.Analyze([Full(10, 20, 0), Log(15, 30, 1), Full(40, 50, 10), Log(30, 60, 11)]);
         Assert.Equal(BackupChainState.Healthy, r.State);
         Assert.Equal(1, r.LogsSinceFull);
+    }
+
+    [Fact]
+    public void Logs_of_a_recreated_database_are_ignored()
+    {
+        // Laboratório: o LabDb foi recriado; logs do banco antigo (outro fork, anteriores ao completo atual) tinham LSN maior
+        // que o completo novo e a tela acusava "Fork divergente".
+        var old = Guid.NewGuid();
+        var last = Log(30, 40, 62);
+        var r = BackupChainAnalyzer.Analyze([Log(500, 600, 10, fork: old), Log(600, 700, 20, fork: old), Full(10, 20, 60), Log(15, 30, 61), last]);
+        Assert.Equal(BackupChainState.Healthy, r.State);
+        Assert.Equal(last.FinishedAt, r.RecoveryPoint);
+        Assert.Equal(2, r.LogsSinceFull);
+    }
+
+    [Fact]
+    public void Log_that_crosses_the_fork_after_a_failover_keeps_the_chain()
+    {
+        var next = Guid.NewGuid();
+        var last = Log(40, 50, 4, fork: next);
+        var r = BackupChainAnalyzer.Analyze([Full(10, 20), Log(15, 30, 2), Log(30, 40, 3, fork: next, firstFork: Fork), last]);
+        Assert.Equal(BackupChainState.Healthy, r.State);
+        Assert.Equal(last.FinishedAt, r.RecoveryPoint);
     }
 
     [Fact]
