@@ -98,7 +98,8 @@ internal static class MonitoringEndpoints
 
 /// <summary>
 /// Laços do monitoramento (SDD §17.1–17.4): health checks a cada 5 s (cada endpoint no seu intervalo), avaliação de alertas
-/// a cada 15 s (ou logo após uma falha), envio da caixa de saída a cada 5 s e, de hora em hora, retenção (SDD §18.2).
+/// a cada 15 s (ou logo após uma falha), envio da caixa de saída a cada 5 s, agenda do teste de restauração a cada minuto
+/// (SDD §19.3) e, de hora em hora, retenção (SDD §18.2).
 /// Monitoring:WorkersEnabled=false desliga (testes de API que controlam o tempo).
 /// </summary>
 internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe probe, ILogger<MonitoringWorker> logger) : BackgroundService
@@ -121,6 +122,13 @@ internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe
             if (tick % 3 == 0 || round?.NeedsEvaluation == true)
                 await Safe("avaliação de alertas", async sp => await sp.GetRequiredService<AlertService>().EvaluateAsync(stoppingToken));
             await Safe("notificações", async sp => await sp.GetRequiredService<AlertService>().DispatchAsync(stoppingToken));
+            // Teste de restauração semanal (SDD §19.3): confere a agenda uma vez por minuto.
+            if (tick % 12 == 0)
+                await Safe("teste de restauração agendado", async sp =>
+                {
+                    var n = await sp.GetRequiredService<Bonomi.BIM.Application.Databases.DatabaseService>().RequestDueRestoreTestsAsync(stoppingToken);
+                    if (n > 0) logger.LogInformation("Teste de restauração semanal pedido para {Count} banco(s).", n);
+                });
             if (DateTimeOffset.UtcNow - lastRetention > TimeSpan.FromHours(1))
             {
                 lastRetention = DateTimeOffset.UtcNow;

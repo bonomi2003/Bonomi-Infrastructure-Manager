@@ -5,6 +5,7 @@ using Bonomi.BIM.Application.Databases;
 using Bonomi.BIM.Application.Sync;
 using Bonomi.BIM.Contracts.Monitoring;
 using Bonomi.BIM.Domain;
+using Bonomi.BIM.Domain.Agents;
 using Bonomi.BIM.Domain.Alerts;
 using Bonomi.BIM.Domain.Applications;
 using Bonomi.BIM.Domain.Replication;
@@ -54,7 +55,7 @@ public sealed record AlertObservation(AlertKey Key, string RootResource, string 
 public sealed class AlertService(
     IAlertRepository alerts, IServerRepository servers, IDatabaseRepository databases, IApplicationRepository apps, SyncService sync,
     ApplicationService applications, IEnumerable<INotificationSender> senders, ISecretProtector secrets, IAuditLog audit, IClock clock,
-    IRealtimeNotifier? notifier = null)
+    IRealtimeNotifier? notifier = null, Agents.IAgentCommandRepository? commands = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly IRealtimeNotifier _notifier = notifier ?? NullRealtimeNotifier.Instance;
@@ -206,6 +207,22 @@ public sealed class AlertService(
                 list.Add(new(new(AlertRule.Keys.BackupFailure, $"database/{db.Id}"), root, rootName, failures,
                     failures == 0 ? $"Backups de {db.Name} normais" : $"{failures} backup(s) seguidos de {db.Name} com falha", Window: [failures],
                     Suppressed: maintenance));
+
+            // RF077: teste de restauração com falha é crítico na primeira vez (SDD §19.3).
+            var agentId = serverList.FirstOrDefault(s => s.Id == db.ServerId)?.Agent?.Id;
+            if (commands is not null && agentId is { } aid)
+            {
+                var tests = (await commands.ListByTypeAsync(aid, AgentCommandType.RestoreTest, $"database/{db.Name}", 10, ct))
+                    .Where(c => c.IsFinished && c.Status != AgentCommandStatus.Cancelled).ToList();
+                if (tests.Count > 0)
+                {
+                    var failed = tests.TakeWhile(c => c.Status != AgentCommandStatus.Succeeded).Count();
+                    list.Add(new(new(AlertRule.Keys.RestoreTestFailed, $"database/{db.Id}/restore-test"), root, rootName, failed,
+                        failed == 0 ? $"Último teste de restauração de {db.Name} passou"
+                            : $"Teste de restauração de {db.Name} falhou ({failed} seguido(s)): {tests[0].ErrorMessage}",
+                        Window: [failed], Suppressed: maintenance));
+                }
+            }
         }
 
         foreach (var g in await sync.ListGroupsAsync(ct))

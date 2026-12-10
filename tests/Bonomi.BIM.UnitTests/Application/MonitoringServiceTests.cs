@@ -145,7 +145,7 @@ public class AlertServiceTests
     }
 
     private AlertService NewService() => new(_alerts, _servers, _dbs, _apps, new SyncService(_servers, _dbs, _sync, _commands, _audit, _clock),
-        _applications, [_webhook, _telegram], new FakeSecretProtector(), _audit, _clock, _notifier);
+        _applications, [_webhook, _telegram], new FakeSecretProtector(), _audit, _clock, _notifier, _commands);
 
     private async Task ServerAsync()
     {
@@ -179,7 +179,7 @@ public class AlertServiceTests
     public async Task Default_rules_are_created_and_editable_with_audit()
     {
         var rules = await _sut.ListRulesAsync(default);
-        Assert.Equal(9, rules.Count);
+        Assert.Equal(10, rules.Count);
         var updated = await _sut.UpdateRuleAsync("cpu.sustained", new UpdateAlertRuleRequest(70, 85, 3, true), Ops, default);
         Assert.Equal(70, updated.Warning);
         Assert.Contains(_audit.Entries, e => e.Action == "alert.rule.update" && e.Details!.Contains("antes=75/90/4"));
@@ -240,6 +240,36 @@ public class AlertServiceTests
         var state = Assert.Single(_alerts.States, s => s.RuleKey == "agent.silence");
         Assert.Equal(AlertLevel.Critical, state.Level);
         Assert.Contains("70 s", state.Message);
+    }
+
+    private Bonomi.BIM.Domain.Agents.AgentCommand RestoreTest(bool ok, int minutesAgo)
+    {
+        var c = Bonomi.BIM.Domain.Agents.AgentCommand.Create(_server.Agent!.Id, Bonomi.BIM.Domain.Agents.AgentCommandType.RestoreTest, "{}",
+            Guid.NewGuid().ToString(), Guid.NewGuid(), _clock.UtcNow.AddMinutes(-minutesAgo), TimeSpan.FromHours(1), target: "database/FiadoDigital");
+        c.MarkDispatched(_clock.UtcNow.AddMinutes(-minutesAgo));
+        c.MarkRunning(_clock.UtcNow.AddMinutes(-minutesAgo));
+        if (ok) c.Complete("{}", _clock.UtcNow.AddMinutes(-minutesAgo + 1)); else c.Fail("CHECKDB encontrou erros", _clock.UtcNow.AddMinutes(-minutesAgo + 1));
+        _commands.Commands.Add(c);
+        return c;
+    }
+
+    [Fact, Trait("Req", "RF077")]
+    public async Task Failed_restore_test_is_critical_at_once_and_clears_when_the_next_one_passes()
+    {
+        await ServerAsync();
+        await new Bonomi.BIM.Application.Databases.DatabaseService(_servers, _dbs, _commands, _audit, _clock).ReportDatabasesAsync(
+            _server.Agent!.Id, _server.Agent.CertificateThumbprint!, [new("MSSQLSERVER", "16.0", "Express", 4, "FiadoDigital", "ONLINE", "FULL", 1, 1, 1, 0)], default);
+        RestoreTest(ok: false, minutesAgo: 10);
+
+        await StepAsync();
+        var state = Assert.Single(_alerts.States, s => s.RuleKey == "restore.test.failed");
+        Assert.Equal(AlertLevel.Critical, state.Level);
+        Assert.Contains("CHECKDB", state.Message);
+        Assert.Contains(_alerts.Incidents, i => i.IsOpen);
+
+        RestoreTest(ok: true, minutesAgo: 1);
+        await StepAsync();
+        Assert.Equal(AlertLevel.Normal, Assert.Single(_alerts.States, s => s.RuleKey == "restore.test.failed").Level);
     }
 
     [Fact]
