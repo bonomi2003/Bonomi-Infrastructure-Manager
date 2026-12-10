@@ -88,6 +88,10 @@ internal sealed class AgentCommandRepository(BimDbContext db) : IAgentCommandRep
     public async Task<IReadOnlyList<AgentCommand>> ListRecentAsync(Guid? agentId, int take, CancellationToken ct)
         => await (agentId is null ? db.AgentCommands : db.AgentCommands.Where(c => c.AgentId == agentId))
             .OrderByDescending(c => c.CreatedAt).Take(take).ToListAsync(ct);
+
+    public async Task<IReadOnlyList<AgentCommand>> ListByTypeAsync(Guid agentId, AgentCommandType type, string target, int take, CancellationToken ct)
+        => await db.AgentCommands.Where(c => c.AgentId == agentId && c.CommandType == type && c.Target == target)
+            .OrderByDescending(c => c.CreatedAt).Take(take).ToListAsync(ct);
 }
 
 internal sealed class DatabaseRepository(BimDbContext db) : IDatabaseRepository

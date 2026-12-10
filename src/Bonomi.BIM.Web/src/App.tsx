@@ -88,7 +88,8 @@ export default function App() {
         )}
         {page === 'Bancos' && (
           <DatabasesPage loadDatabases={api.listDatabases} loadBackups={api.listBackups} requestBackup={api.requestBackup}
-            canRunBackups={user.permissions.includes('backups.run')} realtime={realtime} />
+            canRunBackups={user.permissions.includes('backups.run')} realtime={realtime}
+            loadRestoreTests={api.listRestoreTests} requestRestoreTest={api.requestRestoreTest} />
         )}
         {page === 'Sincronização' && (
           <SyncPage loadGroups={api.listSyncGroups} loadOperations={api.listSyncOperations} pause={api.pauseSyncGroup}

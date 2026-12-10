@@ -21,7 +21,9 @@ public enum AgentCommandType
     DeleteDockerVolume,
     UpdateAgent,
     /// <summary>Confere que os bancos promovidos estão ONLINE e READ_WRITE (SDD §16.4).</summary>
-    ValidatePrimary
+    ValidatePrimary,
+    /// <summary>Restaura o último backup em banco isolado, roda CHECKDB e apaga (CT019, SDD §18.4).</summary>
+    RestoreTest
 }
 
 public static class AgentCommandTypeExtensions

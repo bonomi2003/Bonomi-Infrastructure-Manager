@@ -2,7 +2,7 @@ import type {
   Backup, Container, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
-  NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage,
+  NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest,
 } from './types';
 import { auditQuery } from '../lib/monitoring';
 
@@ -72,6 +72,9 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     requestBackup: (databaseId: string, type: 'Full' | 'Log', idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups`, { type },
         { 'Idempotency-Key': idempotencyKey }),
+    listRestoreTests: (databaseId: string) => request<RestoreTest[]>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/restore-tests?take=20`),
+    requestRestoreTest: (databaseId: string, idempotencyKey: string) =>
+      request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/restore-tests`, undefined, { 'Idempotency-Key': idempotencyKey }),
     listServers: async () => (await request<{ items: ServerSummary[] }>('GET', '/api/v1/servers?pageSize=200')).items,
     listSyncGroups: () => request<SyncGroup[]>('GET', '/api/v1/sync-groups'),
     listSyncOperations: (groupId: string) =>

@@ -139,6 +139,53 @@ public sealed class DatabaseService(
         return new(command.Id, command.Status.ToString(), command.CommandType.ToString(), "Operação encaminhada para execução.");
     }
 
+    public static readonly TimeSpan RestoreTestTtl = TimeSpan.FromMinutes(30);
+
+    /// <summary>CT019: restaura o último backup em banco isolado no mesmo servidor, roda CHECKDB e apaga (SDD §18.4).</summary>
+    public async Task<OperationAcceptedDto> RequestRestoreTestAsync(Guid databaseId, string? idempotencyKey, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var db = await databases.GetAsync(databaseId, ct) ?? throw new NotFoundException("Banco não encontrado.");
+        var server = await servers.GetAsync(db.ServerId, ct) ?? throw new NotFoundException("Servidor não encontrado.");
+        if (server.Agent is not { IsRevoked: false, CertificateThumbprint: not null } agent)
+            throw new ConflictException("O agente deste servidor não está apto a receber comandos.");
+        var key = string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.CreateVersion7(now).ToString() : idempotencyKey.Trim();
+        if (key.Length > 100) throw new DomainException("Idempotency-Key deve ter até 100 caracteres.");
+        if (await commands.FindByIdempotencyKeyAsync(agent.Id, key, ct) is { } existing)
+            return new(existing.Id, existing.Status.ToString(), existing.CommandType.ToString(), "Teste de restauração encaminhado.");
+
+        var command = AgentCommand.Create(agent.Id, AgentCommandType.RestoreTest, JsonSerializer.Serialize(new { database = db.Name, instance = db.InstanceName }),
+            key, Guid.CreateVersion7(now), now, RestoreTestTtl, requestedByName: actor.Name, target: $"database/{db.Name}");
+        await commands.AddAsync(command, ct);
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "database.restore-test", $"server/{server.Id}/database/{db.Name}",
+            "Requested", $"operation={command.Id}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.OperationChangedAsync(new OperationDto(command.Id, server.Id, command.CommandType.ToString(), command.Status.ToString(),
+            command.Target, command.RequestedByName, command.CreatedAt, null, null, null), ct);
+        return new(command.Id, command.Status.ToString(), command.CommandType.ToString(), "Teste de restauração encaminhado.");
+    }
+
+    public async Task<IReadOnlyList<RestoreTestDto>> ListRestoreTestsAsync(Guid databaseId, int take, CancellationToken ct)
+    {
+        var db = await databases.GetAsync(databaseId, ct) ?? throw new NotFoundException("Banco não encontrado.");
+        var server = await servers.GetAsync(db.ServerId, ct);
+        if (server?.Agent is not { } agent) return [];
+        var list = await commands.ListByTypeAsync(agent.Id, AgentCommandType.RestoreTest, $"database/{db.Name}", Math.Clamp(take, 1, 100), ct);
+        return list.Select(ToRestoreTest).ToList();
+    }
+
+    private sealed record RestoreTestResult(string? FullFile, int? LogsApplied, DateTimeOffset? RecoveryPoint, string? CheckDb, long? Rows, int? DurationMs);
+
+    private static RestoreTestDto ToRestoreTest(AgentCommand c)
+    {
+        RestoreTestResult? r = null;
+        if (c.Status == AgentCommandStatus.Succeeded && !string.IsNullOrEmpty(c.Result))
+            try { r = JsonSerializer.Deserialize<RestoreTestResult>(c.Result, new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
+            catch (JsonException) { /* resultado antigo ou truncado: mostra só o estado */ }
+        return new RestoreTestDto(c.Id, c.Status.ToString(), c.RequestedByName, c.CreatedAt, c.FinishedAt, r?.FullFile, r?.LogsApplied, r?.RecoveryPoint,
+            r?.CheckDb, r?.Rows, r?.DurationMs, c.ErrorMessage);
+    }
+
     private async Task<DatabaseDto> ToDtoAsync(SqlDatabase d, string serverName, CancellationToken ct)
     {
         var chain = BackupChainAnalyzer.Analyze(await databases.ListBackupsAsync(d.Id, ChainWindow, ct));

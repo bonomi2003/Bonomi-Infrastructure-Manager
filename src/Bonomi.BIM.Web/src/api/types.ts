@@ -489,3 +489,19 @@ export interface AuditFilter {
   before?: number;
   take?: number;
 }
+
+/** Teste de restauração em banco isolado (CT019, SDD §18.4). */
+export interface RestoreTest {
+  id: string;
+  status: 'Pending' | 'Dispatched' | 'Running' | 'Succeeded' | 'Failed' | 'Expired' | string;
+  requestedBy: string | null;
+  requestedAt: string;
+  finishedAt: string | null;
+  fullFile: string | null;
+  logsApplied: number | null;
+  recoveryPoint: string | null;
+  checkDb: string | null;
+  rows: number | null;
+  durationMs: number | null;
+  error: string | null;
+}

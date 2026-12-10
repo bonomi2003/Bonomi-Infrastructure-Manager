@@ -19,6 +19,10 @@ public sealed record LastBackups(DateTimeOffset? Full, DateTimeOffset? Log);
 public sealed partial class SqlBackupExecutor(string connectionString, string serverBackupDirectory, string? localBackupDirectory = null)
     : IBackupExecutor, Sync.IShippingSource
 {
+    /// <summary>Caminho do arquivo de backup visto pelo SQL Server.</summary>
+    public string ServerPathOf(string database, string fileName)
+        => $"{serverBackupDirectory.TrimEnd('/', '\\')}{_serverSeparator}{SafeName(database)}{_serverSeparator}{fileName}";
+
     public string LocalPathOf(BackupReport report) => Path.Combine(_local, SafeName(report.DatabaseName), report.FileName!);
 
     private readonly string _local = localBackupDirectory ?? serverBackupDirectory;
