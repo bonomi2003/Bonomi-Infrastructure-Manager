@@ -82,14 +82,26 @@ internal static class UserEndpoints
     public static void MapAuditEndpoints(this RouteGroupBuilder v1)
     {
         // Filtros (US006, SDD §17.5): ator, ação (prefixo), alvo (contém), período, paginação por sequência (before).
-        v1.MapGet("/audit", async ([AsParameters] AuditFilter f, BimDbContext db, CancellationToken ct) =>
+        v1.MapGet("/audit", async ([AsParameters] AuditFilter f, BimDbContext db, Bonomi.BIM.Application.Audit.AuditCheckpointService checkpoints, CancellationToken ct) =>
         {
-            // Verificação completa da cadeia: aceitável no MVP; evoluir para checkpoints assinados.
             var all = await db.AuditLogs.AsNoTracking().OrderBy(a => a.Sequence).ToListAsync(ct);
             var take = Math.Clamp(f.Take ?? 100, 1, 1000);
             var page = Filter(all, f).OrderByDescending(a => a.Sequence).Take(take + 1).ToList();
             var items = page.Take(take).Select(ToDto).ToList();
-            return Results.Ok(new AuditPage(items, AuditEntry.VerifyChain(all), page.Count > take ? items[^1].Sequence : null));
+            // SDD §26 (D37): verifica a partir do último checkpoint assinado; sem checkpoint, a cadeia toda.
+            return Results.Ok(new AuditPage(items, await checkpoints.QuickVerifyAsync(ct), page.Count > take ? items[^1].Sequence : null));
+        }).WithTags("Audit").RequireAuthorization(Permissions.AuditRead);
+
+        v1.MapGet("/audit/verify", async (Bonomi.BIM.Application.Audit.AuditCheckpointService svc, CancellationToken ct) => Results.Ok(await svc.VerifyAsync(ct)))
+            .WithTags("Audit").RequireAuthorization(Permissions.AuditRead);
+        v1.MapGet("/audit/checkpoints", async (Bonomi.BIM.Application.Audit.AuditCheckpointService svc, CancellationToken ct) => Results.Ok(await svc.ExportAsync(ct)))
+            .WithTags("Audit").RequireAuthorization(Permissions.AuditRead);
+        // Cria agora (o trabalho de fundo cria de hora em hora). Só assina o topo da cadeia: não muda registro nenhum.
+        v1.MapPost("/audit/checkpoints", async (Bonomi.BIM.Application.Audit.AuditCheckpointService svc, CancellationToken ct) =>
+        {
+            await svc.CreateIfDueAsync(ct);
+            var last = (await svc.ExportAsync(ct)).Items.LastOrDefault();
+            return last is null ? Results.Conflict(new { detail = "A auditoria ainda está vazia." }) : Results.Ok(last);
         }).WithTags("Audit").RequireAuthorization(Permissions.AuditRead);
 
         v1.MapGet("/audit/export", async ([AsParameters] AuditFilter f, BimDbContext db, CancellationToken ct) =>

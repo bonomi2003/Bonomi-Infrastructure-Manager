@@ -20,6 +20,8 @@ public interface IFailoverRepository
     Task<IReadOnlyList<FailoverExecution>> ListAsync(Guid? groupId, int take, CancellationToken ct);
     Task<IReadOnlyList<FailoverExecution>> ListByStatusAsync(FailoverExecutionStatus status, CancellationToken ct);
     Task<bool> HasActiveAsync(Guid groupId, CancellationToken ct);
+    Task AddRehearsalAsync(FailoverRehearsalRecord rehearsal, CancellationToken ct);
+    Task<IReadOnlyList<FailoverRehearsalRecord>> ListRehearsalsAsync(Guid? groupId, int take, CancellationToken ct);
 }
 
 /// <summary>
@@ -110,6 +112,42 @@ public sealed partial class FailoverService(
         var check = await CheckAsync(g, target, req.Planned, approval: null, fencing: null, now, ct);
         return check.ToDto(g.Generation, ignoreApprovalAndFencing: true);
     }
+
+    /// <summary>
+    /// Ensaio guiado (RF113, SDD §26, D32–D34): as mesmas verificações do pedido real, etapa por etapa, sem criar operação,
+    /// sem comando para agente e sem mudar o grupo. Fica auditado e no histórico de ensaios.
+    /// </summary>
+    public async Task<RehearsalDto> RehearseAsync(RehearsalRequest req, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var g = await GroupAsync(req.GroupId, ct);
+        var target = g.MemberFor(req.TargetServerId) ?? throw new DomainException("O alvo não é membro do grupo.");
+        var check = await CheckAsync(g, target, req.Planned, approval: null, fencing: null, now, ct);
+        var primary = g.Members.Single(m => m.Id == g.PrimaryMemberId);
+        var pastRto = (await failovers.ListAsync(g.Id, 50, ct))
+            .Where(o => o.Kind != FailoverKind.Rebuild && o.Status == FailoverExecutionStatus.Succeeded && o.ObservedRto is not null)
+            .OrderByDescending(o => o.FinishedAt).Select(o => (int)o.ObservedRto!.Value.TotalSeconds).ToList();
+        int? loss = check.RecoveryPoint is { } rp && check.PrimaryLastBackupAt is { } lb ? (int)Math.Max(0, (lb - rp).TotalSeconds) : null;
+        var plan = FailoverRehearsal.Plan(new RehearsalFacts(req.Planned, check.Reasons, await AgentOnlineAsync(primary.ServerId, now, ct),
+            target.ShippingPath, g.WriteEndpoint, target.SqlEndpoint, loss, pastRto));
+
+        var targetName = (await servers.GetAsync(target.ServerId, ct))?.Name ?? "";
+        var record = FailoverRehearsalRecord.Create(g.Id, target.ServerId, req.Planned, plan.Ready, actor.Name, now, "{}");
+        var dto = new RehearsalDto(record.Id, g.Id, g.Name, target.ServerId, targetName, req.Planned, plan.Ready,
+            plan.Steps.Select(st => new RehearsalStepDto(st.Type.ToString(), st.Status.ToString(), st.Title, st.Explanation)).ToList(),
+            plan.EstimatedRtoSeconds, plan.RtoBasis, plan.EstimatedLossSeconds, plan.Blockers, check.Quorum, actor.Name, now);
+        record = FailoverRehearsalRecord.Create(g.Id, target.ServerId, req.Planned, plan.Ready, actor.Name, now, JsonSerializer.Serialize(dto with { Id = record.Id }, Json));
+        await failovers.AddRehearsalAsync(record, ct);
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "failover.rehearsal", $"sync-group/{g.Id}", "Success",
+            $"{(req.Planned ? "troca planejada" : "failover")} para {target.ServerId}: {(plan.Ready ? "pronto" : "bloqueado (" + string.Join(",", plan.Blockers) + ")")}"
+            + $" rto_estimado={plan.EstimatedRtoSeconds}s", now), ct);
+        await servers.SaveChangesAsync(ct);
+        return JsonSerializer.Deserialize<RehearsalDto>(record.ResultJson, Json)!;
+    }
+
+    public async Task<IReadOnlyList<RehearsalDto>> ListRehearsalsAsync(Guid? groupId, CancellationToken ct)
+        => (await failovers.ListRehearsalsAsync(groupId, 20, ct)).OrderByDescending(r => r.At)
+            .Select(r => JsonSerializer.Deserialize<RehearsalDto>(r.ResultJson, Json)!).ToList();
 
     public async Task<FailoverDto> RequestFailoverAsync(CreateFailoverRequest req, Actor actor, CancellationToken ct)
     {

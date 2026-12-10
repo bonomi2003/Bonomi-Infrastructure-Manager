@@ -29,6 +29,8 @@ import {
   canApprove, canExecute, failoverKindLabel, failoverStatusLabel, failoverStatusTone, fencingMethodLabel, fencingMethods, stepLabel, stepStatusLabel,
 } from '../lib/failover';
 
+import { RehearsalDialog, type RehearsalApi } from '../components/RehearsalDialog';
+
 export interface FailoverApi {
   loadGroups: () => Promise<SyncGroup[]>;
   loadServers: () => Promise<ServerSummary[]>;
@@ -41,6 +43,8 @@ export interface FailoverApi {
   saveFailoverSettings: (groupId: string, body: FailoverSettings) => Promise<unknown>;
   getAutomaticFailover?: (groupId: string) => Promise<AutomaticFailover>;
   saveAutomaticFailover?: (groupId: string, body: AutomaticFailoverSettings) => Promise<AutomaticFailover>;
+  rehearseFailover?: RehearsalApi['rehearseFailover'];
+  listRehearsals?: RehearsalApi['listRehearsals'];
 }
 
 interface Props {
@@ -399,7 +403,7 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
   const [quorum, setQuorum] = useState<Quorum | null>(null);
   const [ops, setOps] = useState<Failover[]>([]);
   const [servers, setServers] = useState<ServerSummary[]>([]);
-  const [dialog, setDialog] = useState<'request' | 'settings' | 'automatic' | null>(null);
+  const [dialog, setDialog] = useState<'request' | 'settings' | 'automatic' | 'rehearsal' | null>(null);
   const [auto, setAuto] = useState<AutomaticFailover | null>(null);
   const [rebuild, setRebuild] = useState<SyncMember | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -447,6 +451,7 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
         )}
         <Box sx={{ flexGrow: 1 }} />
         {canManage && <Button onClick={() => setDialog('settings')}>Configurar</Button>}
+        {canRequest && api.rehearseFailover && <Button variant="outlined" onClick={() => setDialog('rehearsal')}>Ensaiar</Button>}
         {canRequest && <Button variant="contained" color="warning" onClick={() => setDialog('request')}>Novo failover</Button>}
       </Stack>
 
@@ -489,6 +494,9 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
       {dialog === 'automatic' && auto && (
         <AutomaticDialog group={group} auto={auto} api={api} onClose={() => setDialog(null)}
           onDone={(on) => done(on ? 'Failover automático ligado.' : 'Failover automático desligado.')} />
+      )}
+      {dialog === 'rehearsal' && api.rehearseFailover && api.listRehearsals && (
+        <RehearsalDialog group={group} api={{ rehearseFailover: api.rehearseFailover, listRehearsals: api.listRehearsals }} onClose={() => setDialog(null)} />
       )}
       {rebuild && (
         <RebuildDialog member={rebuild} group={group} api={api} onClose={() => setRebuild(null)}

@@ -118,6 +118,27 @@ public sealed class FailoverApiTests : IClassFixture<KestrelBimFactory>, IDispos
         Assert.False(Assert.Single(await lab.P.GetSyncAssignmentsAsync(default)).Automatic);
     }
 
+    [Fact, Trait("Req", "RF113")]
+    public async Task Rehearsal_over_the_api_lists_steps_changes_nothing_and_needs_failover_request()
+    {
+        using var lab = await LabAsync("R");
+        var admin = await _f.RestClientAsync();
+
+        var resp = await admin.PostAsJsonAsync("api/v1/failovers/rehearsals", new RehearsalRequest(lab.Group.Id, lab.Secondary, false));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var r = (await resp.Content.ReadFromJsonAsync<RehearsalDto>())!;
+        Assert.Equal(7, r.Steps.Count);
+        Assert.Equal($"FO-SR", r.TargetServerName);
+        Assert.Contains(r.Steps, s => s.Type == "FencePrimary" && s.Status == "Warning");
+        Assert.Empty(await admin.GetFromJsonAsync<List<FailoverDto>>($"api/v1/failovers?groupId={lab.Group.Id}") ?? []);
+        var list = (await admin.GetFromJsonAsync<List<RehearsalDto>>($"api/v1/failovers/rehearsals?groupId={lab.Group.Id}"))!;
+        Assert.Equal(r.Id, Assert.Single(list).Id);
+
+        var viewer = await UserAsync($"viewer-r-{Guid.NewGuid():N}@bim.test", "Viewer");
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("api/v1/failovers/rehearsals", new RehearsalRequest(lab.Group.Id, lab.Secondary))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsJsonAsync("api/v1/failovers/rehearsals", new RehearsalRequest(Guid.NewGuid(), lab.Secondary))).StatusCode);
+    }
+
     [Fact, Trait("Req", "CT014")]
     public async Task Request_without_quorum_returns_409_with_the_reasons()
     {

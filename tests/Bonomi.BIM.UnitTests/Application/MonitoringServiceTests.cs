@@ -1,3 +1,4 @@
+using Bonomi.BIM.Application.Retention;
 using Bonomi.BIM.Application.Abstractions;
 using Bonomi.BIM.Application.Databases;
 using Bonomi.BIM.Application.Monitoring;
@@ -113,6 +114,21 @@ public class ApplicationServiceTests
         await TickAsync();
         _clock.UtcNow = Now.AddDays(8);
         Assert.Equal(2, await _sut.PurgeAsync(default));
+    }
+
+    [Fact, Trait("Req", "RF124")]
+    public async Task Retention_is_configurable()
+    {
+        var sut = new ApplicationService(_repo, _audit, _clock, retention: new RetentionOptions { HealthCheckDays = 30 });
+        var app = await sut.CreateAsync(Fiado(), Ops, default);
+        await sut.RunDueChecksAsync(_probe, _lastRun, default);
+        _clock.UtcNow = Now.AddDays(20);
+
+        Assert.Equal(0, await sut.PurgeAsync(default));
+        Assert.Equal(2, (await sut.ListChecksAsync(app.Id, null, 100, default)).Count);
+        Assert.Equal(30, sut.Settings.HealthCheckRetentionDays);
+        _clock.UtcNow = Now.AddDays(31);
+        Assert.Equal(2, await sut.PurgeAsync(default));
     }
 }
 

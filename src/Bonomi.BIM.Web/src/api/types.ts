@@ -640,3 +640,19 @@ export interface CreateServer {
 }
 export interface RegisterServerResult { server: ServerDetail; enrollmentToken: string; enrollmentTokenExpiresAt: string }
 export interface MetricSample { cpuPercent: number; memoryPercent: number; diskPercent: number; collectedAt: string }
+
+/** Ensaio guiado de failover (RF113, SDD §26). */
+export interface RehearsalStep { type: string; status: 'Ok' | 'Warning' | 'Blocked' | string; title: string; explanation: string }
+export interface Rehearsal {
+  id: string; groupId: string; groupName: string; targetServerId: string; targetServerName: string; planned: boolean; ready: boolean;
+  steps: RehearsalStep[]; estimatedRtoSeconds: number; rtoBasis: string; estimatedLossSeconds: number | null; blockers: string[];
+  quorum: Quorum; requestedBy: string; at: string;
+}
+
+/** Checkpoint assinado da auditoria (SDD §26, D36–D37). */
+export interface AuditCheckpoint { sequence: number; entryHash: string; entryAt: string; createdAt: string; keyId: string; signature: string; payload: string }
+export interface AuditVerification {
+  chainValid: boolean; checkpointsValid: boolean; entries: number; checkpoints: number; lastCheckpoint: AuditCheckpoint | null;
+  keyId: string; problem: string | null; checkedAt: string;
+}
+export interface ApplicationSettings { healthCheckRetentionDays: number }

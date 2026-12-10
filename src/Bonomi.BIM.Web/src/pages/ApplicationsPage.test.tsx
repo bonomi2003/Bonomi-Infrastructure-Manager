@@ -38,6 +38,7 @@ function renderPage({ apps = [app()], canManage = true } = {}) {
     listChecks: vi.fn((_id: string) => Promise.resolve([])),
     scheduleMaintenance: vi.fn((_id: string, _s: string, _e: string, _r: string) => Promise.resolve(app())),
     endMaintenance: vi.fn((_id: string, _w: string) => Promise.resolve(app())),
+    getApplicationSettings: vi.fn(() => Promise.resolve({ healthCheckRetentionDays: 30 })),
   };
   render(
     <ThemeProvider theme={buildTheme('dark')}>
@@ -48,6 +49,11 @@ function renderPage({ apps = [app()], canManage = true } = {}) {
 }
 
 describe('ApplicationsPage', () => {
+  it('mostra a retenção dos health checks em uso (SDD §26, D35)', async () => {
+    renderPage();
+    expect(await screen.findByText(/Resultados brutos guardados por 30 dias/)).toBeInTheDocument();
+  });
+
   it('mostra estado, disponibilidade, erro do endpoint e validade do certificado (RF117–RF121)', async () => {
     renderPage();
     const card = await screen.findByTestId('application');

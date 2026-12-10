@@ -53,6 +53,9 @@ public class RetentionServiceTests
         Assert.Throws<ArgumentException>(() => new RetentionOptions { DetailedMetricsDays = 29 }.Validate());
         Assert.Throws<ArgumentException>(() => new RetentionOptions { ConsolidatedMetricsDays = 364 }.Validate());
         Assert.Throws<ArgumentException>(() => new RetentionOptions { OperationsDays = 0 }.Validate());
+        Assert.Throws<ArgumentException>(() => new RetentionOptions { HealthCheckDays = 0 }.Validate());
+        Assert.Throws<ArgumentException>(() => new RetentionOptions { HealthCheckDays = 91 }.Validate());
+        Assert.Equal(7, new RetentionOptions().HealthCheckDays);
         new RetentionOptions().Validate();
     }
 
