@@ -235,6 +235,33 @@ export interface Failover {
   observedRtoSeconds: number | null;
   nextStep: string | null;
   steps: FailoverStep[];
+  isAutomatic?: boolean;
+}
+
+/** Failover automático por grupo (SDD §22). */
+export interface AutomaticFailover {
+  groupId: string;
+  enabled: boolean;
+  detectionSeconds: number;
+  maxDataLossSeconds: number;
+  cooldownMinutes: number;
+  preferredTargetServerId: string | null;
+  enabledBy: string | null;
+  enabledAt: string | null;
+  state: 'Disabled' | 'Monitoring' | 'Suspect' | 'Blocked' | 'Triggered' | string;
+  reasons: string[];
+  secondsRemaining: number | null;
+  suspectedSince: string | null;
+  targetServerName: string | null;
+  primarySelfFenced: boolean;
+}
+
+export interface AutomaticFailoverSettings {
+  enabled: boolean;
+  detectionSeconds: number;
+  maxDataLossSeconds: number;
+  cooldownMinutes: number;
+  preferredTargetServerId: string | null;
 }
 
 export interface CreateFailover {

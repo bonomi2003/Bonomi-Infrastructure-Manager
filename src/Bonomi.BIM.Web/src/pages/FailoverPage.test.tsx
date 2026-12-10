@@ -5,7 +5,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { act } from 'react';
 import { FailoverPage, type FailoverApi } from './FailoverPage';
 import { buildTheme } from '../theme';
-import type { Failover, FailoverValidation, Quorum, ServerSummary, SyncGroup } from '../api/types';
+import type { AutomaticFailover, Failover, FailoverValidation, Quorum, ServerSummary, SyncGroup } from '../api/types';
 import { createFakeRealtime } from '../api/realtime';
 
 const group = (extra: Partial<SyncGroup> = {}): SyncGroup => ({
@@ -47,12 +47,18 @@ const op = (extra: Partial<Failover> = {}): Failover => ({
   ...extra,
 });
 
+const automatic = (extra: Partial<AutomaticFailover> = {}): AutomaticFailover => ({
+  groupId: 'g1', enabled: false, detectionSeconds: 90, maxDataLossSeconds: 300, cooldownMinutes: 60, preferredTargetServerId: null,
+  enabledBy: null, enabledAt: null, state: 'Disabled', reasons: [], secondsRemaining: null, suspectedSince: null, targetServerName: null,
+  primarySelfFenced: false, ...extra,
+});
+
 const servers: ServerSummary[] = [
   { id: 's1', name: 'SQL-01', status: 'Online' }, { id: 's2', name: 'SQL-02', status: 'Online' }, { id: 'w1', name: 'WITNESS-01', status: 'Online' },
 ];
 
 function renderPage({ groups = [group()], ops = [] as Failover[], user = 'dba@lab.local', canRequest = true, canApprove = true, canManage = true,
-  valid = validation() } = {}) {
+  valid = validation(), auto = automatic() } = {}) {
   const realtime = createFakeRealtime();
   let current = ops;
   const api: FailoverApi = {
@@ -65,6 +71,8 @@ function renderPage({ groups = [group()], ops = [] as Failover[], user = 'dba@la
     requestRebuild: vi.fn((_g: string, _s: string, _p: string) => Promise.resolve(op({ kind: 'Rebuild' }))),
     failoverAction: vi.fn((_id: string, _a: 'approve' | 'execute' | 'resume' | 'cancel') => Promise.resolve(op())),
     saveFailoverSettings: vi.fn((_g: string, _b) => Promise.resolve(group())),
+    getAutomaticFailover: vi.fn((_g: string) => Promise.resolve(auto)),
+    saveAutomaticFailover: vi.fn((_g: string, b) => Promise.resolve(automatic({ ...b, enabled: b.enabled, state: b.enabled ? 'Monitoring' : 'Disabled' }))),
   };
   const setOps = (o: Failover[]) => { current = o; };
   render(
@@ -203,5 +211,56 @@ describe('FailoverPage', () => {
     act(() => realtime.emit('failoverChanged', 'f1'));
     expect(await screen.findByText('Executando')).toBeInTheDocument();
     await waitFor(() => expect((api.listFailovers as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before));
+  });
+
+  describe('failover automático (SDD §22)', () => {
+    it('mostra que está desligado', async () => {
+      renderPage();
+      expect(await screen.findByTestId('automatic-state')).toHaveTextContent('Desligado');
+    });
+
+    it('mostra a suspeita com a contagem regressiva e o alvo', async () => {
+      renderPage({ auto: automatic({ enabled: true, state: 'Suspect', secondsRemaining: 42, targetServerName: 'SQL-02', enabledBy: 'aprovador@lab.local' }) });
+      const card = await screen.findByTestId('automatic-card');
+      expect(within(card).getByTestId('automatic-state')).toHaveTextContent('Suspeita de queda');
+      expect(card).toHaveTextContent('42 s');
+      expect(card).toHaveTextContent('SQL-02');
+      expect(card).toHaveTextContent('aprovador@lab.local');
+    });
+
+    it('mostra por que está bloqueado', async () => {
+      renderPage({ auto: automatic({ enabled: true, state: 'Blocked', reasons: ['o automático exige ao menos uma testemunha'] }) });
+      const card = await screen.findByTestId('automatic-card');
+      expect(within(card).getByTestId('automatic-state')).toHaveTextContent('Bloqueado');
+      expect(card).toHaveTextContent('o automático exige ao menos uma testemunha');
+    });
+
+    it('liga com a política escolhida (sync.manage + failover.approve)', async () => {
+      const { api } = renderPage();
+      await userEvent.click(await screen.findByRole('button', { name: /política automática/i }));
+      await userEvent.click(screen.getByRole('checkbox', { name: /ligar failover automático/i }));
+      const detection = screen.getByLabelText(/tempo de detecção/i);
+      await userEvent.clear(detection);
+      await userEvent.type(detection, '120');
+      await userEvent.selectOptions(screen.getByLabelText(/alvo preferido/i), 's2');
+      await userEvent.click(screen.getByRole('button', { name: /^salvar$/i }));
+      expect(api.saveAutomaticFailover).toHaveBeenCalledWith('g1', {
+        enabled: true, detectionSeconds: 120, maxDataLossSeconds: 300, cooldownMinutes: 60, preferredTargetServerId: 's2',
+      });
+      expect(await screen.findByText(/failover automático ligado/i)).toBeInTheDocument();
+    });
+
+    it('sem failover.approve não muda a política', async () => {
+      renderPage({ canApprove: false });
+      await screen.findByTestId('automatic-card');
+      expect(screen.queryByRole('button', { name: /política automática/i })).not.toBeInTheDocument();
+    });
+
+    it('marca a operação disparada sozinha', async () => {
+      renderPage({ ops: [op({ id: 'fa', isAutomatic: true, status: 'Running', requestedBy: 'bim/automatico', fencingMethod: 'LeaseSelfFence', fencingEvidence: null })] });
+      const card = await screen.findByTestId('failover-fa');
+      expect(within(card).getByText('Automático')).toBeInTheDocument();
+      expect(card).toHaveTextContent('Auto-isolamento do primário');
+    });
   });
 });
