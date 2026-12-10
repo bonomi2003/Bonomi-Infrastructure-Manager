@@ -166,3 +166,82 @@ internal sealed class FailoverRepository(BimDbContext db) : Bonomi.BIM.Applicati
            || await db.FailoverOperations.AnyAsync(o => o.ReplicationGroupId == groupId
                && (o.Status == FailoverExecutionStatus.AwaitingApproval || o.Status == FailoverExecutionStatus.Running || o.Status == FailoverExecutionStatus.Blocked), ct);
 }
+
+internal sealed class ApplicationRepository(BimDbContext db) : Bonomi.BIM.Application.Monitoring.IApplicationRepository
+{
+    public async Task AddAsync(Bonomi.BIM.Domain.Applications.MonitoredApplication app, CancellationToken ct) => await db.Applications.AddAsync(app, ct);
+    public Task<Bonomi.BIM.Domain.Applications.MonitoredApplication?> GetAsync(Guid id, CancellationToken ct) => db.Applications.FirstOrDefaultAsync(a => a.Id == id, ct);
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Applications.MonitoredApplication>> ListAsync(CancellationToken ct) => await db.Applications.ToListAsync(ct);
+    public void Remove(Bonomi.BIM.Domain.Applications.MonitoredApplication app) => db.Applications.Remove(app);
+
+    public async Task AddResultAsync(Bonomi.BIM.Application.Monitoring.StoredHealthCheck r, CancellationToken ct)
+        => await db.HealthChecks.AddAsync(new HealthCheckRow
+        {
+            Id = r.Id, ApplicationId = r.ApplicationId, EndpointId = r.EndpointId, At = r.Result.At, Up = r.Result.Up, StatusCode = r.Result.StatusCode,
+            DurationMs = r.Result.DurationMs, Error = r.Result.Error is { Length: > 1000 } e ? e[..1000] : r.Result.Error,
+            CertificateExpiresAt = r.Result.CertificateExpiresAt,
+        }, ct);
+
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Applications.HealthCheckResult>> ListResultsAsync(Guid endpointId, DateTimeOffset since, int take, CancellationToken ct)
+    {
+        var rows = await db.HealthChecks.AsNoTracking().Where(h => h.EndpointId == endpointId && h.At >= since)
+            .OrderByDescending(h => h.At).Take(take).ToListAsync(ct);
+        return rows.OrderBy(h => h.At).Select(h => h.ToResult()).ToList();
+    }
+
+    public async Task<int> DeleteResultsBeforeAsync(DateTimeOffset before, CancellationToken ct)
+    {
+        if (db.Database.IsRelational()) return await db.HealthChecks.Where(h => h.At < before).ExecuteDeleteAsync(ct);
+        var old = await db.HealthChecks.Where(h => h.At < before).ToListAsync(ct);
+        db.HealthChecks.RemoveRange(old);
+        await db.SaveChangesAsync(ct);
+        return old.Count;
+    }
+
+    public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
+}
+
+internal sealed class AlertRepository(BimDbContext db) : Bonomi.BIM.Application.Monitoring.IAlertRepository
+{
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.AlertRule>> ListRulesAsync(CancellationToken ct) => await db.AlertRules.ToListAsync(ct);
+    public async Task AddRuleAsync(Bonomi.BIM.Domain.Alerts.AlertRule rule, CancellationToken ct) => await db.AlertRules.AddAsync(rule, ct);
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.AlertState>> ListStatesAsync(CancellationToken ct) => await db.AlertStates.ToListAsync(ct);
+    public async Task AddStateAsync(Bonomi.BIM.Domain.Alerts.AlertState state, CancellationToken ct) => await db.AlertStates.AddAsync(state, ct);
+
+    public async Task<Bonomi.BIM.Domain.Alerts.Incident?> GetOpenIncidentAsync(string rootResource, CancellationToken ct)
+        => db.ChangeTracker.Entries<Bonomi.BIM.Domain.Alerts.Incident>().Select(e => e.Entity).FirstOrDefault(i => i.IsOpen && i.RootResource == rootResource)
+           ?? await db.Incidents.FirstOrDefaultAsync(i => i.RootResource == rootResource && i.Status != Bonomi.BIM.Domain.Alerts.IncidentStatus.Resolved, ct);
+
+    public Task<Bonomi.BIM.Domain.Alerts.Incident?> GetIncidentAsync(Guid id, CancellationToken ct) => db.Incidents.FirstOrDefaultAsync(i => i.Id == id, ct);
+
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.Incident>> ListIncidentsAsync(bool? open, DateTimeOffset? since, int take, CancellationToken ct)
+    {
+        var q = db.Incidents.AsQueryable();
+        if (open == true) q = q.Where(i => i.Status != Bonomi.BIM.Domain.Alerts.IncidentStatus.Resolved);
+        if (open == false) q = q.Where(i => i.Status == Bonomi.BIM.Domain.Alerts.IncidentStatus.Resolved);
+        if (since is { } s) q = q.Where(i => i.OpenedAt >= s);
+        return await q.OrderByDescending(i => i.OpenedAt).Take(take).ToListAsync(ct);
+    }
+
+    public async Task AddIncidentAsync(Bonomi.BIM.Domain.Alerts.Incident incident, CancellationToken ct)
+    {
+        var tracked = db.ChangeTracker.Entries<Bonomi.BIM.Domain.Alerts.Incident>().Select(e => e.Entity.Number).DefaultIfEmpty(0).Max();
+        var stored = await db.Incidents.Select(i => (long?)i.Number).MaxAsync(ct) ?? 0;
+        incident.AssignNumber(Math.Max(tracked, stored) + 1);
+        await db.Incidents.AddAsync(incident, ct);
+    }
+
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.NotificationChannel>> ListChannelsAsync(CancellationToken ct) => await db.NotificationChannels.ToListAsync(ct);
+    public async Task AddChannelAsync(Bonomi.BIM.Domain.Alerts.NotificationChannel channel, CancellationToken ct) => await db.NotificationChannels.AddAsync(channel, ct);
+    public async Task AddDeliveryAsync(Bonomi.BIM.Domain.Alerts.NotificationDelivery delivery, CancellationToken ct) => await db.NotificationDeliveries.AddAsync(delivery, ct);
+
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.NotificationDelivery>> ListDueDeliveriesAsync(DateTimeOffset now, int take, CancellationToken ct)
+        => await db.NotificationDeliveries.Where(d => d.Status == Bonomi.BIM.Domain.Alerts.DeliveryStatus.Pending && d.NextAttemptAt <= now)
+            .OrderBy(d => d.CreatedAt).Take(take).ToListAsync(ct);
+
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.NotificationDelivery>> ListDeliveriesAsync(int take, CancellationToken ct)
+        => await db.NotificationDeliveries.AsNoTracking().OrderByDescending(d => d.CreatedAt).Take(take).ToListAsync(ct);
+
+    public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
+}
+

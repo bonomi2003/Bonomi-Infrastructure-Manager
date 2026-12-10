@@ -45,9 +45,24 @@ public sealed class HealthEndpoint
 }
 
 /// <summary>Janela de manutenção programada (RF123): health checks continuam, alertas não.</summary>
-public sealed record MaintenanceWindow(Guid Id, DateTimeOffset StartsAt, DateTimeOffset EndsAt, string Reason, string CreatedBy)
+public sealed class MaintenanceWindow
 {
+    private MaintenanceWindow() { }
+
+    public MaintenanceWindow(Guid id, DateTimeOffset startsAt, DateTimeOffset endsAt, string reason, string createdBy)
+    {
+        Id = id; StartsAt = startsAt; EndsAt = endsAt; Reason = reason; CreatedBy = createdBy;
+    }
+
+    public Guid Id { get; private set; }
+    public DateTimeOffset StartsAt { get; private set; }
+    public DateTimeOffset EndsAt { get; private set; }
+    public string Reason { get; private set; } = "";
+    public string CreatedBy { get; private set; } = "";
+
     public bool Covers(DateTimeOffset at) => at >= StartsAt && at < EndsAt;
+
+    internal void EndAt(DateTimeOffset now) => EndsAt = StartsAt > now ? StartsAt : now;
 }
 
 /// <summary>Aplicação ou serviço monitorado (RF115).</summary>
@@ -121,10 +136,8 @@ public sealed class MonitoredApplication
 
     public void EndMaintenance(Guid windowId, DateTimeOffset now)
     {
-        var i = _maintenance.FindIndex(m => m.Id == windowId);
-        if (i < 0) throw new DomainException("Janela de manutenção não encontrada.");
-        var w = _maintenance[i];
-        _maintenance[i] = w with { EndsAt = w.StartsAt > now ? w.StartsAt : now };
+        var w = _maintenance.FirstOrDefault(m => m.Id == windowId) ?? throw new DomainException("Janela de manutenção não encontrada.");
+        w.EndAt(now);
         UpdatedAt = now;
     }
 

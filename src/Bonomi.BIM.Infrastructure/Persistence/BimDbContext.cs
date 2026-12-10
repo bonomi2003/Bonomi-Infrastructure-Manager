@@ -1,4 +1,8 @@
+using System.Text.Json;
 using Bonomi.BIM.Domain.Agents;
+using Bonomi.BIM.Domain.Alerts;
+using Bonomi.BIM.Domain.Applications;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Bonomi.BIM.Domain.Audit;
 using Bonomi.BIM.Domain.Databases;
 using Bonomi.BIM.Domain.Docker;
@@ -27,6 +31,13 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<ReplicationOperation> ReplicationOperations => Set<ReplicationOperation>();
     public DbSet<FailoverExecution> FailoverOperations => Set<FailoverExecution>();
     public DbSet<QuorumVoteRecord> QuorumVotes => Set<QuorumVoteRecord>();
+    public DbSet<MonitoredApplication> Applications => Set<MonitoredApplication>();
+    public DbSet<HealthCheckRow> HealthChecks => Set<HealthCheckRow>();
+    public DbSet<AlertRule> AlertRules => Set<AlertRule>();
+    public DbSet<AlertState> AlertStates => Set<AlertState>();
+    public DbSet<Incident> Incidents => Set<Incident>();
+    public DbSet<NotificationChannel> NotificationChannels => Set<NotificationChannel>();
+    public DbSet<NotificationDelivery> NotificationDeliveries => Set<NotificationDelivery>();
 
     /// <summary>Chave do lock consultivo que serializa a cauda da cadeia de auditoria no PostgreSQL.</summary>
     public const long AuditChainLockKey = 0x42494D_0001;
@@ -258,6 +269,143 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.HasIndex(x => x.Status);
         });
 
+        b.Entity<MonitoredApplication>(e =>
+        {
+            e.ToTable("applications");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120);
+            e.Property(x => x.Description).HasMaxLength(1000);
+            e.Property(x => x.Dependencies);
+            e.OwnsMany(x => x.Endpoints, ep =>
+            {
+                ep.ToTable("application_endpoints");
+                ep.WithOwner().HasForeignKey("ApplicationId");
+                ep.HasKey(x => x.Id);
+                ep.Property(x => x.Id).ValueGeneratedNever();
+                ep.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
+                ep.Property(x => x.Url).HasMaxLength(2000);
+                ep.Property(x => x.AuthHeader).HasMaxLength(2000);
+                ep.Ignore(x => x.Settings);
+            });
+            e.Navigation(x => x.Endpoints).HasField("_endpoints").UsePropertyAccessMode(PropertyAccessMode.Field);
+            e.OwnsMany(x => x.Maintenance, m =>
+            {
+                m.ToTable("maintenance_windows");
+                m.WithOwner().HasForeignKey("ApplicationId");
+                m.HasKey(x => x.Id);
+                m.Property(x => x.Id).ValueGeneratedNever();
+                m.Property(x => x.Reason).HasMaxLength(500);
+                m.Property(x => x.CreatedBy).HasMaxLength(200);
+            });
+            e.Navigation(x => x.Maintenance).HasField("_maintenance").UsePropertyAccessMode(PropertyAccessMode.Field);
+        });
+
+        b.Entity<HealthCheckRow>(e =>
+        {
+            e.ToTable("health_check_results");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Error).HasMaxLength(1000);
+            e.HasIndex(x => new { x.EndpointId, x.At });
+            e.HasIndex(x => x.At);
+        });
+
+        b.Entity<AlertRule>(e =>
+        {
+            e.ToTable("alert_rules");
+            e.HasKey(x => x.Key);
+            e.Property(x => x.Key).HasMaxLength(60);
+            e.Property(x => x.Name).HasMaxLength(200);
+        });
+
+        b.Entity<AlertState>(e =>
+        {
+            e.ToTable("alert_states");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RuleKey).HasMaxLength(60);
+            e.Property(x => x.Resource).HasMaxLength(300);
+            e.Property(x => x.RootResource).HasMaxLength(200);
+            e.Property(x => x.RootName).HasMaxLength(200);
+            e.Property(x => x.Message).HasMaxLength(1000);
+            e.Property(x => x.Level).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Samples);
+            e.Ignore(x => x.Key);
+            e.HasIndex(x => new { x.RuleKey, x.Resource }).IsUnique();
+        });
+
+        b.Entity<Incident>(e =>
+        {
+            e.ToTable("incidents");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.Number).IsUnique();
+            e.Property(x => x.RootResource).HasMaxLength(200);
+            e.Property(x => x.RootName).HasMaxLength(200);
+            e.Property(x => x.Title).HasMaxLength(1200);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Severity).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Assignee).HasMaxLength(200);
+            e.Property(x => x.RootCause).HasMaxLength(4000);
+            e.Ignore(x => x.IsOpen);
+            e.Ignore(x => x.TimeToAcknowledge);
+            e.Ignore(x => x.TimeToResolve);
+            e.HasIndex(x => new { x.RootResource, x.Status });
+            e.HasIndex(x => x.OpenedAt);
+            e.OwnsMany(x => x.Alerts, a =>
+            {
+                a.ToTable("incident_alerts");
+                a.WithOwner().HasForeignKey("IncidentId");
+                a.Property<int>("Id").ValueGeneratedOnAdd();
+                a.HasKey("Id");
+                a.Property(x => x.RuleKey).HasMaxLength(60);
+                a.Property(x => x.Resource).HasMaxLength(300);
+                a.Property(x => x.Message).HasMaxLength(1000);
+                a.Property(x => x.Level).HasConversion<string>().HasMaxLength(20);
+                a.Property(x => x.PeakLevel).HasConversion<string>().HasMaxLength(20);
+                a.Ignore(x => x.Active);
+            });
+            e.Navigation(x => x.Alerts).HasField("_alerts").UsePropertyAccessMode(PropertyAccessMode.Field);
+            e.OwnsMany(x => x.Timeline, t =>
+            {
+                t.ToTable("incident_events");
+                t.WithOwner().HasForeignKey("IncidentId");
+                t.Property<int>("Id").ValueGeneratedOnAdd();
+                t.HasKey("Id");
+                t.Property(x => x.Kind).HasMaxLength(30);
+                t.Property(x => x.Actor).HasMaxLength(200);
+                t.Property(x => x.Text).HasMaxLength(4000);
+            });
+            e.Navigation(x => x.Timeline).HasField("_timeline").UsePropertyAccessMode(PropertyAccessMode.Field);
+        });
+
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        b.Entity<NotificationChannel>(e =>
+        {
+            e.ToTable("notification_channels");
+            e.HasKey(x => x.Kind);
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Settings).HasConversion(
+                v => JsonSerializer.Serialize(v, json),
+                v => JsonSerializer.Deserialize<Dictionary<string, string>>(v, json) ?? new Dictionary<string, string>(),
+                new ValueComparer<Dictionary<string, string>>(
+                    (a, c) => JsonSerializer.Serialize(a, json) == JsonSerializer.Serialize(c, json),
+                    v => JsonSerializer.Serialize(v, json).GetHashCode(),
+                    v => new Dictionary<string, string>(v)));
+            e.Property(x => x.ProtectedSecret).HasMaxLength(4000);
+            e.Property(x => x.LastError).HasMaxLength(1000);
+        });
+
+        b.Entity<NotificationDelivery>(e =>
+        {
+            e.ToTable("notification_deliveries");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Channel).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Event).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Subject).HasMaxLength(1500);
+            e.Property(x => x.LastError).HasMaxLength(1000);
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt });
+            e.HasIndex(x => x.CreatedAt);
+        });
+
         b.Entity<QuorumVoteRecord>(e =>
         {
             e.ToTable("quorum_votes");
@@ -279,4 +427,20 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.Hash).HasMaxLength(64);
         });
     }
+}
+
+/// <summary>Linha de health_check_results (o domínio usa <see cref="HealthCheckResult"/>).</summary>
+public sealed class HealthCheckRow
+{
+    public Guid Id { get; set; }
+    public Guid ApplicationId { get; set; }
+    public Guid EndpointId { get; set; }
+    public DateTimeOffset At { get; set; }
+    public bool Up { get; set; }
+    public int? StatusCode { get; set; }
+    public int DurationMs { get; set; }
+    public string? Error { get; set; }
+    public DateTimeOffset? CertificateExpiresAt { get; set; }
+
+    public HealthCheckResult ToResult() => new(At, Up, StatusCode, DurationMs, Error, CertificateExpiresAt);
 }
