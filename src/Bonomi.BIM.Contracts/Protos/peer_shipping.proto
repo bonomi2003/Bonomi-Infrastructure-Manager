@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+option csharp_namespace = "Bonomi.BIM.Contracts.Grpc.Peer";
+
+package bonomi.bim.peer.v1;
+
+// Envio direto de backups entre agentes (SDD §23). mTLS nos dois sentidos; o receptor só aceita o agente do primário
+// da geração atual, fixado pelo BIM na atribuição.
+service PeerShipping {
+  rpc Has (PeerHasRequest) returns (PeerHasReply);
+  rpc Ship (stream PeerShipChunk) returns (PeerShipReply);
+}
+
+message PeerHasRequest {
+  string group_id = 1;
+  int64 generation = 2;
+  string database = 3;
+  string file_name = 4;
+  string sha256 = 5;
+}
+
+message PeerHasReply {
+  bool exists = 1;
+}
+
+// A primeira mensagem traz o cabeçalho; as seguintes, os blocos do arquivo.
+message PeerShipChunk {
+  oneof part {
+    PeerShipHeaderMessage header = 1;
+    bytes data = 2;
+  }
+}
+
+message PeerShipHeaderMessage {
+  string group_id = 1;
+  int64 generation = 2;
+  string manifest_json = 3;
+}
+
+message PeerShipReply {
+  bool ok = 1;
+  string error = 2;
+}

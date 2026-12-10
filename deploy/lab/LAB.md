@@ -133,3 +133,27 @@ com o laboratório no ar e o primário no SQL-01 (leva cerca de 25 min por causa
 docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
   -v ./deploy/lab:/suite:ro bootstrap python -u /suite/auto_failover_e2e.py
 ```
+
+## Envio direto entre agentes (sprint 13, SDD §23)
+
+Os agentes do SQL-01 e do SQL-02 abrem um recebedor mTLS na porta 8444 (`Agent__Peer__Port`). Com o endereço do
+agente configurado, o primário entrega os backups direto ao agente do secundário, sem pasta compartilhada.
+
+Pela tela:
+1. **Failover → Configurar**: preencha "Endereço do agente" de cada membro (`agent01:8444` e `agent02:8444`).
+2. **Sincronização → Editar** o grupo: em "Forma de envio para SQL-02" escolha **Direto entre agentes (mTLS)** com
+   `agent02:8444`. A coluna Secundário passa a mostrar `direto: agent02:8444`.
+3. A troca planejada e a reconstrução não pedem mais pasta: o antigo primário volta como réplica pelo recebedor dele.
+
+Roteiro automático (precisa do grupo LAB saudável com o SQL-01 primário):
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v ./deploy/lab:/suite:ro bootstrap python -u /suite/direct_shipping_e2e.py
+```
+
+Resultado na nuvem (2026-12-10): réplica restaurando pelo envio direto em 40 s, troca planejada para o SQL-02 com
+RPO 0 e RTO 38 s, volta para o SQL-01 com RPO 0 e RTO 39 s.
+
+Agentes com certificado emitido antes do sprint 13 renovam sozinhos no primeiro ciclo (o certificado novo vale também
+como servidor) e só então aceitam conexões no recebedor.

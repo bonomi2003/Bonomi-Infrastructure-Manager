@@ -167,6 +167,22 @@ message SyncAssignmentMessage {
   bool automatic = 10;
   bool fence_requested = 11;
   repeated string peer_endpoints = 12;
+  repeated ShippingTargetMessage targets = 13;
+  repeated PeerSenderMessage allowed_senders = 14;
+}
+
+// Envio direto entre agentes (SDD §23): destino do primário e remetente aceito pelo secundário, com thumbprint fixado.
+message ShippingTargetMessage {
+  string server_id = 1;
+  string shipping_path = 2;
+  string agent_endpoint = 3;
+  string peer_agent_id = 4;
+  string peer_thumbprint = 5;
+}
+
+message PeerSenderMessage {
+  string agent_id = 1;
+  string thumbprint = 2;
 }
 
 message SyncAssignmentsResponse {
