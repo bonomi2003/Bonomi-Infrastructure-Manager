@@ -92,6 +92,19 @@ public sealed class FailoverAgentLoopTests : IDisposable
         Assert.False(Assert.Single(_gateway.Reports).SqlReachable);
     }
 
+    [Fact, Trait("Req", "RF099")]
+    public async Task Primary_with_sql_down_still_reports_it_even_though_shipping_fails()
+    {
+        // Achado no laboratório: com o SQL parado, listar os backups lançava exceção e o voto do BIM nunca chegava.
+        _gateway.Assignments = [Assignment("Primary")];
+        _sql.Reachable = false;
+        _source.Failure = new InvalidOperationException("A network-related error occurred");
+
+        await Loop().RunOnceAsync(_gateway, default);
+
+        Assert.False(Assert.Single(_gateway.Reports).SqlReachable);
+    }
+
     [Fact, Trait("CT", "CT013")]
     public async Task Fenced_server_puts_its_databases_in_read_only_and_marks_them()
     {
@@ -177,6 +190,8 @@ public sealed class FailoverAgentLoopTests : IDisposable
         var second = await Actions().PreserveAndDropAsync(new DatabasesPayload(["LabDb"]), default);
         Assert.Contains("preserved", first);
         Assert.Contains("já removido", second);
+        // Arquivos antigos na pasta de entrada são de outra linhagem: a réplica tem de nascer do backup completo novo.
+        Assert.Equal(["LabDb", "LabDb"], _restorer.Cleared);
     }
 
     [Fact]
@@ -186,5 +201,59 @@ public sealed class FailoverAgentLoopTests : IDisposable
         var ex = await Assert.ThrowsAsync<FailoverActionException>(() => Actions((_, _) => Task.FromResult((false, (string?)"disco cheio")))
             .FenceAsync(new FenceCommandPayload(["LabDb"], _state), default));
         Assert.Contains("disco cheio", ex.Message);
+    }
+}
+
+/// <summary>Executor que acusa duas execuções ao mesmo tempo.</summary>
+internal sealed class ConcurrencyProbeExecutor : IRestoreExecutor
+{
+    private int _running;
+    public int MaxConcurrent { get; private set; }
+
+    public async Task<string?> GetDatabaseStateAsync(string database, CancellationToken ct)
+    {
+        MaxConcurrent = Math.Max(MaxConcurrent, Interlocked.Increment(ref _running));
+        await Task.Delay(50, ct);
+        Interlocked.Decrement(ref _running);
+        return null;
+    }
+    public Task<RestoredPosition?> GetRestoredPositionAsync(string database, CancellationToken ct) => Task.FromResult<RestoredPosition?>(null);
+    public Task<BackupHeader> ReadHeaderAsync(string serverPath, CancellationToken ct) => throw new NotSupportedException();
+    public Task RestoreFullAsync(string database, string serverPath, CancellationToken ct) => Task.CompletedTask;
+    public Task RestoreLogAsync(string database, string serverPath, CancellationToken ct) => Task.CompletedTask;
+    public Task<IReadOnlyList<RestoreHistoryEntry>> ListRecentRestoresAsync(string database, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<RestoreHistoryEntry>>([]);
+}
+
+public sealed class RestoreWorkerConcurrencyTests
+{
+    [Fact, Trait("Req", "RF110")]
+    public async Task Clearing_the_inbox_removes_old_backups_but_keeps_the_rejected_evidence()
+    {
+        var dir = Files.TempDir();
+        var db = Directory.CreateDirectory(Path.Combine(dir, "LabDb"));
+        await File.WriteAllTextAsync(Path.Combine(db.FullName, "LabDb_FULL_1.bak"), "x");
+        await File.WriteAllTextAsync(Path.Combine(db.FullName, "LabDb_FULL_1.bak.json"), "{}");
+        var rejected = Directory.CreateDirectory(Path.Combine(db.FullName, RestoreWorker.RejectedFolder));
+        await File.WriteAllTextAsync(Path.Combine(rejected.FullName, "LabDb_LOG_2.trn"), "x");
+
+        await new RestoreWorker(new ConcurrencyProbeExecutor(), dir, "/srv/inbox").ClearInboxAsync("LabDb", default);
+
+        Assert.Empty(Directory.GetFiles(db.FullName));
+        Assert.Single(Directory.GetFiles(rejected.FullName));
+    }
+
+    [Fact, Trait("CT", "CT024")]
+    public async Task Loop_and_failover_command_never_restore_at_the_same_time()
+    {
+        // O laço de sincronização e o comando RestoreLog usam o mesmo RestoreWorker; durante um RESTORE em andamento
+        // o redo_start_lsn some e a outra execução leria "sem posição" (achado no laboratório).
+        var dir = Files.TempDir();
+        var probe = new ConcurrencyProbeExecutor();
+        var worker = new RestoreWorker(probe, dir, "/srv/inbox");
+
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => worker.RunAsync("LabDb", "LabDb", false, default)));
+
+        Assert.Equal(1, probe.MaxConcurrent);
     }
 }

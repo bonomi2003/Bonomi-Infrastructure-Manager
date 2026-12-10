@@ -50,7 +50,10 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
 
     private async Task RunPrimaryAsync(ISyncGateway gateway, SyncAssignment a, CancellationToken ct)
     {
-        if (source is null) return;
+        // O voto vem primeiro: com o SQL fora do ar o envio abaixo falha, e o BIM precisa saber disso (SDD §16.2).
+        var reachable = sql is null || await sql.IsReachableAsync(ct);
+        if (sql is not null) await TryReportAsync(gateway, new SyncStatusReport(a.GroupId, [], [], SqlReachable: reachable), ct);
+        if (source is null || !reachable) return;
         foreach (var db in a.Databases)
         {
             if (fenced?.Contains(db) == true) continue;
@@ -63,7 +66,6 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
                 _lastShipError[key] = r.Error;
             }
         }
-        if (sql is not null) await TryReportAsync(gateway, new SyncStatusReport(a.GroupId, [], [], SqlReachable: await sql.IsReachableAsync(ct)), ct);
     }
 
     private async Task RunSecondaryAsync(ISyncGateway gateway, SyncAssignment a, CancellationToken ct)

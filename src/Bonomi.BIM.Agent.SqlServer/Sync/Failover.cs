@@ -221,6 +221,7 @@ public sealed class FailoverActions(IFailoverSql sql, IShippingSource? source, B
         foreach (var db in p.Databases)
         {
             var file = await sql.PreserveAndDropAsync(db, serverBackupDirectory, ct);
+            if (restorer is not null) await restorer.ClearInboxAsync(db, ct);
             done.Add(file is null ? $"{db}: já removido" : $"{db}: cópia em {file}");
         }
         return string.Join("; ", done);

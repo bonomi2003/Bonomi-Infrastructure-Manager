@@ -93,8 +93,11 @@ services:
     volumes:
       - backup01:/b01
       - backup02:/b02
+      - inbox01:/inbox01
       - inbox02:/inbox02
-    command: ["sh", "-c", "chown 10001:0 /b01 /b02 /inbox02 && chmod 2775 /b01 /b02 /inbox02"]
+      - sqldata01:/d01
+      - sqldata02:/d02
+    command: ["sh", "-c", "chown 10001:0 /b01 /b02 /inbox01 /inbox02 /d01 /d02 && chmod 2775 /b01 /b02 /inbox01 /inbox02"]
 
   sql01:
     <<: *sql
@@ -103,7 +106,9 @@ services:
       permissions:
         condition: service_completed_successfully
     volumes:
+      - sqldata01:/var/opt/mssql      # bancos e msdb sobrevivem a recriar o container
       - backup01:/var/opt/mssql/backup
+      - inbox01:/var/opt/mssql/inbox   # usada quando o SQL-01 vira réplica (failback)
     ports:
       - "14331:1433"
 
@@ -114,12 +119,13 @@ services:
       permissions:
         condition: service_completed_successfully
     volumes:
+      - sqldata02:/var/opt/mssql
       - backup02:/var/opt/mssql/backup
       - inbox02:/var/opt/mssql/inbox
     ports:
       - "14332:1433"
 
-  # Cria o banco LabDb no SQL-01 e insere uma linha a cada 5 segundos.
+  # Aplicação de teste: cria LabDb e insere uma linha a cada 5 s no endpoint de escrita publicado pelo BIM (D8).
   writer:
     image: mcr.microsoft.com/mssql/server:2022-latest
     restart: unless-stopped
@@ -128,15 +134,11 @@ services:
         condition: service_healthy
     environment:
       SA: ${LAB_SA_PASSWORD:-Lab!Sql-Senha-2026}
-    entrypoint:
-      - bash
-      - -c
-      - |
-        q() { /opt/mssql-tools18/bin/sqlcmd -C -S sql01 -U sa -P "$$SA" -b -Q "$$1"; }
-        q "IF DB_ID('LabDb') IS NULL BEGIN CREATE DATABASE LabDb; ALTER DATABASE LabDb SET RECOVERY FULL; ALTER DATABASE LabDb SET AUTO_CLOSE OFF; END"
-        q "USE LabDb; IF OBJECT_ID('dbo.Pedidos') IS NULL CREATE TABLE dbo.Pedidos (Id int IDENTITY PRIMARY KEY, CriadoEm datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), Valor decimal(10,2) NOT NULL)"
-        echo "LabDb pronto; inserindo uma linha a cada 5 s."
-        while true; do q "USE LabDb; INSERT dbo.Pedidos (Valor) VALUES (RAND() * 1000)" > /dev/null || echo "falha ao inserir"; sleep 5; done
+      BIM_ADMIN_EMAIL: ${LAB_ADMIN_EMAIL:-admin@lab.local}
+      BIM_ADMIN_PASSWORD: ${LAB_ADMIN_PASSWORD:-Lab!Admin-Senha-2026}
+    volumes:
+      - ./writer.py:/writer.py:ro
+    entrypoint: ["python3", "-u", "/writer.py"]
 
   agent01:
     <<: *agent
@@ -152,6 +154,7 @@ services:
       Agent__Docker__AllowOperations: "true"
       Agent__SqlServer__ConnectionString: Server=sql01;User Id=sa;Password=${LAB_SA_PASSWORD:-Lab!Sql-Senha-2026};TrustServerCertificate=True
       Agent__SqlServer__BackupDirectory: /var/opt/mssql/backup
+      Agent__SqlServer__InboxDirectory: /var/opt/mssql/inbox
       Agent__SqlServer__LogIntervalSeconds: "30"
       Agent__SqlServer__MonitorIntervalSeconds: "15"
     volumes:
@@ -159,7 +162,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - agent01:/var/lib/bonomi-agent
       - backup01:/var/opt/mssql/backup
-      - inbox02:/ship/sql02          # pasta de entrada do SQL-02, vista pelo primário
+      - inbox01:/var/opt/mssql/inbox
+      - inbox02:/ship/sql02          # pasta de entrada do SQL-02, vista pelo SQL-01
     entrypoint: ["sh", "-c", ". /lab/state/SQL-01.env && exec dotnet Bonomi.BIM.Agent.dll"]
 
   agent02:
@@ -177,13 +181,31 @@ services:
       Agent__SqlServer__ConnectionString: Server=sql02;User Id=sa;Password=${LAB_SA_PASSWORD:-Lab!Sql-Senha-2026};TrustServerCertificate=True
       Agent__SqlServer__BackupDirectory: /var/opt/mssql/backup
       Agent__SqlServer__InboxDirectory: /var/opt/mssql/inbox
+      Agent__SqlServer__LogIntervalSeconds: "30"
       Agent__SqlServer__MonitorIntervalSeconds: "15"
     volumes:
       - labstate:/lab/state:ro
       - agent02:/var/lib/bonomi-agent
       - backup02:/var/opt/mssql/backup
       - inbox02:/var/opt/mssql/inbox
+      - inbox01:/ship/sql01          # pasta de entrada do SQL-01, vista pelo SQL-02 (envio inverso)
     entrypoint: ["sh", "-c", ". /lab/state/SQL-02.env && exec dotnet Bonomi.BIM.Agent.dll"]
+
+  # Testemunha (D9): agente sem SQL Server que só sonda o primário e vota no quórum.
+  agent03:
+    <<: *agent
+    hostname: witness-agent
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    environment:
+      Agent__ServerUrl: http://api:8080/
+      Agent__GrpcUrl: https://api:8443
+      Agent__Docker__Enabled: "false"
+    volumes:
+      - labstate:/lab/state:ro
+      - agent03:/var/lib/bonomi-agent
+    entrypoint: ["sh", "-c", ". /lab/state/WITNESS-01.env && exec dotnet Bonomi.BIM.Agent.dll"]
 
 volumes:
   pgdata:
@@ -192,6 +214,10 @@ volumes:
   labstate:
   agent01:
   agent02:
+  agent03:
   backup01:
   backup02:
+  inbox01:
   inbox02:
+  sqldata01:
+  sqldata02:

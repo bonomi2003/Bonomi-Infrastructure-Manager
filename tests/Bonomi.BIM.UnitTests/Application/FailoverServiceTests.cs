@@ -393,4 +393,28 @@ public class FailoverServiceTests
         Assert.Equal("Succeeded", (await _sut.GetAsync(op.Id, default))!.Status);
         Assert.Contains(_audit.Entries, e => e.Action == "failback.request");
     }
+
+    [Fact, Trait("Req", "RF110")]
+    public async Task Rebuild_blocks_at_once_when_the_new_replica_chain_is_broken()
+    {
+        await Authorized_failover_promotes_the_secondary_step_by_step();
+        Heartbeat(_sql01, _sql02, _witness);
+        var op = await _sut.RequestRebuildAsync(new CreateFailbackRequest(_group.Id, _sql01.ServerId, "/ship/sql01"), Dba, default);
+        await _sut.ApproveAsync(op.Id, Approver, default);
+        await _sut.ExecuteAsync(op.Id, Dba, default);
+        await _sut.AdvanceAsync(op.Id, default);
+        Finish(Command(AgentCommandType.RebuildReplica), "ok");
+        await _sut.AdvanceAsync(op.Id, default);
+        Finish(_commands.Commands.Single(c => c.CommandType == AgentCommandType.BackupFull && c.Target!.StartsWith("failover/")));
+        await _sut.AdvanceAsync(op.Id, default);
+
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(20);
+        await _syncService.ReportStatusAsync(_sql01.AgentId, _sql01.Thumb, new SyncStatusReport(_group.Id,
+            [new ReplicaStatusReport("LabDb", "RESTORING", 900m, _clock.UtcNow.AddSeconds(-5), 3, "MissingLog", null)], []), default);
+        await _sut.AdvanceAsync(op.Id, default);
+
+        var result = (await _sut.GetAsync(op.Id, default))!;
+        Assert.Equal("Blocked", result.Status);
+        Assert.Contains("MissingLog", result.Steps.Single(s => s.Type == "ValidateSynchronization").Error);
+    }
 }

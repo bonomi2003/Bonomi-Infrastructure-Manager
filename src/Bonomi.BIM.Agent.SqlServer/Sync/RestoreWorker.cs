@@ -9,6 +9,8 @@ public sealed record ReplicaRun(ReplicaStatusReport Status, IReadOnlyList<SyncOp
 public interface IReplicaRestorer
 {
     Task<ReplicaRun> RunAsync(string sourceDatabase, string targetDatabase, bool paused, CancellationToken ct);
+    /// <summary>Reconstrução (SDD §16.8): descarta os backups recebidos antes, de outra linhagem do banco.</summary>
+    Task ClearInboxAsync(string sourceDatabase, CancellationToken ct);
 }
 
 /// <summary>
@@ -22,7 +24,33 @@ public sealed class RestoreWorker(IRestoreExecutor sql, string localInbox, strin
     private readonly char _serverSeparator = serverInbox.Contains('\\') ? '\\' : '/';
     private readonly Dictionary<string, (long Size, DateTime Modified)> _verified = new();
 
+    // O laço de sincronização e o comando RestoreLog do failover dividem este worker: um RESTORE por vez,
+    // senão a outra execução lê a posição no meio de um RESTORE (redo_start_lsn ausente) e conclui "sem restauração".
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
     public async Task<ReplicaRun> RunAsync(string sourceDatabase, string targetDatabase, bool paused, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try { return await RunExclusiveAsync(sourceDatabase, targetDatabase, paused, ct); }
+        finally { _gate.Release(); }
+    }
+
+    public async Task ClearInboxAsync(string sourceDatabase, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var dir = Path.Combine(localInbox, SqlBackupExecutor.SafeName(sourceDatabase));
+            if (!Directory.Exists(dir)) return;
+            // Manifesto primeiro: arquivo sem manifesto é tratado como "ainda chegando" e nunca é restaurado.
+            foreach (var f in Directory.GetFiles(dir, "*" + BackupManifest.Extension).Concat(Directory.GetFiles(dir)))
+                if (File.Exists(f)) File.Delete(f);
+            _verified.Clear();
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<ReplicaRun> RunExclusiveAsync(string sourceDatabase, string targetDatabase, bool paused, CancellationToken ct)
     {
         var folder = SqlBackupExecutor.SafeName(sourceDatabase);
         var ops = new List<SyncOperationReport>();

@@ -1,4 +1,4 @@
-"""Laboratório BIM: cadastra SQL-01 e SQL-02 e grava os tokens de registro para os agentes.
+"""Laboratório BIM: cadastra SQL-01, SQL-02 e a testemunha, grava os tokens de registro e cria o aprovador.
 
 Idempotente: se /lab/state/<nome>.env já existe, o servidor não é cadastrado de novo.
 """
@@ -10,7 +10,9 @@ STATE = "/lab/state"
 LAB_ENVIRONMENT = "00000000-0000-0000-0000-00000000001a"
 # Proxy de ambiente (Docker Desktop corporativo) não deve interceptar o tráfego interno do lab.
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-SERVERS = [("SQL-01", "172.30.0.11"), ("SQL-02", "172.30.0.12")]
+SERVERS = [("SQL-01", "172.30.0.11"), ("SQL-02", "172.30.0.12"), ("WITNESS-01", "172.30.0.13")]
+# Failover precisa de aprovação por outra pessoa (RF102).
+APPROVER = (os.environ.get("BIM_APPROVER_EMAIL", "aprovador@lab.local"), os.environ.get("BIM_APPROVER_PASSWORD", "Lab!Aprova-Senha-2026"))
 
 
 def call(method, path, body=None, token=None):
@@ -42,7 +44,7 @@ def wait_api():
 def main():
     os.makedirs(STATE, exist_ok=True)
     pending = [(n, ip) for n, ip in SERVERS if not os.path.exists(f"{STATE}/{n}.env")]
-    if not pending:
+    if not pending and os.path.exists(f"{STATE}/approver.done"):
         print("Laboratório já inicializado.")
         return
     wait_api()
@@ -60,6 +62,12 @@ def main():
             f.write(f"export Agent__EnrollmentToken={r['enrollmentToken']}\n")
         os.replace(f"{STATE}/{name}.env.tmp", f"{STATE}/{name}.env")
         print(f"{name} cadastrado.")
+    if not os.path.exists(f"{STATE}/approver.done"):
+        status, r = call("POST", "/api/v1/users", {"email": APPROVER[0], "password": APPROVER[1], "roles": ["Approver"]}, token)
+        if status not in (200, 201) and "Duplicate" not in str(r):
+            raise SystemExit(f"criação do aprovador falhou: {status} {r}")
+        open(f"{STATE}/approver.done", "w").close()
+        print(f"Aprovador {APPROVER[0]} pronto.")
 
 
 main()

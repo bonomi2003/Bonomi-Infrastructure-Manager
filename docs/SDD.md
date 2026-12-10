@@ -804,3 +804,21 @@ Evento novo no hub: `failoverChanged(id)`.
 | D8 | Roteamento publicado pelo BIM, integração com DNS/proxy no sprint 7 | depende do cadastro de aplicações |
 | D9 | Testemunha = agente com papel `Witness` | reaproveita mTLS, cadastro e revogação; nenhum serviço novo para instalar |
 | D10 | Failover automático fora do sprint 6 | exige detecção madura e testes de desastre (sprint 8) |
+
+### 16.12 Achados da implementação e do laboratório
+
+| Achado | Correção | Teste |
+| --- | --- | --- |
+| `BACKUP LOG ... NORECOVERY` falha com "Exclusive access could not be obtained" enquanto há conexões (a aplicação e o pool) | tail-log em `SINGLE_USER WITH ROLLBACK IMMEDIATE`; se falhar, volta a `MULTI_USER`; a promoção sempre termina com `SET MULTI_USER` (a opção viaja no log) | `FailoverSqlTests` com duas instâncias |
+| O primeiro log do novo primário começa no fork antigo e termina no novo: o planejador recusava como `RecoveryForkMismatch` | manifesto e `BackupFileMetadata` levam `FirstRecoveryForkId`; um log que começa no fork atual atravessa para o novo | `RestorePlannerTests`, troca planejada ida e volta real |
+| Laço de sincronização e comando `RestoreLog` rodando juntos: durante um `RESTORE` o `redo_start_lsn` some e o comando concluía "sem restauração" | `RestoreWorker` serializa as execuções | `RestoreWorkerConcurrencyTests` |
+| Com o SQL do primário parado, listar backups lançava exceção antes do relatório: o BIM nunca votava | o primário relata `SqlReachable` antes de enviar arquivos e não envia sem SQL | `FailoverAgentLoopTests` |
+| Reconstrução depois de várias trocas: arquivos antigos na pasta de entrada (outra linhagem) inicializavam a réplica e a cadeia parava em `MissingLog` | `RebuildReplica` limpa a pasta de entrada do banco (mantém `rejected/`); `ValidateSynchronization` bloqueia na hora se a cadeia quebrar | `FailoverAgentLoopTests`, `FailoverServiceTests` |
+
+Resultado no laboratório (roteiro `deploy/lab/failover_e2e.py`): troca planejada ida e volta com RPO 0 e RTO de cerca de 40 s; failover não planejado com quórum 3/2 (BIM, SQL-02, testemunha), RTO de cerca de 25 s; SQL-01 religado fica `READ_ONLY` em segundos (CT013); reconstrução em cerca de 25 s e volta planejada ao SQL-01.
+
+Observações:
+- No failover não planejado o RPO mostrado é medido contra o último backup de log conhecido do primário. O que foi gravado depois dele não chegou à réplica e fica na cópia `preserved/*_DIVERGENTE_*.bak` feita na reconstrução (até um intervalo de log, 30 s no laboratório).
+- O endpoint de escrita muda junto com a geração, antes do `RECOVERY` terminar; a aplicação vê alguns segundos de "in the middle of a restore", nunca dois primários.
+- O RTO da troca planejada é dominado pelo intervalo de busca de comandos dos agentes; reduzir é trabalho do sprint 7.
+- O `IDENTITY` pula 1000 depois de cada troca (cache de identidade do SQL Server); não é perda de dados.

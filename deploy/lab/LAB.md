@@ -1,7 +1,8 @@
 # Laboratório do BIM
 
-Sobe tudo em containers na sua máquina: PostgreSQL, API, painel web, dois SQL Server 2022 (SQL-01 e SQL-02)
-e um agente para cada um. O SQL-01 já vem com o banco `LabDb`, que recebe uma linha nova a cada 5 segundos.
+Sobe tudo em containers na sua máquina: PostgreSQL, API, painel web, dois SQL Server 2022 (SQL-01 e SQL-02),
+um agente para cada um e uma testemunha (WITNESS-01, agente sem SQL que vota no quórum do failover). Uma aplicação
+de teste cria o banco `LabDb` e grava uma linha a cada 5 segundos no endpoint de escrita que o BIM publica.
 
 Requisitos: Docker Desktop (ou Docker Engine) com uns 6 GB de memória livres. As portas usadas são 8080, 8081,
 14331 e 14332.
@@ -24,6 +25,10 @@ os outros ficam rodando.
 | API | http://localhost:8080 | |
 | SQL-01 | localhost,14331 | sa / `Lab!Sql-Senha-2026` |
 | SQL-02 | localhost,14332 | sa / `Lab!Sql-Senha-2026` |
+| Aprovador de failover | painel | aprovador@lab.local / `Lab!Aprova-Senha-2026` |
+
+> Se você já tinha o laboratório da versão anterior, recrie do zero (`down -v` e `up -d --build`): os bancos agora
+> ficam em volumes e há serviços novos.
 
 ## Roteiro de teste
 
@@ -39,9 +44,31 @@ os outros ficam rodando.
    primário.
 6. **BIM fora do ar.** Rode `docker compose -f deploy/lab/docker-compose.yml stop api`, espere 2 minutos e rode
    `... start api`. O histórico de backups não deve ter buracos e a réplica continua saudável.
-7. **Conferência final (opcional).** No SSMS, compare `SELECT COUNT(*) FROM LabDb.dbo.Pedidos` no SQL-01 com o
-   SQL-02. Para ler o SQL-02 é preciso tirá-lo do modo restauração (`RESTORE DATABASE LabDb WITH RECOVERY`), o que
-   encerra a réplica: faça só no fim.
+7. **Configurar o failover.** Em Failover, clique em Configurar: endpoint `sql01:1433` para o SQL-01, `sql02:1433`
+   para o SQL-02 e marque WITNESS-01 como testemunha. O quadro de quórum mostra 3 votantes (BIM, SQL-02 e WITNESS-01).
+8. **Troca planejada.** Clique em Novo failover, marque Troca planejada, destino SQL-02, pasta de entrega no antigo
+   primário `/ship/sql01`, Validar e Solicitar. Saia, entre como aprovador@lab.local e clique em Aprovar. Volte como
+   admin e clique em Executar. Os passos aparecem um a um; em menos de 1 minuto o SQL-02 é o primário, o endpoint de
+   escrita vira `sql02:1433` e o SQL-01 passa a ser a réplica. Nenhuma linha se perde (RPO 0).
+9. **Queda do primário.** Com o SQL-02 primário, faça a troca planejada de volta para o SQL-01 (pasta `/ship/sql02`).
+   Depois pare o primário: `docker compose -f deploy/lab/docker-compose.yml stop sql01`. Em cerca de 40 s o quórum
+   chega a 3 de 3 votos. Peça um failover não planejado para o SQL-02 com o método "Serviço SQL parado e porta
+   bloqueada" e uma evidência (por exemplo "docker stop sql01 no laboratório"), aprove como aprovador e execute.
+10. **Antigo primário isolado (CT013).** Rode `... start sql01`. Em segundos o agente do SQL-01 coloca o `LabDb` em
+    READ_ONLY: no SSMS (localhost,14331) um `INSERT` falha. O SQL-01 aparece como Isolado no painel.
+11. **Reconstrução e volta.** Clique em Reconstruir ao lado do SQL-01 (pasta `/ship/sql01`), aprove e execute. O BIM
+    guarda uma cópia do banco antigo em `preserved/` (as transações que não chegaram à réplica), recria a réplica a
+    partir de um backup completo novo do SQL-02 e, quando ela fica saudável, você pode fazer a troca planejada de volta.
+
+Os passos 7 a 11 também rodam sozinhos, pela API (o roteiro cria o grupo LAB se ele não existir):
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v ./deploy/lab/failover_e2e.py:/e2e.py:ro bootstrap python /e2e.py
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock -v ./deploy/lab/failover_e2e.py:/e2e.py:ro bootstrap python /e2e.py --unplanned
+```
+
+O primeiro faz a troca planejada ida e volta; o segundo para o SQL-01, faz o failover não planejado, confere o
+READ_ONLY, reconstrói e volta.
 
 ## Desligar
 

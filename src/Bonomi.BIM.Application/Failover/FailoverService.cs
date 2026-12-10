@@ -368,6 +368,8 @@ public sealed class FailoverService(
                 var ok = dbs.All(db => states.Any(s => string.Equals(s.DatabaseName, db, StringComparison.OrdinalIgnoreCase)
                     && s.RestoredLsn is not null && s.BlockReason is null && string.Equals(s.SqlState, "RESTORING", StringComparison.OrdinalIgnoreCase)));
                 if (ok) { op.CompleteStep(step, now, "réplica restaurando, sem bloqueio"); return null; }
+                if (states.FirstOrDefault(s => ReplicaBlockReasons.BreaksChain(s.BlockReason)) is { } broken)
+                    return $"Réplica {broken.DatabaseName} bloqueada: {broken.BlockReason}. Reconstrua de novo depois de corrigir a pasta de entrada.";
                 return now - started > SynchronizationTimeout ? "A réplica não começou a restaurar em 30 minutos." : null;
             }
             default:
