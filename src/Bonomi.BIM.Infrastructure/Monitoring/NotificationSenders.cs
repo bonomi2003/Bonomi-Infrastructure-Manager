@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Bonomi.BIM.Application.Monitoring;
 using Bonomi.BIM.Domain.Alerts;
+using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using Microsoft.AspNetCore.DataProtection;
@@ -105,16 +106,54 @@ public sealed class SmtpSender : INotificationSender
         mail.Subject = message.Subject;
         mail.Body = new TextPart("plain") { Text = message.Body };
 
+        var host = settings["host"];
         var port = int.Parse(settings["port"], System.Globalization.CultureInfo.InvariantCulture);
         var useTls = !settings.TryGetValue("useTls", out var t) || !string.Equals(t, "false", StringComparison.OrdinalIgnoreCase);
         var security = !useTls ? SecureSocketOptions.None : port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
-        using var client = new SmtpClient { Timeout = 20_000 };
-        await client.ConnectAsync(settings["host"], port, security, ct);
-        if (settings.TryGetValue("user", out var user) && !string.IsNullOrEmpty(user)) await client.AuthenticateAsync(user, secret ?? "", ct);
-        await client.SendAsync(new MailKit.SendRequest(mail), ct);
-        await client.DisconnectAsync(true, ct);
+        // SDD §31 (D60): guarda a conversa SMTP (com AUTH mascarado) para dizer no erro a etapa e a última resposta do servidor.
+        using var log = new MemoryStream();
+        using var client = new SmtpClient(new ProtocolLogger(log, leaveOpen: true) { RedactSecrets = true }) { Timeout = 20_000 };
+        var step = "conexão";
+        try
+        {
+            await client.ConnectAsync(host, port, security, ct);
+            if (settings.TryGetValue("user", out var user) && !string.IsNullOrEmpty(user))
+            {
+                step = "autenticação";
+                await client.AuthenticateAsync(user, secret ?? "", ct);
+            }
+            step = "envio";
+            await client.SendAsync(new MailKit.SendRequest(mail), ct);
+            await client.DisconnectAsync(true, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new SmtpDeliveryException(Describe(step, host, port, ex, LastServerReply(log), secret), ex);
+        }
+    }
+
+    internal static string Describe(string step, string host, int port, Exception ex, string? lastReply, string? secret)
+    {
+        var text = new StringBuilder($"Falha na {step} com {host}:{port}: {ex.Message}");
+        if (lastReply is not null && !ex.Message.Contains(lastReply, StringComparison.Ordinal)) text.Append($" Última resposta do servidor: \"{lastReply}\".");
+        if (ex is SmtpProtocolException or ServiceNotConnectedException or IOException && step == "autenticação")
+            text.Append(" O servidor encerrou a conexão durante a autenticação. No Gmail/Google Workspace isso costuma ser login bloqueado "
+                + "para um IP novo (confira os alertas em myaccount.google.com/notifications) ou senha de app inválida.");
+        var message = text.ToString();
+        return string.IsNullOrEmpty(secret) ? message : message.Replace(secret, "***", StringComparison.Ordinal);
+    }
+
+    /// <summary>Última linha que o servidor mandou (o ProtocolLogger prefixa com "S: ").</summary>
+    internal static string? LastServerReply(MemoryStream log)
+    {
+        var lines = Encoding.UTF8.GetString(log.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var last = lines.LastOrDefault(l => l.StartsWith("S: ", StringComparison.Ordinal));
+        return last?[3..];
     }
 }
+
+/// <summary>Erro de envio de e-mail com a etapa, o servidor e a última resposta SMTP (nunca a senha).</summary>
+public sealed class SmtpDeliveryException(string message, Exception inner) : Exception(message, inner);
 
 public sealed class DataProtectionSecretProtector(IDataProtectionProvider provider) : ISecretProtector
 {
