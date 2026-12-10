@@ -953,3 +953,103 @@ Permissões novas: `apps.manage` (SuperAdmin, InfrastructureAdmin, DevOps), `ale
 | Correção achada nos testes de API | `EnsureRulesAsync` chamado duas vezes no mesmo escopo tentava inserir as regras padrão de novo: agora grava assim que cria |
 | Observação | disco do host acima de 75 % abre incidente de disco para cada servidor do laboratório (comportamento esperado) |
 | Pendências | WhatsApp (D13), cadastro de ambientes (a tela usa `VITE_ENVIRONMENT_ID`), validação HTTP da aplicação depois de failover (o incidente da aplicação já mostra a queda e a volta), retenção configurável dos resultados (fixa em 7 dias) |
+
+---
+
+## 18. Sprint 8 — Testes de desastre, pentest interno e homologação
+
+Critério de pronto (seção 9): metas da seção 23 da especificação medidas em teste controlado. Escopo: retenção (RNF016 e
+seção 23), detecção de falha de aplicação em até 45 s, teste de restauração em ambiente isolado (CT019), pentest interno
+com correções e testes automatizados de segurança, suíte de desastre no laboratório e roteiro de homologação do Fiado
+Digital. Ficam fora: CT001–CT003 e CT020 (balanceador e deployments, módulo de deployments ainda não existe), CT025
+(regra de negócio do Fiado Digital), failover automático (D10) e WhatsApp (D13).
+
+### 18.1 Metas da seção 23 e como cada uma é medida
+
+| Meta | Valor | Medição |
+| --- | --- | --- |
+| Frequência de backup de log | 30 s | intervalos entre backups de log do `LabDb` (API de backups); p95 ≤ 35 s |
+| RPO em condições normais | ≤ 60 s | atraso máximo da réplica amostrado a cada 5 s durante 3 min |
+| RTO após decisão de promoção | ≤ 5 min | `observedRtoSeconds` do failover não planejado (CT004/CT016) |
+| Detecção de falha de aplicação | ≤ 45 s | do momento em que o `/health/ready` passa a responder 503 até o incidente aberto |
+| Disponibilidade da aplicação | 99,9 % | calculada pelo BIM (disponibilidade de 24 h e 7 dias); no laboratório só se verifica o cálculo |
+| Retenção de auditoria | 365 dias | nenhum registro com menos de 365 dias é apagado (teste) |
+| Retenção de métricas detalhadas | 30 dias | limpeza diária (teste) |
+| Retenção de métricas consolidadas | 365 dias | consolidação horária (média e máximo) guardada 365 dias (teste) |
+
+### 18.2 Retenção (RNF016)
+
+- `server_metrics_hourly` (servidor, hora, amostras, média e máximo de CPU, memória e disco). O `RetentionWorker`
+  consolida as horas completas ainda não consolidadas e apaga as amostras detalhadas com mais de 30 dias e as horas
+  consolidadas com mais de 365 dias. Consolidar antes de apagar: uma hora nunca perde dado detalhado sem ter o resumo.
+- Operações (comandos de agente concluídos, operações de sincronização, envios de notificação): 90 dias.
+- Auditoria: nunca apagada pelo BIM antes de 365 dias; depois disso continua guardada (a cadeia de hash é verificada
+  desde o início). Arquivamento com checkpoint assinado fica para depois do MVP.
+- Resultados de health check: 7 dias (o suficiente para a disponibilidade de 7 dias da tela).
+- Limites configuráveis em `Retention:*` (RNF018), com mínimos iguais às metas.
+
+### 18.3 Detecção em até 45 s
+
+Antes: health check a cada 15 s, 2 falhas seguidas para Atenção, avaliação de alertas a cada 15 s: pior caso ≈ 45 s
+mais o atraso da própria aplicação (no laboratório o incidente abriu em 50 s). Agora o worker avalia os alertas logo
+depois de uma rodada de checagens que mudou o estado de algum endpoint. Pior caso: 15 s até a 1ª falha + 15 s até a
+2ª + avaliação imediata ≈ 30 s.
+
+### 18.4 Teste de restauração em ambiente isolado (CT019)
+
+Comando novo `RestoreTest` (lista fechada, RNF023), permissão `backups.run`, auditado:
+
+1. o agente monta a cadeia a partir do msdb: último backup completo e os logs seguintes contíguos por LSN;
+2. restaura em `<banco>__bim_restoretest` com `MOVE` para arquivos próprios (`NORECOVERY` + `RECOVERY` no fim) — o
+   banco de produção nunca é tocado;
+3. `DBCC CHECKDB` no banco restaurado;
+4. apaga o banco de teste (sempre, mesmo com falha);
+5. devolve o resultado: arquivos usados, ponto de recuperação, duração e resultado do CHECKDB.
+
+`POST /api/v1/databases/{id}/restore-tests` e `GET .../restore-tests` (histórico). Na tela Bancos, botão "Testar
+restauração".
+
+### 18.5 Pentest interno
+
+Checklist (OWASP ASVS nível 1 + diretrizes da seção 17) aplicado ao código e ao laboratório. Cada achado vira correção
+com teste automatizado ou pendência registrada em `docs/PENTEST.md`:
+
+| Área | Verificação automatizada |
+| --- | --- |
+| Autorização | teste que percorre todas as rotas da API e falha se alguma responder sem autenticação, fora de uma lista explícita (login, health) |
+| Força bruta | limite de tentativas de login por IP (429) além do bloqueio de conta do Identity |
+| SSRF | URL de health check e de webhook não pode apontar para endereço de metadados de nuvem (169.254.0.0/16) nem para endereços reservados; loopback e rede privada só com `Monitoring:AllowPrivateTargets` (padrão: permitido, pois as aplicações do MVP ficam na rede privada) |
+| Cabeçalhos | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Content-Security-Policy` na API e no nginx do painel |
+| Segredos | segredo de canal nunca devolvido nem gravado em log/auditoria (teste) |
+| Dependências | `dotnet list package --vulnerable` e `npm audit --audit-level=high` no CI |
+| Agente | certificado revogado rejeitado (CT022, já coberto) e comando repetido idempotente (CT021, já coberto) |
+
+### 18.6 Suíte de desastre no laboratório
+
+`deploy/lab/dr_suite.py` roda os cenários em sequência e grava `dr-report.json` + resumo em Markdown com cada meta da
+18.1 (medido × meta × aprovado):
+
+| Cenário | Como |
+| --- | --- |
+| Frequência de log e RPO normal | observação por 3 min |
+| Detecção de falha (meta 45 s) | o gravador ganha `POST /fault?seconds=N` que força 503 no `/health/ready` |
+| CT005 secundário fora | parar SQL-02: primário continua gravando, alerta de atraso/agente abre |
+| CT006/CT007 comunicação interrompida | pausar o agente do SQL-02: pendências acumulam; retomar: processadas em ordem |
+| CT018 disco cheio | baixar o limite da regra de disco abaixo do uso atual: alerta abre; voltar: encerra |
+| CT019 restauração isolada | teste de restauração do `LabDb` |
+| CT004/CT016/CT023 perda do primário | parar SQL-01 e o agente dele (datacenter inteiro), failover com quórum e fencing declarado, RTO medido |
+| CT017 failback | reconstrução e troca planejada de volta |
+
+### 18.7 Homologação do Fiado Digital
+
+`docs/HOMOLOGACAO.md`: pré-requisitos (VPS, portas, provedor para fencing), instalação do control plane e dos agentes
+(Linux e Windows), cadastro das aplicações e canais, execução da suíte no ambiente de homologação e planilha de
+aceite com as metas da 18.1. A execução depende do ambiente da Bonomi.
+
+### 18.8 Decisões
+
+| Id | Decisão | Motivo |
+| --- | --- | --- |
+| D15 | Auditoria não é apagada no MVP | a meta é guardar 365 dias; apagar quebraria a verificação da cadeia sem checkpoints assinados |
+| D16 | Teste de restauração no mesmo servidor, banco com nome próprio | não exige servidor extra; arquivos e nome separados isolam da produção |
+| D17 | Bloqueio de metadados de nuvem sempre ativo; rede privada permitida por padrão | evita o SSRF mais grave sem impedir o caso de uso principal |
