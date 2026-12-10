@@ -1801,3 +1801,36 @@ O token é guardado em memória até 60 s antes de vencer. Nada é escrito no Ac
   incidente do SQL-01 aberto; o roteiro desliga a regra de disco durante o teste. Avisar também quando um alerta novo
   entra no incidente fica como melhoria.
 - Pendente: homologação H12 com a conta real do Acronis (formato da paginação e dos estados, §28.6).
+
+## 29. Sprint 19 — Pacote de instalação para servidores reais
+
+Escolhido pelo responsável em 10/12/2026, antes de instalar o BIM fora do laboratório. Hoje a instalação do agente
+pede `dotnet publish` em cada servidor e edição de JSON à mão, e o compose do BIM-01 publica a API em HTTP na 8080.
+
+### 29.1 Objetivo
+
+- Instalar um agente em cerca de 2 minutos com **um comando** copiado da tela Servidores, em Windows ou Linux.
+- BIM-01 com **HTTPS automático** e só as portas 80/443 abertas ao público (8443 continua só na rede privada, R3 do pentest).
+- Agente e BIM sempre na mesma versão: o próprio BIM serve os pacotes do agente.
+
+### 29.2 Decisões
+
+| # | Decisão |
+| --- | --- |
+| D48 | Os pacotes do agente são gerados **dentro da imagem da API** (`dotnet publish` autocontido, arquivo único, para `win-x64`, `linux-x64` e `linux-arm64`) e servidos pelo BIM em `/agent/`. O repositório é privado, então baixar do GitHub exigiria credencial em cada servidor; servir do BIM também garante agente e BIM na mesma versão. |
+| D49 | Rotas anônimas e somente leitura: `GET /agent/install.sh`, `GET /agent/install.ps1`, `GET /agent/packages` (nome, tamanho e SHA-256) e `GET /agent/packages/{arquivo}`. Só arquivos da pasta de pacotes, sem subpastas; nenhum segredo neles. O que autoriza o agente continua sendo o token de uso único. |
+| D50 | Instaladores `install.sh` (systemd) e `install.ps1` (serviço do Windows): baixam o pacote do BIM, **conferem o SHA-256**, instalam em `/opt/bonomi-agent` ou `C:\Program Files\Bonomi\Agent`, gravam a configuração e criam e iniciam o serviço. Reexecutar atualiza o binário e mantém a configuração e a identidade do agente. Modo `--dry-run` / `-DryRun` mostra o que faria. |
+| D51 | Configuração do agente fora da pasta do programa, para a atualização não apagar: `/etc/bonomi-agent/agent.json` (0600, root) e `C:\ProgramData\Bonomi\Agent\agent.json` (só Administradores e SYSTEM). O agente lê esse arquivo além do `appsettings.json` (variável `BIM_AGENT_CONFIG` troca o caminho). Connection string do SQL e token ficam só ali. |
+| D52 | No Linux o serviço roda como root com proteções do systemd (`NoNewPrivileges`, `ProtectSystem=full`, `PrivateTmp`, `ProtectHome`): ele precisa ler as pastas de backup do SQL Server e o socket do Docker. No Windows roda como LocalSystem. |
+| D53 | BIM-01 ganha o **Caddy** na frente do painel: certificado automático (Let's Encrypt) para `BIM_DOMAIN`, ou `BIM_TLS=internal` para um certificado próprio. A API (8080) deixa de ser publicada; o nginx do painel só em `127.0.0.1:8081`. HSTS ligado. O IP real do operador passa por Caddy → nginx → API (cadeia de 2 proxies confiáveis da rede do compose). |
+| D54 | A tela Servidores, depois do cadastro, mostra o comando pronto para Linux e para Windows com a URL do BIM, a URL do canal dos agentes (`AgentGateway:PublicUrl`, ex.: `https://10.8.0.10:8443`), o `ServerId` e o token. |
+
+### 29.3 Testes (TDD)
+
+| Camada | Testes |
+| --- | --- |
+| Agente | lê `agent.json` do caminho padrão ou de `BIM_AGENT_CONFIG`; sem o arquivo continua com o `appsettings.json` |
+| API | lista de pacotes com SHA-256; download; nome com `..`, `/` ou desconhecido = 404; scripts servidos como texto; URL do canal dos agentes na resposta do cadastro |
+| Instaladores | `install.sh` num root falso (`--root`): pacote conferido, binário, `agent.json` 0600, unit do systemd; hash errado aborta; reexecução mantém a configuração. No CI, instalação de verdade com systemd (Ubuntu) e como serviço (Windows), seguida de desinstalação |
+| Web | comandos de instalação montados com aspas certas para bash e PowerShell |
+| Laboratório | servidor novo cadastrado pela API; um container Debian limpo baixa o instalador do BIM, instala e o agente fica Online |
