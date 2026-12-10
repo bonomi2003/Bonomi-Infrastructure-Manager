@@ -55,6 +55,12 @@ public interface IShippingSource
 
 public sealed record ShipResult(int Shipped, string? Error);
 
+/// <summary>Envio direto ao agente do secundário por mTLS (SDD §23); a implementação gRPC fica no host do agente.</summary>
+public interface IPeerShipper
+{
+    Task<ShipResult> ShipAsync(ShippingTarget target, SyncAssignment assignment, string database, IReadOnlyList<ShippableBackup> backups, CancellationToken ct);
+}
+
 /// <summary>
 /// Envio para a pasta de entrada de um secundário (RF085, RF086). Decide pela existência do manifesto no destino,
 /// então é idempotente e retoma sozinho depois de uma queda da rede (CT006, CT007). Um arquivo rejeitado pelo

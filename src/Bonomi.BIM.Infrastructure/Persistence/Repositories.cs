@@ -199,6 +199,12 @@ internal sealed class FailoverRepository(BimDbContext db) : Bonomi.BIM.Applicati
         => db.ChangeTracker.Entries<FailoverExecution>().Any(e => e.State == EntityState.Added && e.Entity.ReplicationGroupId == groupId && e.Entity.IsActive)
            || await db.FailoverOperations.AnyAsync(o => o.ReplicationGroupId == groupId
                && (o.Status == FailoverExecutionStatus.AwaitingApproval || o.Status == FailoverExecutionStatus.Running || o.Status == FailoverExecutionStatus.Blocked), ct);
+
+    public async Task AddRehearsalAsync(FailoverRehearsalRecord rehearsal, CancellationToken ct) => await db.FailoverRehearsals.AddAsync(rehearsal, ct);
+
+    public async Task<IReadOnlyList<FailoverRehearsalRecord>> ListRehearsalsAsync(Guid? groupId, int take, CancellationToken ct)
+        => await db.FailoverRehearsals.AsNoTracking().Where(r => groupId == null || r.ReplicationGroupId == groupId)
+            .OrderByDescending(r => r.At).Take(take).ToListAsync(ct);
 }
 
 internal sealed class ApplicationRepository(BimDbContext db) : Bonomi.BIM.Application.Monitoring.IApplicationRepository

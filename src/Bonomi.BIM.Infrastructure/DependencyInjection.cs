@@ -61,6 +61,13 @@ public static class DependencyInjection
             sp.GetRequiredService<Bonomi.BIM.Application.Sync.ISyncRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Failover.IFailoverRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(), sp.GetRequiredService<IAuditLog>(),
             sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
+        // Checkpoint assinado da auditoria (SDD §26, D36): chave e arquivo fora do Postgres.
+        var auditDir = config["Audit:CheckpointDirectory"]
+            ?? (config["DataProtection:KeysDirectory"] is { Length: > 0 } keys ? Path.Combine(keys, "audit") : Path.Combine(AppContext.BaseDirectory, "audit"));
+        services.AddSingleton<Bonomi.BIM.Application.Audit.IAuditSigner>(_ => new Audit.EcdsaAuditSigner(auditDir));
+        services.AddSingleton(new Audit.AuditCheckpointJournal(auditDir));
+        services.AddScoped<Bonomi.BIM.Application.Audit.IAuditCheckpointStore, Audit.AuditCheckpointStore>();
+        services.AddScoped<Bonomi.BIM.Application.Audit.AuditCheckpointService>();
         services.AddScoped<Bonomi.BIM.Application.Retention.IRetentionRepository, RetentionRepository>();
         var retention = config.GetSection("Retention").Get<Bonomi.BIM.Application.Retention.RetentionOptions>() ?? new();
         retention.Validate();
@@ -78,11 +85,14 @@ public static class DependencyInjection
             new Monitoring.WebhookSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient("notifications")));
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender>(sp =>
             new Monitoring.TelegramSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient("notifications")));
+        services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender>(sp =>
+            new Monitoring.WhatsAppSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient("notifications")));
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender, Monitoring.SmtpSender>();
         services.AddScoped(sp => new Bonomi.BIM.Application.Monitoring.ApplicationService(
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.IApplicationRepository>(), sp.GetRequiredService<IAuditLog>(),
             sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>(),
-            sp.GetRequiredService<Bonomi.BIM.Application.Environments.EnvironmentService>()));
+            sp.GetRequiredService<Bonomi.BIM.Application.Environments.EnvironmentService>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Retention.RetentionOptions>()));
         services.AddScoped(sp => new Bonomi.BIM.Application.Monitoring.AlertService(
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.IAlertRepository>(), sp.GetRequiredService<IServerRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Databases.IDatabaseRepository>(),
@@ -93,6 +103,7 @@ public static class DependencyInjection
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.ISecretProtector>(), sp.GetRequiredService<IAuditLog>(),
             sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Docker.IDockerRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Acronis.IAcronisRepository>()));
 
         // Acronis Cyber Protect Cloud (SDD §28): somente leitura, saída pela proteção contra SSRF (D43).

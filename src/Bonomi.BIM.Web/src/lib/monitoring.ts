@@ -78,9 +78,15 @@ export const channelFields: Record<string, { key: string; label: string; require
   ],
   Telegram: [{ key: 'chatId', label: 'Chat ID', required: true }],
   Webhook: [{ key: 'url', label: 'URL (https)', required: true }],
+  /** RF129 (SDD §27): Evolution API v2. */
+  WhatsApp: [
+    { key: 'baseUrl', label: 'URL da Evolution API (https)', required: true },
+    { key: 'instance', label: 'Instância', required: true },
+    { key: 'to', label: 'Destinos (números com DDI ou grupos @g.us, separados por vírgula)', required: true },
+  ],
 };
-export const channelSecretLabel: Record<string, string> = { Email: 'Senha SMTP', Telegram: 'Token do bot', Webhook: 'Segredo HMAC' };
-export const channelLabel: Record<string, string> = { Email: 'E-mail', Telegram: 'Telegram', Webhook: 'Webhook' };
+export const channelSecretLabel: Record<string, string> = { Email: 'Senha SMTP', Telegram: 'Token do bot', Webhook: 'Segredo HMAC', WhatsApp: 'API key' };
+export const channelLabel: Record<string, string> = { Email: 'E-mail', Telegram: 'Telegram', Webhook: 'Webhook', WhatsApp: 'WhatsApp (Evolution API)' };
 
 export function missingChannelFields(kind: string, settings: Record<string, string>): string[] {
   return (channelFields[kind] ?? []).filter((f) => f.required && !settings[f.key]?.trim()).map((f) => f.label);

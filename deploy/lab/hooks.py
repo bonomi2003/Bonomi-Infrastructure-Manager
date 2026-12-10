@@ -9,6 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 SECRET = os.environ.get("BIM_WEBHOOK_SECRET", "lab-webhook-segredo").encode()
+# Sprint 17 (SDD §27): também faz o papel da Evolution API em /message/sendText/{instância}.
+EVOLUTION_KEY = os.environ.get("LAB_EVOLUTION_KEY", "lab-evolution-chave")
 received = []
 
 # Sprint 18 (SDD §28): também faz o papel da API do Acronis Cyber Protect Cloud (token + resource_statuses paginado).
@@ -48,6 +50,13 @@ class Hooks(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path.startswith("/message/sendText/"):
+            valid = hmac.compare_digest(self.headers.get("apikey", ""), EVOLUTION_KEY)
+            payload = json.loads(body or b"{}")
+            received.append({"path": self.path, "event": "whatsapp", "apikeyValid": valid, "payload": payload})
+            del received[:-200]
+            print(f"whatsapp para {payload.get('number')} chave {'ok' if valid else 'INVÁLIDA'}: {str(payload.get('text'))[:200]}", flush=True)
+            return self._send(201 if valid else 401, {"key": {"id": "lab"}, "status": "PENDING"} if valid else {"error": "Unauthorized"})
         if self.path == "/api/2/idp/token":
             ok = hmac.compare_digest(self.headers.get("Authorization", ""), ACRONIS_BASIC) and b"grant_type=client_credentials" in body
             print(f"acronis token {'ok' if ok else 'RECUSADO'}", flush=True)

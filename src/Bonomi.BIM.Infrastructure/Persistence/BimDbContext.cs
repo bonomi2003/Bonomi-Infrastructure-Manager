@@ -35,6 +35,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<ReplicaState> ReplicaStates => Set<ReplicaState>();
     public DbSet<ReplicationOperation> ReplicationOperations => Set<ReplicationOperation>();
     public DbSet<FailoverExecution> FailoverOperations => Set<FailoverExecution>();
+    public DbSet<FailoverRehearsalRecord> FailoverRehearsals => Set<FailoverRehearsalRecord>();
+    public DbSet<AuditCheckpoint> AuditCheckpoints => Set<AuditCheckpoint>();
     public DbSet<QuorumVoteRecord> QuorumVotes => Set<QuorumVoteRecord>();
     public DbSet<MonitoredApplication> Applications => Set<MonitoredApplication>();
     public DbSet<HealthCheckRow> HealthChecks => Set<HealthCheckRow>();
@@ -179,6 +181,14 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.StatusText).HasMaxLength(DockerContainer.MaxStatusLength);
             e.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
             e.Ignore(x => x.ShortId);
+            e.Ignore(x => x.RestartsInWindow);
+            e.Ignore(x => x.IsRestartLooping);
+            e.Property(x => x.RestartPolicy).HasMaxLength(50);
+            e.Property(x => x.ComposeProject).HasMaxLength(DockerContainer.MaxNameLength);
+            e.Property(x => x.ComposeService).HasMaxLength(DockerContainer.MaxNameLength);
+            e.Property(x => x.Ports).HasMaxLength(DockerContainer.MaxDetailLength);
+            e.Property(x => x.Networks).HasMaxLength(DockerContainer.MaxDetailLength);
+            e.Property(x => x.Mounts).HasMaxLength(DockerContainer.MaxDetailLength);
             e.HasIndex(x => new { x.ServerId, x.ContainerId }).IsUnique();
         });
 
@@ -211,6 +221,9 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.State).HasMaxLength(30);
             e.Property(x => x.RecoveryModel).HasConversion<string>().HasMaxLength(20);
             e.Ignore(x => x.ExpressLimit);
+            e.Ignore(x => x.OptionWarnings);
+            e.Ignore(x => x.NeedsOptionFix);
+            e.Property(x => x.PageVerify).HasMaxLength(40);
             e.HasIndex(x => new { x.ServerId, x.InstanceName, x.Name }).IsUnique();
         });
 
@@ -270,6 +283,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
                 m.Property(x => x.Role).HasConversion<string>().HasMaxLength(20);
                 m.Property(x => x.ShippingPath).HasMaxLength(ReplicationGroup.MaxPathLength);
                 m.Property(x => x.SqlEndpoint).HasMaxLength(255);
+                m.Property(x => x.AgentEndpoint).HasMaxLength(255);
                 m.HasIndex(x => x.ServerId);
             });
             e.Navigation(x => x.Members).HasField("_members").UsePropertyAccessMode(PropertyAccessMode.Field);
@@ -503,6 +517,25 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.ToTable("quorum_votes");
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.GroupId, x.VoterId }).IsUnique();
+        });
+
+        b.Entity<FailoverRehearsalRecord>(e =>
+        {
+            e.ToTable("failover_rehearsals");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.RequestedBy).HasMaxLength(200);
+            e.HasIndex(x => new { x.ReplicationGroupId, x.At });
+        });
+
+        b.Entity<AuditCheckpoint>(e =>
+        {
+            e.ToTable("audit_checkpoints");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.Sequence);
+            e.Property(x => x.EntryHash).HasMaxLength(64);
+            e.Property(x => x.KeyId).HasMaxLength(64);
+            e.Property(x => x.Signature).HasMaxLength(200);
+            e.Ignore(x => x.Payload);
         });
 
         b.Entity<AuditEntry>(e =>

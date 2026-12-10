@@ -25,7 +25,7 @@ import DeleteIcon from '@mui/icons-material/DeleteOutlineOutlined';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import BuildIcon from '@mui/icons-material/BuildCircleOutlined';
-import type { HealthCheck, HealthEndpointInput, MonitoredApplication, Outage, SaveApplication } from '../api/types';
+import type { ApplicationSettings, HealthCheck, HealthEndpointInput, MonitoredApplication, Outage, SaveApplication } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatDateTime } from '../lib/databases';
 import {
@@ -41,6 +41,7 @@ export interface ApplicationsApi {
   listChecks: (id: string) => Promise<HealthCheck[]>;
   scheduleMaintenance: (id: string, startsAt: string, endsAt: string, reason: string) => Promise<MonitoredApplication>;
   endMaintenance: (id: string, windowId: string) => Promise<MonitoredApplication>;
+  getApplicationSettings?: () => Promise<ApplicationSettings>;
 }
 
 interface Props {
@@ -137,6 +138,8 @@ function ApplicationForm({ initial, environmentId, onSave, onClose }: {
 
 export function ApplicationsPage({ api, canManage, environmentId, realtime, now = () => new Date() }: Props) {
   const [apps, setApps] = useState<MonitoredApplication[] | null>(null);
+  const [settings, setSettings] = useState<ApplicationSettings | null>(null);
+  useEffect(() => { api.getApplicationSettings?.().then(setSettings).catch(() => undefined); }, [api]);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<MonitoredApplication | 'new' | null>(null);
   const [history, setHistory] = useState<{ app: MonitoredApplication; outages: Outage[] | null; checks: HealthCheck[] | null } | null>(null);
@@ -224,6 +227,11 @@ export function ApplicationsPage({ api, canManage, environmentId, realtime, now 
         <Box>
           <Typography variant="h5" sx={{ fontWeight: 700 }}>Aplicações</Typography>
           <Typography variant="body1" color="text.secondary">Health checks HTTP/HTTPS feitos pelo BIM, disponibilidade e manutenção</Typography>
+          {settings && (
+            <Typography variant="caption" color="text.secondary">
+              {`Resultados brutos guardados por ${settings.healthCheckRetentionDays} dias (Retention:HealthCheckDays). As indisponibilidades ficam sempre.`}
+            </Typography>
+          )}
         </Box>
         {canManage && <Button variant="contained" startIcon={<AddIcon />} onClick={() => setEditing('new')}>Nova aplicação</Button>}
       </Stack>

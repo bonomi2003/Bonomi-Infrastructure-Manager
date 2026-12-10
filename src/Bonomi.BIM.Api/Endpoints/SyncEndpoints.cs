@@ -36,7 +36,7 @@ internal static class SyncEndpoints
         }).RequireAuthorization(Permissions.SyncManage);
 
         g.MapPut("/{id:guid}/members/{memberId:guid}/shipping-path", async (Guid id, Guid memberId, ChangeShippingPathRequest req, SyncService svc, HttpContext http, CancellationToken ct)
-            => Results.Ok(await svc.ChangeShippingPathAsync(id, memberId, req.ShippingPath, http.ToActor(), ct)))
+            => Results.Ok(await svc.ChangeShippingPathAsync(id, memberId, req, http.ToActor(), ct)))
             .RequireAuthorization(Permissions.SyncManage);
 
         g.MapDelete("/{id:guid}", async (Guid id, string? reason, SyncService svc, HttpContext http, CancellationToken ct) =>

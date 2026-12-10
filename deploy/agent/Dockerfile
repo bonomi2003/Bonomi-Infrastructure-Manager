@@ -5,7 +5,7 @@ COPY global.json Directory.Build.props ./
 COPY src/ src/
 RUN dotnet publish src/Bonomi.BIM.Agent/Bonomi.BIM.Agent.csproj -c Release -o /app
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
 ENV Agent__StateDirectory=/var/lib/bonomi-agent

@@ -11,8 +11,13 @@ namespace Bonomi.BIM.Agent.SqlServer.Sync;
 /// </summary>
 public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper, IReplicaRestorer? restorer, string stateDirectory,
     Action<string>? log = null, IPrimaryProbe? probe = null, IFailoverSql? sql = null, FencedDatabases? fenced = null,
-    Func<DateTimeOffset>? clock = null)
+    Func<DateTimeOffset>? clock = null, IPeerShipper? peerShipper = null)
 {
+    private volatile IReadOnlyList<SyncAssignment> _current = [];
+
+    /// <summary>Últimas atribuições conhecidas: o receptor do envio direto autoriza por elas (SDD §23.3).</summary>
+    public IReadOnlyList<SyncAssignment> CurrentAssignments => _current;
+
     public const string SelfFenceFile = "self-fenced.json";
     /// <summary>Sem atribuição fresca do BIM por este tempo, o primário isolado se põe em READ_ONLY (SDD §22.1).</summary>
     public static readonly TimeSpan Lease = Bonomi.BIM.Domain.Failover.AutomaticFailoverDecider.Lease;
@@ -34,6 +39,7 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
     public async Task RunOnceAsync(ISyncGateway gateway, CancellationToken ct)
     {
         var (assignments, fresh) = await AssignmentsAsync(gateway, ct);
+        _current = assignments;
         // Sem o BIM, os relatórios só esperariam o timeout do gRPC e atrasariam a checagem do arrendamento (§22.8).
         _offline = !fresh;
         var now = _clock();
@@ -71,9 +77,16 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
         {
             if (fenced?.Contains(db) == true) continue;
             var backups = await source.ListShippableAsync(db, ct);
-            foreach (var dest in a.Destinations)
+            // Destinos com endpoint do agente vão direto por mTLS; os demais, pela pasta (SDD §23.2, D19).
+            var targets = a.Targets is { Count: > 0 } t ? t : a.Destinations.Select(d => new ShippingTarget(Guid.Empty, d, null, null, null)).ToList();
+            foreach (var target in targets)
             {
-                var r = await shipper.ShipAsync(db, backups, dest, ct);
+                var dest = target.AgentEndpoint ?? target.ShippingPath ?? "";
+                var r = target.AgentEndpoint is null ? await shipper.ShipAsync(db, backups, dest, ct)
+                    : peerShipper is null ? new ShipResult(0, "envio direto entre agentes não está disponível neste agente")
+                    : target.PeerAgentId is null || target.PeerThumbprint is null
+                        ? new ShipResult(0, "o agente do secundário ainda não tem certificado mTLS vigente no BIM")
+                        : await peerShipper.ShipAsync(target, a, db, backups, ct);
                 var key = $"{db}->{dest}";
                 if (r.Error != _lastShipError.GetValueOrDefault(key) && r.Error is not null) log?.Invoke($"Envio de {db} para {dest}: {r.Error}");
                 _lastShipError[key] = r.Error;

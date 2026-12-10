@@ -54,3 +54,43 @@ describe('AuditPage', () => {
     expect(await screen.findByTestId('chain')).toHaveTextContent('Cadeia violada');
   });
 });
+
+describe('AuditPage — checkpoint assinado (SDD §26, D37)', () => {
+  const verification = (ok: boolean) => ({
+    chainValid: true, checkpointsValid: ok, entries: 120, checkpoints: 5, keyId: 'ab12cd34ef56ab78', checkedAt: '2026-12-10T12:00:00Z',
+    lastCheckpoint: { sequence: 118, entryHash: 'f'.repeat(64), entryAt: '2026-12-10T11:00:00Z', createdAt: '2026-12-10T11:00:05Z', keyId: 'ab12cd34ef56ab78', signature: 'x', payload: 'p' },
+    problem: ok ? null : 'O registro da sequência 40 não confere com o checkpoint assinado: a cadeia foi reescrita.',
+  });
+
+  function renderWith(ok: boolean) {
+    const api: AuditApi = {
+      listAudit: vi.fn(() => Promise.resolve({ items: [entry(1)], chainValid: true, nextBefore: null })),
+      exportAudit: vi.fn(() => Promise.resolve(new Blob([]))),
+      verifyAudit: vi.fn(() => Promise.resolve(verification(ok))),
+      exportCheckpoints: vi.fn(() => Promise.resolve(new Blob(['{}']))),
+    };
+    const saveBlob = vi.fn();
+    render(<ThemeProvider theme={buildTheme('dark')}><AuditPage api={api} saveBlob={saveBlob} /></ThemeProvider>);
+    return { api, saveBlob };
+  }
+
+  it('verifica a integridade com os checkpoints e baixa os checkpoints', async () => {
+    const { api, saveBlob } = renderWith(true);
+    await userEvent.click(await screen.findByRole('button', { name: 'Verificar integridade' }));
+
+    const box = await screen.findByTestId('verification');
+    expect(within(box).getByText(/120 registros e 5 checkpoints assinados conferidos/)).toBeInTheDocument();
+    expect(within(box).getByText(/sequência 118/)).toBeInTheDocument();
+    expect(within(box).getByText(/ab12cd34ef56ab78/)).toBeInTheDocument();
+    expect(api.verifyAudit).toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Baixar checkpoints' }));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(expect.stringMatching(/^checkpoints-auditoria-.*\.json$/), expect.any(Blob)));
+  });
+
+  it('mostra o problema quando a cadeia foi reescrita', async () => {
+    renderWith(false);
+    await userEvent.click(await screen.findByRole('button', { name: 'Verificar integridade' }));
+    expect(await screen.findByText(/a cadeia foi reescrita/)).toBeInTheDocument();
+  });
+});

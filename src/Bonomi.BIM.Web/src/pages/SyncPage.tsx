@@ -46,7 +46,7 @@ interface Props {
   loadServers: () => Promise<ServerSummary[]>;
   loadDatabases: (serverId: string) => Promise<Database[]>;
   createGroup: (body: CreateSyncGroup) => Promise<SyncGroup>;
-  changeShippingPath: (groupId: string, memberId: string, shippingPath: string) => Promise<SyncGroup>;
+  changeShippingPath: (groupId: string, memberId: string, shippingPath: string, agentEndpoint: string | null) => Promise<SyncGroup>;
   removeGroup: (groupId: string, reason: string) => Promise<void>;
   folders: FolderApi;
   realtime?: RealtimeSource;
@@ -218,7 +218,9 @@ export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage,
                         <TableCell sx={{ fontWeight: 600 }}>{r.databaseName}</TableCell>
                         <TableCell>
                           <Typography variant="body2">{r.serverName}</Typography>
-                          <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>{r.shippingPath}</Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
+                            {shippingLabel(r.shippingPath, g.members?.find((m) => m.memberId === r.memberId)?.agentEndpoint)}
+                          </Typography>
                         </TableCell>
                         <TableCell>
                           <Chip size="small" variant="outlined" color={syncStateTone(r.state)} label={syncStateLabel(r.state)} />
@@ -295,7 +297,7 @@ export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage,
       {editing && (
         <EditPathsDialog group={editing} folders={folders} onClose={() => setEditing(null)}
           onSave={async (changes) => {
-            for (const c of changes) await changeShippingPath(editing.id, c.memberId, c.path);
+            for (const c of changes) await changeShippingPath(editing.id, c.memberId, c.path, c.agentEndpoint);
             setEditing(null);
             setNotice({ text: `${editing.name}: pasta de entrega atualizada. O primário reenvia os backups para a pasta nova.`, severity: 'success' });
             await refresh();
@@ -319,39 +321,74 @@ export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage,
   );
 }
 
+type ShippingMode = 'folder' | 'direct';
+
+/** Como o secundário recebe (SDD §23): pasta compartilhada ou direto do agente do primário por mTLS. */
+function shippingLabel(path: string | null | undefined, agentEndpoint: string | null | undefined) {
+  return agentEndpoint ? `direto: ${agentEndpoint}` : (path ?? '');
+}
+
+const endpointPattern = /^[^\s:]+:\d{1,5}$/;
+
 function EditPathsDialog({ group, folders, onClose, onSave }: {
   group: SyncGroup;
   folders: FolderApi;
   onClose: () => void;
-  onSave: (changes: { memberId: string; path: string }[]) => Promise<void>;
+  onSave: (changes: { memberId: string; path: string; agentEndpoint: string | null }[]) => Promise<void>;
 }) {
-  const secondaries = (group.members ?? []).filter((m) => m.role === 'Secondary').length > 0
-    ? (group.members ?? []).filter((m) => m.role === 'Secondary').map((m) => ({ memberId: m.memberId, serverName: m.serverName, path: m.shippingPath ?? '' }))
-    : [...new Map(group.replicas.map((r) => [r.memberId, { memberId: r.memberId, serverName: r.serverName, path: r.shippingPath }])).values()];
+  const members = (group.members ?? []).filter((m) => m.role === 'Secondary');
+  const secondaries = members.length > 0
+    ? members.map((m) => ({ memberId: m.memberId, serverName: m.serverName, path: m.shippingPath ?? '', endpoint: m.agentEndpoint ?? '' }))
+    : [...new Map(group.replicas.map((r) => [r.memberId, { memberId: r.memberId, serverName: r.serverName, path: r.shippingPath, endpoint: '' }])).values()];
   const [paths, setPaths] = useState<Record<string, string>>(Object.fromEntries(secondaries.map((s) => [s.memberId, s.path])));
+  const [endpoints, setEndpoints] = useState<Record<string, string>>(Object.fromEntries(secondaries.map((s) => [s.memberId, s.endpoint])));
+  const [modes, setModes] = useState<Record<string, ShippingMode>>(
+    Object.fromEntries(secondaries.map((s) => [s.memberId, s.endpoint ? 'direct' : 'folder'])));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const changes = secondaries.filter((s) => (paths[s.memberId] ?? '').trim() && paths[s.memberId].trim() !== s.path)
-    .map((s) => ({ memberId: s.memberId, path: paths[s.memberId].trim() }));
+  const changes = secondaries.flatMap((s): { memberId: string; path: string; agentEndpoint: string | null }[] => {
+    const path = (paths[s.memberId] ?? '').trim();
+    if (modes[s.memberId] === 'direct') {
+      const endpoint = (endpoints[s.memberId] ?? '').trim();
+      if (!endpointPattern.test(endpoint) || (endpoint === s.endpoint && path === s.path)) return [];
+      return [{ memberId: s.memberId, path: s.endpoint ? path : '', agentEndpoint: endpoint }];
+    }
+    if (!path || (path === s.path && !s.endpoint)) return [];
+    return [{ memberId: s.memberId, path, agentEndpoint: null }];
+  });
 
   const save = async () => {
     setBusy(true); setError(null);
     try { await onSave(changes); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
 
+  const native = { select: { native: true }, inputLabel: { shrink: true } } as const;
   return (
     <Dialog open onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle>Pastas de entrega de {group.name}</DialogTitle>
+      <DialogTitle>Envio dos backups de {group.name}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           {error && <Alert severity="error">{error}</Alert>}
           <Typography variant="body2" color="text.secondary">
-            {`É a pasta de entrada de cada secundário, como ${group.primaryServerName} a enxerga. Depois de salvar, o primário reenvia os backups para a pasta nova.`}
+            {`Pasta compartilhada: a pasta de entrada de cada secundário, como ${group.primaryServerName} a enxerga. `
+              + 'Direto entre agentes: o agente do primário envia ao agente do secundário por mTLS, sem pasta compartilhada. '
+              + 'Depois de salvar, o primário reenvia os backups pelo caminho novo.'}
           </Typography>
           {secondaries.map((s) => (
-            <FolderPicker key={s.memberId} serverId={group.primaryServerId} serverName={group.primaryServerName}
-              label={`Pasta de entrega para ${s.serverName}`} value={paths[s.memberId] ?? ''} api={folders}
-              onChange={(v) => setPaths((cur) => ({ ...cur, [s.memberId]: v }))} />
+            <Stack key={s.memberId} spacing={1}>
+              <TextField select label={`Forma de envio para ${s.serverName}`} value={modes[s.memberId]} slotProps={native}
+                onChange={(e) => setModes((cur) => ({ ...cur, [s.memberId]: e.target.value as ShippingMode }))}>
+                <option value="folder">Pasta compartilhada</option>
+                <option value="direct">Direto entre agentes (mTLS)</option>
+              </TextField>
+              {modes[s.memberId] === 'direct'
+                ? <TextField label={`Endereço do agente de ${s.serverName}`} value={endpoints[s.memberId] ?? ''}
+                    onChange={(e) => setEndpoints((cur) => ({ ...cur, [s.memberId]: e.target.value }))}
+                    helperText="host:porta do recebedor do agente (Agent:Peer:Port, normalmente 8444)" />
+                : <FolderPicker serverId={group.primaryServerId} serverName={group.primaryServerName}
+                    label={`Pasta de entrega para ${s.serverName}`} value={paths[s.memberId] ?? ''} api={folders}
+                    onChange={(v) => setPaths((cur) => ({ ...cur, [s.memberId]: v }))} />}
+            </Stack>
           ))}
         </Stack>
       </DialogContent>
@@ -406,6 +443,8 @@ function CreateGroupDialog({ loadServers, loadDatabases, folders, onClose, onCre
   const [selected, setSelected] = useState<string[]>([]);
   const [secondary, setSecondary] = useState('');
   const [path, setPath] = useState('');
+  const [mode, setMode] = useState<ShippingMode>('folder');
+  const [agentEndpoint, setAgentEndpoint] = useState('');
   const [interval, setInterval_] = useState('30');
   const [warning, setWarning] = useState('120');
   const [critical, setCritical] = useState('600');
@@ -421,14 +460,17 @@ function CreateGroupDialog({ loadServers, loadDatabases, folders, onClose, onCre
       .catch((e) => setError(errorText(e)));
   }, [primary, loadDatabases]);
 
-  const valid = name.trim() && primary && secondary && secondary !== primary && selected.length > 0 && path.trim();
+  const delivery = mode === 'direct' ? endpointPattern.test(agentEndpoint.trim()) : !!path.trim();
+  const valid = name.trim() && primary && secondary && secondary !== primary && selected.length > 0 && delivery;
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
       await onCreate({
         name: name.trim(), primaryServerId: primary, databases: selected,
-        secondaries: [{ serverId: secondary, shippingPath: path.trim() }],
+        secondaries: [mode === 'direct'
+          ? { serverId: secondary, shippingPath: '', agentEndpoint: agentEndpoint.trim() }
+          : { serverId: secondary, shippingPath: path.trim() }],
         synchronizationIntervalSeconds: Number(interval), warningLagSeconds: Number(warning), criticalLagSeconds: Number(critical),
       });
     } catch (e) {
@@ -468,9 +510,17 @@ function CreateGroupDialog({ loadServers, loadDatabases, folders, onClose, onCre
             <option value="">Selecione</option>
             {servers.filter((s) => s.id !== primary).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </TextField>
-          <FolderPicker serverId={primary} serverName={servers.find((s) => s.id === primary)?.name ?? 'o primário'}
-            label="Pasta de entrega (vista pelo primário)" value={path} onChange={setPath} api={folders}
-            helperText="Pasta de entrada do secundário como o primário a enxerga. Use Procurar e Testar para não errar." />
+          <TextField select label="Forma de envio" value={mode} onChange={(e) => setMode(e.target.value as ShippingMode)}
+            slotProps={{ ...native, inputLabel: { shrink: true } }}>
+            <option value="folder">Pasta compartilhada</option>
+            <option value="direct">Direto entre agentes (mTLS)</option>
+          </TextField>
+          {mode === 'direct'
+            ? <TextField label="Endereço do agente do secundário" value={agentEndpoint} onChange={(e) => setAgentEndpoint(e.target.value)}
+                helperText="host:porta do recebedor do agente (Agent:Peer:Port, normalmente 8444). Não precisa de pasta compartilhada." />
+            : <FolderPicker serverId={primary} serverName={servers.find((s) => s.id === primary)?.name ?? 'o primário'}
+                label="Pasta de entrega (vista pelo primário)" value={path} onChange={setPath} api={folders}
+                helperText="Pasta de entrada do secundário como o primário a enxerga. Use Procurar e Testar para não errar." />}
           <Stack direction="row" spacing={2}>
             <TextField label="Frequência (s)" type="number" value={interval} onChange={(e) => setInterval_(e.target.value)} />
             <TextField label="Alerta (s)" type="number" value={warning} onChange={(e) => setWarning(e.target.value)} />

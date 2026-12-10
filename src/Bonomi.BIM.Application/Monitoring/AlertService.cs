@@ -55,7 +55,8 @@ public sealed record AlertObservation(AlertKey Key, string RootResource, string 
 public sealed class AlertService(
     IAlertRepository alerts, IServerRepository servers, IDatabaseRepository databases, IApplicationRepository apps, SyncService sync,
     ApplicationService applications, IEnumerable<INotificationSender> senders, ISecretProtector secrets, IAuditLog audit, IClock clock,
-    IRealtimeNotifier? notifier = null, Agents.IAgentCommandRepository? commands = null, Acronis.IAcronisRepository? acronis = null)
+    IRealtimeNotifier? notifier = null, Agents.IAgentCommandRepository? commands = null, Docker.IDockerRepository? docker = null,
+    Acronis.IAcronisRepository? acronis = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly IRealtimeNotifier _notifier = notifier ?? NullRealtimeNotifier.Instance;
@@ -136,6 +137,17 @@ public sealed class AlertService(
             if (await RouteAsync(state, transition, now, ct) is { } id) touched.Add(id);
         }
 
+        // Container que sumiu do inventário (removido) não é mais observado: o alerta dele volta ao normal (SDD §24, D23).
+        var observed = observations.Select(o => o.Key).ToHashSet();
+        foreach (var state in states.Values.Where(s => s.RuleKey == AlertRule.Keys.ContainerRestartLoop && s.Level != AlertLevel.Normal
+                                                       && !observed.Contains(s.Key)))
+        {
+            var transition = state.Apply(AlertLevel.Normal, "Container removido do servidor", state.RootName, now);
+            if (transition == AlertTransition.None) continue;
+            transitions++;
+            if (await RouteAsync(state, transition, now, ct) is { } id) touched.Add(id);
+        }
+
         await alerts.SaveChangesAsync(ct);
         foreach (var id in touched) await _notifier.IncidentChangedAsync(id, ct);
         return transitions;
@@ -201,6 +213,17 @@ public sealed class AlertService(
                 list.Add(new(new(AlertRule.Keys.SqlExpress, $"database/{db.Id}"), root, rootName, usage,
                     $"Banco {db.Name} em {usage:0} % do limite do Express", Window: [usage], Suppressed: maintenance));
             }
+            // SDD §25 (D27/D28): AUTO_CLOSE e bloqueios.
+            if (db.AutoClose is { } autoClose)
+                list.Add(new(new(AlertRule.Keys.SqlAutoClose, $"database/{db.Id}/auto-close"), root, rootName, autoClose ? 1 : 0,
+                    autoClose ? $"Banco {db.Name} com AUTO_CLOSE ligado (lento e esconde o uso do log)" : $"AUTO_CLOSE de {db.Name} desligado",
+                    Window: [autoClose ? 1 : 0], Suppressed: maintenance));
+            if (db.LongestBlockSeconds is { } block)
+                list.Add(new(new(AlertRule.Keys.SqlBlocking, $"database/{db.Id}/blocking"), root, rootName, block,
+                    block == 0 ? $"Sem bloqueios em {db.Name}"
+                        : $"{db.BlockedSessions ?? 0} sessão(ões) bloqueada(s) em {db.Name}, a maior há {block} s",
+                    Window: [block], Suppressed: maintenance));
+
             var recent = await databases.ListBackupsAsync(db.Id, 20, ct);
             var failures = recent.OrderByDescending(b => b.FinishedAt).TakeWhile(b => b.Status != BackupRecordStatus.Verified).Count();
             if (recent.Count > 0)
@@ -222,6 +245,22 @@ public sealed class AlertService(
                             : $"Teste de restauração de {db.Name} falhou ({failed} seguido(s)): {tests[0].ErrorMessage}",
                         Window: [failed], Suppressed: maintenance));
                 }
+            }
+        }
+
+        // Loop de reinício (SDD §24, D23): incidente no servidor do container.
+        if (docker is not null)
+        {
+            foreach (var c in (await docker.ListAsync(null, ct)).Where(c => c.RestartCount is not null || c.State == Domain.Docker.ContainerState.Restarting))
+            {
+                var root = $"server/{c.ServerId}";
+                var restarts = c.State == Domain.Docker.ContainerState.Restarting
+                    ? Math.Max(c.RestartsInWindow, Domain.Docker.DockerContainer.RestartLoopThreshold) : c.RestartsInWindow;
+                var maintenance = serverList.FirstOrDefault(s => s.Id == c.ServerId)?.InMaintenance ?? false;
+                list.Add(new(new(AlertRule.Keys.ContainerRestartLoop, $"{root}/container/{c.ContainerId[..12]}"), root,
+                    serverNames.GetValueOrDefault(c.ServerId, "Servidor"), restarts,
+                    restarts == 0 ? $"Container {c.Name} estável" : $"Container {c.Name} com {restarts} reinício(s) em 10 min ({c.StatusText})",
+                    Window: [restarts], Suppressed: maintenance));
             }
         }
 

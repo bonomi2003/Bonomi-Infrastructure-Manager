@@ -21,6 +21,7 @@ public class BimApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Database:InMemoryName", $"bim-tests-{Guid.NewGuid()}");
         builder.UseSetting("Database:ApplyMigrations", "true");
         builder.UseSetting("Monitoring:WorkersEnabled", "false");
+        builder.UseSetting("Audit:CheckpointDirectory", Path.Combine(Path.GetTempPath(), $"bim-audit-{Guid.NewGuid():N}"));
         builder.UseSetting("Security:AuthRateLimitPerMinute", AuthRateLimit.ToString());
         builder.UseSetting("Bootstrap:AdminEmail", AdminEmail);
         builder.UseSetting("Bootstrap:AdminPassword", AdminPassword);

@@ -153,6 +153,10 @@ internal sealed class InMemoryFailoverRepository : Bonomi.BIM.Application.Failov
     public Task<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverExecution>> ListByStatusAsync(Bonomi.BIM.Domain.Failover.FailoverExecutionStatus status, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverExecution>>(Operations.Where(o => o.Status == status).ToList());
     public Task<bool> HasActiveAsync(Guid groupId, CancellationToken ct) => Task.FromResult(Operations.Any(o => o.ReplicationGroupId == groupId && o.IsActive));
+    public List<Bonomi.BIM.Domain.Failover.FailoverRehearsalRecord> Rehearsals { get; } = new();
+    public Task AddRehearsalAsync(Bonomi.BIM.Domain.Failover.FailoverRehearsalRecord rehearsal, CancellationToken ct) { Rehearsals.Add(rehearsal); return Task.CompletedTask; }
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverRehearsalRecord>> ListRehearsalsAsync(Guid? groupId, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverRehearsalRecord>>(Rehearsals.Where(r => groupId is null || r.ReplicationGroupId == groupId).OrderByDescending(r => r.At).Take(take).ToList());
 }
 
 internal sealed class InMemoryApplicationRepository : Bonomi.BIM.Application.Monitoring.IApplicationRepository
