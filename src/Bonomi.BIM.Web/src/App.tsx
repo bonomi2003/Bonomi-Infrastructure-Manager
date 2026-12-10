@@ -119,7 +119,8 @@ export default function App() {
             canRunBackups={user.permissions.includes('backups.run')} realtime={realtime}
             loadRestoreTests={api.listRestoreTests} requestRestoreTest={api.requestRestoreTest}
             loadBackupPolicy={api.getBackupPolicy} saveBackupPolicy={api.saveBackupPolicy}
-            pointInTime={api} canRestore={user.permissions.includes('restores.run')} />
+            pointInTime={api} canRestore={user.permissions.includes('restores.run')}
+            sqlTools={api} canDiagnose={user.permissions.includes('databases.diagnose')} canManageDatabases={user.permissions.includes('databases.manage')} />
         )}
         {page === 'Sincronização' && (
           <SyncPage loadGroups={api.listSyncGroups} loadOperations={api.listSyncOperations} pause={api.pauseSyncGroup}

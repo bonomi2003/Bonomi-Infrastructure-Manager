@@ -48,7 +48,8 @@ public sealed record ContainerReportDetails(
 /// <summary>Banco reportado pelo agente (SDD §14.2). EngineEdition 4 = Express.</summary>
 public sealed record DatabaseReport(
     string InstanceName, string Version, string Edition, int EngineEdition, string Name, string State, string RecoveryModel,
-    long DataSizeBytes, long LogSizeBytes, long? LogUsedBytes, int ActiveConnections);
+    long DataSizeBytes, long LogSizeBytes, long? LogUsedBytes, int ActiveConnections,
+    bool? AutoClose = null, bool? AutoShrink = null, string? PageVerify = null, int? BlockedSessions = null, int? LongestBlockSeconds = null);
 
 /// <summary>Resultado de um backup executado pelo agente (SDD §14.3). BackupType: Full | TransactionLog.</summary>
 public sealed record BackupReport(

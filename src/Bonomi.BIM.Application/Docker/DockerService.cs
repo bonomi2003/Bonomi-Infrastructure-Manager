@@ -232,8 +232,8 @@ public sealed class DockerService(
 
         if (command.Status == AgentCommandStatus.Dispatched) command.MarkRunning(now);
         // A árvore de pastas é o único resultado grande (SDD §21.5).
-        var max = command.CommandType is AgentCommandType.BrowseFolders or AgentCommandType.ContainerLogs or AgentCommandType.ListDockerResources
-            ? MaxLargeResult : 1000;
+        var max = command.CommandType is AgentCommandType.BrowseFolders or AgentCommandType.SqlDiagnostics or AgentCommandType.ContainerLogs
+            or AgentCommandType.ListDockerResources ? MaxLargeResult : 1000;
         if (result.Succeeded) command.Complete(Limit(result.Result, max) ?? "", now);
         else command.Fail(Limit(result.Error) ?? "Falha sem detalhes.", now);
 
@@ -270,6 +270,9 @@ public sealed class DockerService(
 
     private static string AuditActionFor(AgentCommandType type) => type switch
     {
+        AgentCommandType.SqlDiagnostics => "database.diagnostics",
+        AgentCommandType.SetDatabaseOption => "database.options.fix",
+        AgentCommandType.CreateDatabase => "database.create",
         AgentCommandType.ContainerLogs => "docker.container.logs",
         AgentCommandType.UpdateContainer => "docker.container.update",
         AgentCommandType.ListDockerResources => "docker.resources.list",

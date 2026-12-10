@@ -60,6 +60,7 @@ public sealed class AgentWorker(
             {
                 handlers.AddRange(SqlBackupCommandHandler.All(coordinator!, () => _gateway));
                 handlers.AddRange(FailoverCommandHandler.All(actions!));
+                handlers.AddRange(SqlToolsCommandHandler.All(new SqlDatabaseTools(o.SqlServer.ConnectionString!)));
                 if (_restoreTester is { } tester) handlers.Add(new RestoreTestCommandHandler(tester.RunAsync));
                 if (_pointInTime is { } pit) handlers.Add(new PointInTimeCommandHandler(pit.RunAsync));
                 loops.Add(RunSqlLoopAsync(sqlLoopInstance, ct));

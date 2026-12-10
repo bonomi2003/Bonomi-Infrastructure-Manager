@@ -180,3 +180,20 @@ Resultado na nuvem (2026-12-10):
 - edição conferida no `docker inspect`;
 - o loop detectado 30 s depois de criado;
 - incidente crítico no SQL-01 em 40 s, fechado 20 s depois da remoção do container.
+
+## Diagnóstico do SQL Server e novo banco (sprint 15, SDD §25)
+
+Na tela **Bancos**:
+
+- **Novo banco** cria um banco pelo agente, com AUTO_CLOSE desligado e PAGE_VERIFY CHECKSUM. O primeiro backup completo sai sozinho.
+- Os chips mostram AUTO_CLOSE/AUTO_SHRINK ligados, PAGE_VERIFY diferente de CHECKSUM e sessões bloqueadas.
+- **Corrigir opções** (ícone laranja na linha do banco) desliga o que estiver errado.
+- **Diagnóstico SQL-01** abre as consultas pesadas (por CPU, duração ou leituras), a cadeia de bloqueio e os últimos deadlocks.
+
+Roteiro automático (banco novo, AUTO_CLOSE, bloqueio de 100 s com alerta, consulta pesada e deadlock forçado; cerca de 4 min).
+Ele cria um banco `LabDiagNNNNN` no SQL-01 e o apaga no fim:
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v ./deploy/lab:/suite:ro bootstrap python -u /suite/sql_e2e.py
+```

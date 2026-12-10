@@ -137,7 +137,28 @@ export interface Database {
   expressUsagePercent: number;
   backupChain: BackupChain;
   reportedAt: string;
+  /** Opções e bloqueios (SDD §25). */
+  autoClose?: boolean | null;
+  autoShrink?: boolean | null;
+  pageVerify?: string | null;
+  optionWarnings?: string[];
+  blockedSessions?: number | null;
+  longestBlockSeconds?: number | null;
 }
+
+export type DiagnosticsKind = 'queries' | 'blocking' | 'deadlocks';
+export type QueryOrder = 'cpu' | 'duration' | 'reads';
+export interface QueryStat {
+  text: string; database: string | null; executions: number; totalCpuMs: number; totalDurationMs: number; totalLogicalReads: number;
+  avgCpuMs: number; avgDurationMs: number; avgLogicalReads: number; lastExecution: string | null;
+}
+export interface BlockingSession {
+  sessionId: number; blockedBy: number; isHeadBlocker: boolean; login: string | null; host: string | null; program: string | null;
+  database: string | null; waitType: string | null; waitSeconds: number; status: string | null; text: string | null;
+}
+export interface DeadlockProcess { id: string; victim: boolean; database: string | null; login: string | null; host: string | null; text: string | null }
+export interface DeadlockReport { at: string; processes: DeadlockProcess[] }
+export interface CreateDatabase { name: string; recoveryModel: string; collation: string | null }
 
 export interface Backup {
   id: string;

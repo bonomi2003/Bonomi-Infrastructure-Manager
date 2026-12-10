@@ -1,6 +1,6 @@
 import type {
   AutomaticFailover, AutomaticFailoverSettings,
-  Backup, Container, ContainerAction, ContainerSettings, DockerStack, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
+  Backup, Container, ContainerAction, ContainerSettings, DockerStack, CreateDatabase, DiagnosticsKind, QueryOrder, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
   NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore, ServerDetail, CreateServer, RegisterServerResult, MetricSample,
@@ -86,6 +86,11 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
         { 'Idempotency-Key': idempotencyKey }),
     listDatabases: (serverId?: string) =>
       request<Database[]>('GET', `/api/v1/databases${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
+    diagnose: (serverId: string, kind: DiagnosticsKind, orderBy?: QueryOrder) =>
+      request<OperationAccepted>('POST', `/api/v1/databases/servers/${encodeURIComponent(serverId)}/diagnostics`, { kind, orderBy: orderBy ?? null }),
+    fixOptions: (databaseId: string) => request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/fix-options`),
+    createDatabase: (serverId: string, body: CreateDatabase) =>
+      request<OperationAccepted>('POST', `/api/v1/databases/servers/${encodeURIComponent(serverId)}`, body),
     listBackups: (databaseId: string) => request<Backup[]>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups?take=50`),
     requestBackup: (databaseId: string, type: 'Full' | 'Log', idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups`, { type },

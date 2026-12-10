@@ -216,6 +216,9 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.State).HasMaxLength(30);
             e.Property(x => x.RecoveryModel).HasConversion<string>().HasMaxLength(20);
             e.Ignore(x => x.ExpressLimit);
+            e.Ignore(x => x.OptionWarnings);
+            e.Ignore(x => x.NeedsOptionFix);
+            e.Property(x => x.PageVerify).HasMaxLength(40);
             e.HasIndex(x => new { x.ServerId, x.InstanceName, x.Name }).IsUnique();
         });
 

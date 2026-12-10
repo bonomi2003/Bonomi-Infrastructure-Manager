@@ -129,6 +129,12 @@ message DatabaseInfo {
   int64 log_size_bytes = 9;
   optional int64 log_used_bytes = 10;
   int32 active_connections = 11;
+  // Sprint 15 (SDD §25, D27/D28). Ausentes em agentes antigos.
+  optional bool auto_close = 12;
+  optional bool auto_shrink = 13;
+  string page_verify = 14;
+  optional int32 blocked_sessions = 15;
+  optional int32 longest_block_seconds = 16;
 }
 
 message DatabaseInventory {

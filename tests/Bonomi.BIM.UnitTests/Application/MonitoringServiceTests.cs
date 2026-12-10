@@ -181,7 +181,7 @@ public class AlertServiceTests
     public async Task Default_rules_are_created_and_editable_with_audit()
     {
         var rules = await _sut.ListRulesAsync(default);
-        Assert.Equal(11, rules.Count);
+        Assert.Equal(13, rules.Count);
         var updated = await _sut.UpdateRuleAsync("cpu.sustained", new UpdateAlertRuleRequest(70, 85, 3, true), Ops, default);
         Assert.Equal(70, updated.Warning);
         Assert.Contains(_audit.Entries, e => e.Action == "alert.rule.update" && e.Details!.Contains("antes=75/90/4"));
@@ -231,6 +231,23 @@ public class AlertServiceTests
         Assert.Equal(IncidentStatus.Resolved, incident.Status);
         Assert.True(incident.AutoResolved);
         Assert.Equal(2, _alerts.Deliveries.Count(d => d.Event == NotificationEvent.Resolved));
+    }
+
+    [Fact, Trait("Req", "RF054"), Trait("Req", "RF055")]
+    public async Task Auto_close_warns_and_long_blocking_is_critical_on_the_server_incident()
+    {
+        await ServerAsync();
+        var agent = _server.Agent!;
+        var dbService = new DatabaseService(_servers, _dbs, _commands, _audit, _clock);
+        await dbService.ReportDatabasesAsync(agent.Id, agent.CertificateThumbprint!, [
+            new Bonomi.BIM.Contracts.Agents.DatabaseReport("SQLEXPRESS", "16.0", "Express", 4, "LabDb", "ONLINE", "FULL", 1, 1, 1, 3,
+                AutoClose: true, AutoShrink: false, PageVerify: "CHECKSUM", BlockedSessions: 2, LongestBlockSeconds: 150)], default);
+        await StepAsync();
+
+        var incident = Assert.Single(_alerts.Incidents);
+        Assert.Equal(AlertLevel.Critical, incident.Severity);
+        Assert.Contains(_alerts.States, s => s.RuleKey == "sqlserver.auto-close" && s.Level == AlertLevel.Warning && s.Message.Contains("AUTO_CLOSE"));
+        Assert.Contains(_alerts.States, s => s.RuleKey == "sqlserver.blocking" && s.Level == AlertLevel.Critical && s.Message.Contains("150 s"));
     }
 
     [Fact, Trait("Req", "RF042")]

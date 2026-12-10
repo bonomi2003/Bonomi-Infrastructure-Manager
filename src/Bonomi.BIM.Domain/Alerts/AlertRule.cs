@@ -55,6 +55,8 @@ public sealed class AlertRule
         public const string BackupFailure = "backup.failure";
         public const string RestoreTestFailed = "restore.test.failed";
         public const string ContainerRestartLoop = "container.restart-loop";
+        public const string SqlAutoClose = "sqlserver.auto-close";
+        public const string SqlBlocking = "sqlserver.blocking";
     }
 
     /// <summary>Valores iniciais da seção 10 da especificação.</summary>
@@ -71,6 +73,8 @@ public sealed class AlertRule
         Create(Keys.BackupFailure, "Backups com falha seguidos", 1, 3, 1, false),
         Create(Keys.RestoreTestFailed, "Testes de restauração com falha seguidos", 1, 1, 1, false),
         Create(Keys.ContainerRestartLoop, "Reinícios de container em 10 min", 3, 5, 1, false),
+        Create(Keys.SqlAutoClose, "Banco com AUTO_CLOSE ligado", 1, 2, 1, false),
+        Create(Keys.SqlBlocking, "Bloqueio no SQL Server (s)", 30, 120, 1, false),
     ];
 }
 

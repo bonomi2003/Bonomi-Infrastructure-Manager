@@ -530,6 +530,15 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<int>("ActiveConnections")
                         .HasColumnType("integer");
 
+                    b.Property<bool?>("AutoClose")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool?>("AutoShrink")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("BlockedSessions")
+                        .HasColumnType("integer");
+
                     b.Property<long>("DataSizeBytes")
                         .HasColumnType("bigint");
 
@@ -552,10 +561,17 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<long?>("LogUsedBytes")
                         .HasColumnType("bigint");
 
+                    b.Property<int?>("LongestBlockSeconds")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<string>("PageVerify")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
 
                     b.Property<string>("RecoveryModel")
                         .IsRequired()
