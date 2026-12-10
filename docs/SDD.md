@@ -1439,3 +1439,61 @@ Achados que mudaram o desenho:
    alerta.
 3. **Topologia do teste de rede.** Isolar o agente junto com o SQL numa rede vazia também corta o agente do próprio SQL,
    o que não acontece num servidor real (agente e SQL na mesma máquina). O cenário cria uma rede só dos dois.
+
+## 28. Sprint 18 — Monitoramento do Acronis Cyber Protect Cloud (RF071, cópia externa)
+
+Escolhido pelo responsável em 10/12/2026: a cópia externa continua no Acronis, que ele já usa, e o BIM passa a
+**vigiar** se ela está acontecendo. O módulo S3 próprio (RF071 original) fica fora. Edição confirmada: Acronis Cyber
+Protect Cloud (serviço na nuvem, com API pública).
+
+### 28.1 Problema
+
+Hoje a falha de um backup externo só aparece no console do Acronis ou num e-mail dele. O BIM já sabe tudo dos backups
+locais (cadeia, verificação, teste de restauração), mas não sabe se a cópia fora do servidor está em dia. Queremos o
+estado do Acronis ao lado do resto, com os mesmos alertas, incidentes e canais (e-mail, Telegram, webhook, WhatsApp).
+
+### 28.2 API usada (somente leitura)
+
+| Passo | Chamada |
+| --- | --- |
+| Token | `POST {datacenter}/api/2/idp/token`, `grant_type=client_credentials`, Basic com client id e secret. Resposta `access_token`, `expires_on` (Unix). |
+| Token do cliente (opcional) | Se o cliente de API for do parceiro: `POST {datacenter}/bc/idp/token`, `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `assertion` = token base, `scope=urn:acronis.com:tenant-id:{tenant}`. |
+| Estado da proteção | `GET {datacenter}/api/resource_management/v4/resource_statuses?type=resource.machine&limit=100`, paginado por `after` (cursor em `paging.cursors.after`). Cada item traz `context` (`id`, `name`, `user_defined_name`), `aggregate.status` e `policies[]` (`type`, `last_run`, `last_success_run`, `next_run`). |
+
+O token é guardado em memória até 60 s antes de vencer. Nada é escrito no Acronis.
+
+### 28.3 Decisões
+
+| # | Decisão |
+| --- | --- |
+| D42 | O BIM **monitora** o Acronis; não agenda, não dispara e não restaura backups dele. Só leitura, com um cliente de API criado pelo responsável no console do Acronis. |
+| D43 | Integração única por instalação: URL do datacenter (ex.: `https://br01-cloud.acronis.com`), client id, client secret (cifrado como os segredos dos canais) e, opcional, o tenant do cliente. URL em HTTPS; HTTP só para endereço interno (mesma regra do D40, para o laboratório). Saída pela proteção contra SSRF (D17). |
+| D44 | Sincronização a cada 10 min (`Acronis:SyncMinutes`, 5 a 60) e pelo botão "Sincronizar agora". Cada máquina vira um registro `AcronisWorkload` (estado, planos, última execução, último sucesso, próxima execução). Máquina que some do Acronis é marcada como removida e não alerta. |
+| D45 | A máquina do Acronis é ligada ao servidor do BIM pelo nome (sem diferenciar maiúsculas, comparando o nome curto, antes do primeiro ponto). Ligada, o alerta entra no incidente do servidor; sem ligação, vira um recurso próprio `acronis/{id}`. |
+| D46 | Duas regras novas, editáveis na tela Alertas: `acronis.backup.age` (horas desde o último backup com sucesso; alerta 26 h, crítico 50 h) e `acronis.status` (0 = ok, 1 = aviso, 2 = erro/crítico do Acronis; alerta 1, crítico 2). Máquina sem plano de backup não alerta (aparece como "sem plano"). |
+| D47 | Falha da própria integração (credencial errada, Acronis fora do ar) não vira alerta por máquina: a tela mostra o último erro, e a regra `acronis.sync` (minutos sem sincronizar; alerta 60, crítico 180) avisa quando os dados envelhecem. |
+
+### 28.4 Telas e permissões
+
+- Nova página **Backup externo**: cartão da integração (estado, última sincronização, erro), lista de máquinas com
+  estado, planos, último sucesso ("há 5 h"), próxima execução e servidor do BIM ligado. Botões "Configurar",
+  "Testar conexão" e "Sincronizar agora".
+- Ver a página: `databases.read`. Configurar/sincronizar: `alerts.manage` (mesmo nível dos canais de notificação).
+  Toda mudança de configuração é auditada, sem o segredo.
+
+### 28.5 Testes (TDD)
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | validação da URL, client id e tenant; avaliação de uma máquina (idade do último sucesso só dos planos `policy.backup.*`, estado do Acronis em nível, sem plano); ligação pelo nome curto |
+| Infraestrutura | cliente HTTP contra servidor local: token Basic, token do cliente quando há tenant, paginação pelo cursor, cache do token, erro sem vazar o segredo |
+| Aplicação/API | salvar/ler sem devolver o segredo, testar conexão, sincronizar (cria, atualiza, marca removida), alertas abrem incidente no servidor ligado e encerram quando volta |
+| Web | página Backup externo: lista, idade, formulário de configuração |
+| Laboratório | `deploy/lab/acronis_e2e.py`: o serviço `hooks` faz o papel do Acronis; máquina SQL-01 ligada ao servidor; backup "falha" e "envelhece" → incidente e aviso; volta ao normal → encerra |
+
+### 28.6 Riscos
+
+- O formato exato da paginação e dos estados pode variar entre versões da API do Acronis: o cliente aceita campos
+  ausentes, para em 50 páginas e registra o que não entendeu. Validar com a conta real do responsável antes de confiar
+  nos alertas (homologação H12).
+- Clientes de API criados no nível do parceiro precisam do tenant do cliente (segundo passo do token).
