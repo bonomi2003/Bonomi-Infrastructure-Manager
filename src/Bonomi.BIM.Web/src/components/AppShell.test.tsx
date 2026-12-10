@@ -9,7 +9,7 @@ describe('AppShell', () => {
     expect(screen.getByText('BONOMI')).toBeInTheDocument();
     expect(screen.getByText('Infrastructure Manager')).toBeInTheDocument();
     for (const item of ['Visão geral', 'Servidores', 'Containers', 'Bancos', 'Sincronização', 'Backups',
-      'Aplicações', 'Incidentes', 'Deployments', 'Auditoria', 'Configurações']) {
+      'Aplicações', 'Incidentes', 'Alertas', 'Deployments', 'Auditoria', 'Configurações']) {
       expect(screen.getAllByText(item).length).toBeGreaterThan(0);
     }
     expect(screen.getByText('conteúdo')).toBeInTheDocument();

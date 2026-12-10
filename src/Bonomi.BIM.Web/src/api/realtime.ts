@@ -1,6 +1,7 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr';
 
-export type RealtimeEvent = 'serverChanged' | 'containersChanged' | 'operationChanged' | 'databasesChanged' | 'backupRecorded' | 'syncChanged' | 'failoverChanged';
+export type RealtimeEvent = 'serverChanged' | 'containersChanged' | 'operationChanged' | 'databasesChanged' | 'backupRecorded' | 'syncChanged' | 'failoverChanged'
+  | 'applicationChanged' | 'incidentChanged';
 export type RealtimeStatus = 'connecting' | 'connected' | 'disconnected';
 
 /** Fonte de eventos em tempo real (RF010, SDD §13.5). Abstrata para permitir teste sem servidor. */
@@ -36,7 +37,7 @@ class Emitter {
   }
 }
 
-const events: RealtimeEvent[] = ['serverChanged', 'containersChanged', 'operationChanged', 'databasesChanged', 'backupRecorded', 'syncChanged', 'failoverChanged'];
+const events: RealtimeEvent[] = ['serverChanged', 'containersChanged', 'operationChanged', 'databasesChanged', 'backupRecorded', 'syncChanged', 'failoverChanged', 'applicationChanged', 'incidentChanged'];
 
 /** Conexão com /hubs/dashboard: token via access_token, reconexão automática. */
 export function createDashboardRealtime(baseUrl: string, getToken: () => string | null): RealtimeSource & { stop(): Promise<void> } {

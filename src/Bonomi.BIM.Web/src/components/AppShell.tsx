@@ -20,6 +20,7 @@ import SyncIcon from '@mui/icons-material/SyncOutlined';
 import BackupIcon from '@mui/icons-material/BackupOutlined';
 import AppsIcon from '@mui/icons-material/AppsOutlined';
 import WarningIcon from '@mui/icons-material/WarningAmberOutlined';
+import AlarmIcon from '@mui/icons-material/NotificationImportantOutlined';
 import RocketIcon from '@mui/icons-material/RocketLaunchOutlined';
 import ShieldIcon from '@mui/icons-material/ShieldOutlined';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
@@ -41,6 +42,7 @@ export const menuItems = [
   { label: 'Backups', icon: <BackupIcon fontSize="small" /> },
   { label: 'Aplicações', icon: <AppsIcon fontSize="small" /> },
   { label: 'Incidentes', icon: <WarningIcon fontSize="small" /> },
+  { label: 'Alertas', icon: <AlarmIcon fontSize="small" /> },
   { label: 'Deployments', icon: <RocketIcon fontSize="small" /> },
   { label: 'Auditoria', icon: <ShieldIcon fontSize="small" /> },
   { label: 'Configurações', icon: <SettingsIcon fontSize="small" /> },

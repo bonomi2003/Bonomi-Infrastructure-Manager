@@ -19,6 +19,7 @@ public class BimApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Database:Provider", "InMemory");
         builder.UseSetting("Database:InMemoryName", $"bim-tests-{Guid.NewGuid()}");
         builder.UseSetting("Database:ApplyMigrations", "true");
+        builder.UseSetting("Monitoring:WorkersEnabled", "false");
         builder.UseSetting("Bootstrap:AdminEmail", AdminEmail);
         builder.UseSetting("Bootstrap:AdminPassword", AdminPassword);
         builder.UseSetting("Security:RequireMfaForAdmins", RequireMfa ? "true" : "false");

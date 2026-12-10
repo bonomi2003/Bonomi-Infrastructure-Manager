@@ -1,15 +1,47 @@
 """Laboratório BIM: aplicação de teste que grava em LabDb uma linha a cada 5 segundos.
 
+Também publica health checks na porta 8090 (sprint 7, SDD §17.7):
+  /health/live          200 enquanto o processo roda;
+  /health/ready         200 se a última gravação no LabDb deu certo há menos de 20 s, senão 503;
+  /health/dependencies  JSON com o endpoint de escrita atual e o resultado da última gravação.
+
 Como uma aplicação real (decisão D8 do SDD), ela escreve no endpoint de escrita que o BIM publica para o grupo:
 depois de um failover o BIM troca o endpoint e a aplicação passa a gravar no novo primário.
 """
-import json, os, subprocess, time, urllib.request, urllib.error
+import json, os, subprocess, threading, time, urllib.request, urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 API = os.environ.get("BIM_API", "http://api:8080")
 EMAIL, PASSWORD, SA = os.environ["BIM_ADMIN_EMAIL"], os.environ["BIM_ADMIN_PASSWORD"], os.environ["SA"]
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SQLCMD = "/opt/mssql-tools18/bin/sqlcmd"
 token, endpoint, checked = None, "sql01:1433", 0.0
+last_ok, last_error = 0.0, "ainda não gravou"
+
+
+class Health(BaseHTTPRequestHandler):
+    def do_GET(self):
+        ready = time.time() - last_ok < 20
+        if self.path == "/health/live":
+            code, body = 200, {"status": "Healthy"}
+        elif self.path == "/health/ready":
+            code, body = (200, {"status": "Healthy"}) if ready else (503, {"status": "Unhealthy", "error": last_error})
+        elif self.path == "/health/dependencies":
+            code, body = 200, {"LabDb": {"endpoint": endpoint, "ready": ready, "lastError": None if ready else last_error}}
+        else:
+            code, body = 404, {}
+        data = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass  # sem log por checagem
+
+
+threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", 8090), Health).serve_forever, daemon=True).start()
 
 
 def api(path, body=None):
@@ -58,6 +90,9 @@ print("LabDb pronto; inserindo uma linha a cada 5 s.", flush=True)
 while True:
     refresh_endpoint()
     r = sql(endpoint, "USE LabDb; INSERT dbo.Pedidos (Valor) VALUES (RAND() * 1000)")
-    if r.returncode != 0:
+    if r.returncode == 0:
+        last_ok = time.time()
+    else:
+        last_error = f"falha ao gravar em {endpoint}"
         print(f"falha ao inserir em {endpoint}: {(r.stdout + r.stderr).strip().splitlines()[-1:] or ''}", flush=True)
     time.sleep(5)

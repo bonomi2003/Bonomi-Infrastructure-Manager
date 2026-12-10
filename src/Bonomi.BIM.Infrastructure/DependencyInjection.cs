@@ -55,6 +55,29 @@ public static class DependencyInjection
             sp.GetRequiredService<Bonomi.BIM.Application.Sync.ISyncRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Failover.IFailoverRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(), sp.GetRequiredService<IAuditLog>(),
             sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
+        services.AddScoped<Bonomi.BIM.Application.Monitoring.IApplicationRepository, ApplicationRepository>();
+        services.AddScoped<Bonomi.BIM.Application.Monitoring.IAlertRepository, AlertRepository>();
+        services.AddSingleton<Bonomi.BIM.Application.Monitoring.ISecretProtector, Monitoring.DataProtectionSecretProtector>();
+        services.AddSingleton<Bonomi.BIM.Application.Monitoring.IHealthProbe>(sp => new Monitoring.HttpHealthProbe(
+            sp.GetRequiredService<IClock>(), config.GetValue("Monitoring:AcceptInvalidCertificates", false)));
+        services.AddHttpClient("notifications");
+        services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender>(sp =>
+            new Monitoring.WebhookSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient("notifications")));
+        services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender>(sp =>
+            new Monitoring.TelegramSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient("notifications")));
+        services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender, Monitoring.SmtpSender>();
+        services.AddScoped(sp => new Bonomi.BIM.Application.Monitoring.ApplicationService(
+            sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.IApplicationRepository>(), sp.GetRequiredService<IAuditLog>(),
+            sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
+        services.AddScoped(sp => new Bonomi.BIM.Application.Monitoring.AlertService(
+            sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.IAlertRepository>(), sp.GetRequiredService<IServerRepository>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Databases.IDatabaseRepository>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.IApplicationRepository>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Sync.SyncService>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.ApplicationService>(),
+            sp.GetServices<Bonomi.BIM.Application.Monitoring.INotificationSender>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.ISecretProtector>(), sp.GetRequiredService<IAuditLog>(),
+            sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
         return services;
     }
 }

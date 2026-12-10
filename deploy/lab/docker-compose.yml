@@ -82,6 +82,7 @@ services:
     environment:
       BIM_ADMIN_EMAIL: ${LAB_ADMIN_EMAIL:-admin@lab.local}
       BIM_ADMIN_PASSWORD: ${LAB_ADMIN_PASSWORD:-Lab!Admin-Senha-2026}
+      BIM_WEBHOOK_SECRET: ${LAB_WEBHOOK_SECRET:-lab-webhook-segredo}
     volumes:
       - labstate:/lab/state
       - ./bootstrap.py:/bootstrap.py:ro
@@ -139,6 +140,20 @@ services:
     volumes:
       - ./writer.py:/writer.py:ro
     entrypoint: ["python3", "-u", "/writer.py"]
+    ports:
+      - "8090:8090"   # /health/live, /health/ready e /health/dependencies (sprint 7)
+
+  # Receptor de webhook do laboratório (sprint 7). Na rede da API para o BIM chamar http://localhost:9000/bim.
+  hooks:
+    image: python:3.13-alpine
+    restart: unless-stopped
+    network_mode: "service:api"
+    depends_on: [api]
+    environment:
+      BIM_WEBHOOK_SECRET: ${LAB_WEBHOOK_SECRET:-lab-webhook-segredo}
+    volumes:
+      - ./hooks.py:/hooks.py:ro
+    command: ["python", "-u", "/hooks.py"]
 
   agent01:
     <<: *agent

@@ -9,6 +9,10 @@ import { ContainersPage } from './pages/ContainersPage';
 import { DatabasesPage } from './pages/DatabasesPage';
 import { SyncPage } from './pages/SyncPage';
 import { FailoverPage } from './pages/FailoverPage';
+import { ApplicationsPage } from './pages/ApplicationsPage';
+import { IncidentsPage } from './pages/IncidentsPage';
+import { AlertsPage } from './pages/AlertsPage';
+import { AuditPage } from './pages/AuditPage';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
 import { LoginPage } from './pages/LoginPage';
@@ -19,6 +23,9 @@ import { createDashboardRealtime, type RealtimeSource } from './api/realtime';
 import type { CurrentUser } from './api/types';
 
 const TOKEN_KEY = 'bim.token';
+// Ainda não há cadastro de ambientes: as aplicações usam o ambiente configurado no build (padrão: o do laboratório).
+const ENVIRONMENT_ID = import.meta.env.VITE_ENVIRONMENT_ID ?? '00000000-0000-0000-0000-00000000001a';
+const IMPLEMENTED = ['Visão geral', 'Containers', 'Bancos', 'Sincronização', 'Failover', 'Aplicações', 'Incidentes', 'Alertas', 'Auditoria'];
 
 export default function App() {
   const [mode, setMode] = useState<ThemeMode>(() => (localStorage.getItem('bim.theme') as ThemeMode) ?? 'dark');
@@ -92,7 +99,19 @@ export default function App() {
           <FailoverPage api={{ ...api, loadGroups: api.listSyncGroups, loadServers: api.listServers }} userEmail={user.email} canRequest={user.permissions.includes('failover.request')}
             canApprove={user.permissions.includes('failover.approve')} canManage={user.permissions.includes('sync.manage')} realtime={realtime} />
         )}
-        {!['Visão geral', 'Containers', 'Bancos', 'Sincronização', 'Failover'].includes(page) && (
+        {page === 'Aplicações' && (
+          <ApplicationsPage api={api} canManage={user.permissions.includes('apps.manage')} environmentId={ENVIRONMENT_ID} realtime={realtime} />
+        )}
+        {page === 'Incidentes' && (
+          <IncidentsPage api={api} userEmail={user.email} canManage={user.permissions.includes('incidents.manage')} realtime={realtime} />
+        )}
+        {page === 'Alertas' && <AlertsPage api={api} canManage={user.permissions.includes('alerts.manage')} />}
+        {page === 'Auditoria' && (
+          user.permissions.includes('audit.read') ? <AuditPage api={api} /> : (
+            <Paper sx={{ p: 3 }}><Typography variant="body2" color="text.secondary">Sem permissão para ver a auditoria.</Typography></Paper>
+          )
+        )}
+        {!IMPLEMENTED.includes(page) && (
           <Paper sx={{ p: 3 }}>
             <Typography variant="h6" sx={{ fontWeight: 700 }}>{page}</Typography>
             <Typography variant="body2" color="text.secondary">Módulo previsto no plano de sprints (docs/SDD.md §9).</Typography>

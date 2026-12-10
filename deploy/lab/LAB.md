@@ -4,8 +4,11 @@ Sobe tudo em containers na sua máquina: PostgreSQL, API, painel web, dois SQL S
 um agente para cada um e uma testemunha (WITNESS-01, agente sem SQL que vota no quórum do failover). Uma aplicação
 de teste cria o banco `LabDb` e grava uma linha a cada 5 segundos no endpoint de escrita que o BIM publica.
 
+A aplicação de teste também publica health checks (`http://localhost:8090/health/live`, `/health/ready` e
+`/health/dependencies`), e um receptor de webhook (`hooks`) registra as notificações do BIM.
+
 Requisitos: Docker Desktop (ou Docker Engine) com uns 6 GB de memória livres. As portas usadas são 8080, 8081,
-14331 e 14332.
+8090, 14331 e 14332.
 
 ## Subir
 
@@ -69,6 +72,29 @@ docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock
 
 O primeiro faz a troca planejada ida e volta; o segundo para o SQL-01, faz o failover não planejado, confere o
 READ_ONLY, reconstrói e volta.
+
+### Aplicações, alertas e incidentes (sprint 7)
+
+12. **Aplicação monitorada.** Em Aplicações aparece "Gravador LabDb" com Liveness, Readiness e Dependências, todas
+    Saudáveis em até 30 s, com o tempo de resposta e a disponibilidade de 24 h.
+13. **Queda e incidente.** Pare o SQL-01 (`docker compose -f deploy/lab/docker-compose.yml stop sql01`). Em cerca de
+    1 minuto o Readiness fica Fora do ar e em Incidentes abre um incidente da aplicação. Veja as notificações chegando
+    no receptor: `docker compose -f deploy/lab/docker-compose.yml logs -f hooks` (assinatura conferida).
+14. **Tratar.** Abra o incidente, clique em Assumir, adicione uma nota e religue o SQL-01 (`... start sql01`). A
+    aplicação volta e o incidente encerra sozinho; baixe o relatório em Markdown.
+15. **Regras e canais.** Em Alertas ajuste um limite (por exemplo disco em 60 %) e veja o incidente de disco abrir.
+    Configure e-mail ou Telegram com os seus dados e clique em Enviar teste.
+16. **Manutenção e auditoria.** Em Aplicações, inicie uma manutenção de 10 min: o estado vira Manutenção e nenhum alerta
+    é aberto. Em Auditoria filtre por ação `incident.` e exporte o CSV.
+
+Os passos 12 a 16 também rodam sozinhos:
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock -v ./deploy/lab/monitoring_e2e.py:/e2e.py:ro bootstrap python /e2e.py
+```
+
+> Laboratório já criado antes do sprint 7: rode `docker compose -f deploy/lab/docker-compose.yml up -d --build`; o
+> bootstrap cadastra a aplicação e o webhook sem apagar o resto.
 
 ## Desligar
 
