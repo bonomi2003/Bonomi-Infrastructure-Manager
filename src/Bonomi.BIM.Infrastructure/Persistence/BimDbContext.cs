@@ -81,6 +81,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
 
         b.Entity<Server>(e =>
         {
+            e.Property(x => x.RemovalReason).HasMaxLength(500);
+            e.Ignore(x => x.IsRemoved);
             e.ToTable("servers");
             e.HasKey(x => x.Id);
             e.Property(x => x.Name).HasMaxLength(100).IsRequired();
@@ -187,7 +189,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.IdempotencyKey).HasMaxLength(100).IsRequired();
             e.Property(x => x.RequestedByName).HasMaxLength(200);
             e.Property(x => x.Target).HasMaxLength(300);
-            e.Property(x => x.Result).HasMaxLength(1000);
+            e.Property(x => x.Result).HasMaxLength(60000);
             e.Property(x => x.ErrorMessage).HasMaxLength(1000);
             e.Ignore(x => x.IsFinished);
             e.HasIndex(x => new { x.AgentId, x.IdempotencyKey }).IsUnique();
@@ -243,6 +245,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
         {
             e.ToTable("replication_groups");
             e.HasKey(x => x.Id);
+            e.Property(x => x.RemovalReason).HasMaxLength(500);
+            e.Ignore(x => x.IsRemoved);
             e.Property(x => x.Name).HasMaxLength(100).IsRequired();
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
             e.Property(x => x.FailoverMode).HasConversion<string>().HasMaxLength(20);

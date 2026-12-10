@@ -49,13 +49,21 @@ function renderPage({ groups = [group()], canManage = true }: { groups?: SyncGro
   const loadServers = vi.fn(() => Promise.resolve(servers));
   const loadDatabases = vi.fn((_: string) => Promise.resolve([db('FiadoDigital'), db('Relatorios'), db('Simples', 'Simple')]));
   const createGroup = vi.fn((_: CreateSyncGroup) => Promise.resolve(group()));
+  const changeShippingPath = vi.fn((_g: string, _m: string, _p: string) => Promise.resolve(group()));
+  const removeGroup = vi.fn((_g: string, _r: string) => Promise.resolve());
+  const folders = {
+    browseFolders: vi.fn((_: string) => Promise.resolve({ operationId: 'op1', status: 'Pending', operationType: 'BrowseFolders', message: '' })),
+    testShippingPath: vi.fn((_: string, _p: string) => Promise.resolve({ operationId: 'op2', status: 'Pending', operationType: 'TestShippingPath', message: '' })),
+    getOperation: vi.fn((id: string) => Promise.resolve({ id, operationType: 'X', status: 'Succeeded', createdAt: '', result: null, error: null })),
+  };
   render(
     <ThemeProvider theme={buildTheme('dark')}>
       <SyncPage loadGroups={loadGroups} loadOperations={loadOperations} pause={pause} resume={resume} canManage={canManage}
-        loadServers={loadServers} loadDatabases={loadDatabases} createGroup={createGroup} realtime={realtime} />
+        loadServers={loadServers} loadDatabases={loadDatabases} createGroup={createGroup} realtime={realtime}
+        changeShippingPath={changeShippingPath} removeGroup={removeGroup} folders={folders} />
     </ThemeProvider>,
   );
-  return { realtime, loadGroups, setGroups, loadOperations, pause, resume, createGroup, loadDatabases };
+  return { realtime, loadGroups, setGroups, loadOperations, pause, resume, createGroup, loadDatabases, changeShippingPath, removeGroup, folders };
 }
 
 describe('SyncPage', () => {
@@ -91,6 +99,8 @@ describe('SyncPage', () => {
     await screen.findByText('SQL-FIADO-01');
     expect(screen.queryByRole('button', { name: /pausar/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /novo grupo/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /editar/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /excluir/i })).not.toBeInTheDocument();
   });
 
   it('mostra o histórico de operações (RF094)', async () => {
@@ -121,6 +131,40 @@ describe('SyncPage', () => {
       secondaries: [{ serverId: 's2', shippingPath: '/mnt/sql02-inbox' }],
       synchronizationIntervalSeconds: 30, warningLagSeconds: 120, criticalLagSeconds: 600,
     });
+  });
+
+  it('no cadastro, procura e testa a pasta pelo agente do primário (SDD §21.5)', async () => {
+    const { folders } = renderPage({ groups: [] });
+    await userEvent.click(await screen.findByRole('button', { name: /novo grupo/i }));
+    expect(screen.getByRole('button', { name: 'Procurar' })).toBeDisabled();
+    await userEvent.selectOptions(screen.getByLabelText(/servidor primário/i), 's1');
+    await userEvent.click(screen.getByRole('button', { name: 'Procurar' }));
+    expect(folders.browseFolders).toHaveBeenCalledWith('s1');
+  });
+
+  it('corrige a pasta de entrega de um grupo existente (SDD §21.4)', async () => {
+    const members = [
+      { memberId: 'm1', serverId: 's1', serverName: 'SQL-01', role: 'Primary', sqlEndpoint: null, shippingPath: null },
+      { memberId: 'm2', serverId: 's2', serverName: 'SQL-02', role: 'Secondary', sqlEndpoint: null, shippingPath: '\\\\SQL-02\\bim-inbox' },
+    ];
+    const { changeShippingPath } = renderPage({ groups: [group({ members })] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar SQL-FIADO-01' }));
+    const field = screen.getByLabelText(/pasta de entrega para SQL-02/i);
+    expect(field).toHaveValue('\\\\SQL-02\\bim-inbox');
+    await userEvent.clear(field);
+    await userEvent.type(field, '/ship/sql02');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    expect(changeShippingPath).toHaveBeenCalledWith('g1', 'm2', '/ship/sql02');
+  });
+
+  it('exclui o grupo com motivo (SDD §21.4)', async () => {
+    const { removeGroup } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Excluir SQL-FIADO-01' }));
+    const confirm = screen.getByRole('button', { name: 'Excluir grupo' });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/motivo da exclusão/i), 'pasta errada');
+    await userEvent.click(confirm);
+    expect(removeGroup).toHaveBeenCalledWith('g1', 'pasta errada');
   });
 
   it('atualiza ao receber syncChanged (RF010)', async () => {

@@ -12,7 +12,7 @@ namespace Bonomi.BIM.Application.Servers;
 public sealed class ServerService(
     IServerRepository repository, IAuditLog audit, IClock clock, IAgentCertificateAuthority? certificateAuthority = null,
     IAgentCommandRepository? commands = null, IRealtimeNotifier? notifier = null,
-    Environments.IEnvironmentDirectory? environments = null)
+    Environments.IEnvironmentDirectory? environments = null, IServerUsage? usage = null)
 {
     private readonly IRealtimeNotifier _notifier = notifier ?? NullRealtimeNotifier.Instance;
 
@@ -124,6 +124,36 @@ public sealed class ServerService(
         await NotifyAsync(server, ct);
     }
 
+    public async Task<ServerDto> UpdateAsync(Guid serverId, CreateServerRequest r, Actor actor, CancellationToken ct)
+    {
+        var server = await repository.GetAsync(serverId, ct);
+        if (server is null || server.IsRemoved) throw new NotFoundException("Servidor não encontrado.");
+        if (environments is not null && r.EnvironmentId != Guid.Empty && r.EnvironmentId != server.EnvironmentId)
+            await environments.EnsureExistsAsync(r.EnvironmentId, ct);
+        var before = $"{server.Name} {server.PrivateIp} env={server.EnvironmentId}";
+        server.Update(new ServerRegistration(r.Name, r.Hostname ?? "", r.PrivateIp, r.PublicIp, r.EnvironmentId, r.Provider, r.Datacenter, r.Purpose),
+            clock.UtcNow);
+        await Audit(actor, "server.update", $"server/{serverId}", "Success",
+            $"antes: {before}; depois: {server.Name} {server.PrivateIp} env={server.EnvironmentId}", ct);
+        await repository.SaveChangesAsync(ct);
+        var dto = ToDto(server, (await repository.GetRecentMetricsAsync(server.Id, 1, ct)).FirstOrDefault(), clock.UtcNow);
+        await _notifier.ServerChangedAsync(dto, ct);
+        return dto;
+    }
+
+    /// <summary>Remoção lógica (histórico preservado). Bloqueada se o servidor participa de sincronização ou failover.</summary>
+    public async Task RemoveAsync(Guid serverId, string reason, Actor actor, CancellationToken ct)
+    {
+        var server = await repository.GetAsync(serverId, ct);
+        if (server is null || server.IsRemoved) throw new NotFoundException("Servidor não encontrado.");
+        if (usage is not null && await usage.FindUsageAsync(serverId, ct) is { } inUse)
+            throw new ConflictException($"{server.Name} está em uso ({inUse}). Remova-o de lá antes.");
+        server.Remove(reason, clock.UtcNow);
+        await Audit(actor, "server.remove", $"server/{serverId}", "Success", server.RemovalReason, ct);
+        await repository.SaveChangesAsync(ct);
+        await NotifyAsync(server, ct);
+    }
+
     public async Task SetMaintenanceAsync(Guid serverId, bool enabled, Actor actor, CancellationToken ct)
     {
         var server = await repository.GetAsync(serverId, ct) ?? throw new NotFoundException("Servidor não encontrado.");
@@ -136,7 +166,7 @@ public sealed class ServerService(
     public async Task<ServerDto?> GetAsync(Guid id, CancellationToken ct)
     {
         var server = await repository.GetAsync(id, ct);
-        if (server is null) return null;
+        if (server is null || server.IsRemoved) return null;
         var metric = (await repository.GetRecentMetricsAsync(id, 1, ct)).FirstOrDefault();
         return ToDto(server, metric, clock.UtcNow);
     }

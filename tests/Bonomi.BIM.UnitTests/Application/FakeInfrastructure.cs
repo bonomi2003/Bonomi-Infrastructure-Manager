@@ -19,8 +19,8 @@ internal sealed class InMemoryServerRepository : IServerRepository
     public Task<Server?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult(Servers.FirstOrDefault(s => s.Id == id));
     public Task<Server?> GetByAgentIdAsync(Guid agentId, CancellationToken ct) => Task.FromResult(Servers.FirstOrDefault(s => s.Agent?.Id == agentId));
     public Task<IReadOnlyList<Server>> ListAsync(Guid? environmentId, int skip, int take, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<Server>>(Servers.Where(s => environmentId is null || s.EnvironmentId == environmentId).Skip(skip).Take(take).ToList());
-    public Task<int> CountAsync(Guid? environmentId, CancellationToken ct) => Task.FromResult(Servers.Count(s => environmentId is null || s.EnvironmentId == environmentId));
+        => Task.FromResult<IReadOnlyList<Server>>(Servers.Where(s => !s.IsRemoved && (environmentId is null || s.EnvironmentId == environmentId)).Skip(skip).Take(take).ToList());
+    public Task<int> CountAsync(Guid? environmentId, CancellationToken ct) => Task.FromResult(Servers.Count(s => !s.IsRemoved && (environmentId is null || s.EnvironmentId == environmentId)));
     public Task AddMetricAsync(ServerMetricSample sample, CancellationToken ct) { Metrics.Add(sample); return Task.CompletedTask; }
     public Task<IReadOnlyList<ServerMetricSample>> GetRecentMetricsAsync(Guid serverId, int take, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<ServerMetricSample>>(Metrics.Where(m => m.ServerId == serverId).OrderByDescending(m => m.CollectedAt).Take(take).ToList());
@@ -130,8 +130,8 @@ internal sealed class InMemorySyncRepository : Bonomi.BIM.Application.Sync.ISync
 
     public Task AddGroupAsync(Bonomi.BIM.Domain.Replication.ReplicationGroup group, CancellationToken ct) { Groups.Add(group); return Task.CompletedTask; }
     public Task<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationGroup>> ListGroupsAsync(CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationGroup>>(Groups.ToList());
-    public Task<Bonomi.BIM.Domain.Replication.ReplicationGroup?> GetGroupAsync(Guid id, CancellationToken ct) => Task.FromResult(Groups.FirstOrDefault(g => g.Id == id));
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationGroup>>(Groups.Where(g => !g.IsRemoved).ToList());
+    public Task<Bonomi.BIM.Domain.Replication.ReplicationGroup?> GetGroupAsync(Guid id, CancellationToken ct) => Task.FromResult(Groups.FirstOrDefault(g => g.Id == id && !g.IsRemoved));
     public Task<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicaState>> ListStatesAsync(Guid groupId, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicaState>>(States.Where(s => s.GroupId == groupId).ToList());
     public Task AddStateAsync(Bonomi.BIM.Domain.Replication.ReplicaState state, CancellationToken ct) { States.Add(state); return Task.CompletedTask; }

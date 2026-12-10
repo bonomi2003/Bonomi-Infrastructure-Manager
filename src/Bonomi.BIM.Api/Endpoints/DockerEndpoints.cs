@@ -20,7 +20,7 @@ internal static class DockerEndpoints
             => await svc.GetContainerAsync(id, ct) is { } c ? Results.Ok(c) : Results.NotFound())
             .RequireAuthorization(Permissions.ServersRead);
 
-        g.MapPost("/containers/{id:guid}/{action:regex(^(start|stop|restart)$)}", async (Guid id, string action, DockerService svc, HttpContext http, CancellationToken ct) =>
+        g.MapPost("/containers/{id:guid}/{action:regex(^(start|stop|restart|remove)$)}", async (Guid id, string action, DockerService svc, HttpContext http, CancellationToken ct) =>
         {
             var parsed = Enum.Parse<ContainerAction>(action, ignoreCase: true);
             var key = http.Request.Headers["Idempotency-Key"].ToString();

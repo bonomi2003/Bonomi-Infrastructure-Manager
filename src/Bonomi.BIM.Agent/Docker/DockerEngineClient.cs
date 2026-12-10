@@ -24,7 +24,7 @@ public sealed class DockerEngineException(string message) : Exception(message);
 /// </summary>
 public sealed partial class DockerEngineClient(HttpClient http) : IDockerEngine
 {
-    private static readonly HashSet<string> Actions = new(StringComparer.Ordinal) { "start", "stop", "restart" };
+    private static readonly HashSet<string> Actions = new(StringComparer.Ordinal) { "start", "stop", "restart", "remove" };
     private const int MaxStatsInParallel = 8;
 
     public static string DefaultEndpoint => OperatingSystem.IsWindows() ? "npipe://./pipe/docker_engine" : "unix:///var/run/docker.sock";
@@ -87,7 +87,9 @@ public sealed partial class DockerEngineClient(HttpClient http) : IDockerEngine
         if (!Actions.Contains(action)) throw new ArgumentException($"Ação Docker não suportada: {action}", nameof(action));
         if (!IsValidId(containerId)) throw new ArgumentException("Identificador de container inválido.", nameof(containerId));
 
-        using var resp = await http.PostAsync($"containers/{containerId}/{action}", content: null, ct);
+        using var resp = action == "remove"
+            ? await http.DeleteAsync($"containers/{containerId}", ct) // sem force: o Docker recusa se estiver rodando
+            : await http.PostAsync($"containers/{containerId}/{action}", content: null, ct);
         if (resp.StatusCode == HttpStatusCode.NotModified) return false;
         await EnsureSuccess(resp, ct);
         return true;

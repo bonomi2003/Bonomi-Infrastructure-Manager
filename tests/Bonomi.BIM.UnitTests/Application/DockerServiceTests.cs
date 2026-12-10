@@ -126,6 +126,19 @@ public class DockerServiceTests
     }
 
     [Fact]
+    public async Task Remove_only_for_stopped_containers_and_audited()
+    {
+        var (_, _, _, running) = await WithInventoryAsync();
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.RequestActionAsync(running, ContainerAction.Remove, null, Admin, default));
+
+        var stopped = _docker.Containers.Single(c => c.Name == "sql").Id;
+        var op = await _sut.RequestActionAsync(stopped, ContainerAction.Remove, null, Admin, default);
+        Assert.Equal("RemoveContainer", op.OperationType);
+        Assert.Equal(AgentCommandType.RemoveContainer, Assert.Single(_commands.Commands).CommandType);
+        Assert.Contains(_audit.Entries, e => e.Action == "docker.container.remove");
+    }
+
+    [Fact]
     public async Task Start_on_running_container_is_a_conflict()
     {
         var (_, _, _, container) = await WithInventoryAsync();

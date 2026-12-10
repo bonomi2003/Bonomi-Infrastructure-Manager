@@ -1,3 +1,4 @@
+import { ServersPage } from './pages/ServersPage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Box from '@mui/material/Box';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -25,7 +26,7 @@ import { createDashboardRealtime, type RealtimeSource } from './api/realtime';
 import type { CurrentUser, EnvironmentInfo } from './api/types';
 
 const TOKEN_KEY = 'bim.token';
-const IMPLEMENTED = ['Visão geral', 'Containers', 'Bancos', 'Sincronização', 'Failover', 'Aplicações', 'Incidentes', 'Alertas', 'Auditoria', 'Configurações'];
+const IMPLEMENTED = ['Visão geral', 'Servidores', 'Containers', 'Bancos', 'Sincronização', 'Failover', 'Aplicações', 'Incidentes', 'Alertas', 'Auditoria', 'Configurações'];
 
 export default function App() {
   const [mode, setMode] = useState<ThemeMode>(() => (localStorage.getItem('bim.theme') as ThemeMode) ?? 'dark');
@@ -103,6 +104,10 @@ export default function App() {
         {page === 'Visão geral' && (
           <DashboardPage key={environmentId ?? 'todos'} loadSummary={loadSummary} environmentLabel={environmentLabel(currentEnvironment)} realtime={realtime} />
         )}
+        {page === 'Servidores' && (
+          <ServersPage key={environmentId ?? 'todos'} api={api} environments={environments} environmentId={environmentId}
+            canWrite={user.permissions.includes('servers.write')} canRevoke={user.permissions.includes('agents.revoke')} realtime={realtime} />
+        )}
         {page === 'Containers' && (
           <ContainersPage loadContainers={api.listContainers} runAction={api.containerAction}
             canOperate={user.permissions.includes('docker.operate')} realtime={realtime} />
@@ -117,7 +122,8 @@ export default function App() {
         {page === 'Sincronização' && (
           <SyncPage loadGroups={api.listSyncGroups} loadOperations={api.listSyncOperations} pause={api.pauseSyncGroup}
             resume={api.resumeSyncGroup} canManage={user.permissions.includes('sync.manage')} loadServers={api.listServers}
-            loadDatabases={api.listDatabases} createGroup={api.createSyncGroup} realtime={realtime} />
+            loadDatabases={api.listDatabases} createGroup={api.createSyncGroup} realtime={realtime}
+            changeShippingPath={api.changeShippingPath} removeGroup={api.removeSyncGroup} folders={api} />
         )}
         {page === 'Failover' && (
           <FailoverPage api={{ ...api, loadGroups: api.listSyncGroups, loadServers: api.listServers }} userEmail={user.email} canRequest={user.permissions.includes('failover.request')}

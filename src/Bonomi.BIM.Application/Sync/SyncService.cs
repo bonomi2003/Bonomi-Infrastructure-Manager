@@ -3,6 +3,7 @@ using System.Text.Json;
 using Bonomi.BIM.Application.Abstractions;
 using Bonomi.BIM.Application.Agents;
 using Bonomi.BIM.Application.Databases;
+using Bonomi.BIM.Contracts.Docker;
 using Bonomi.BIM.Contracts.Sync;
 using Bonomi.BIM.Domain;
 using Bonomi.BIM.Domain.Agents;
@@ -128,6 +129,64 @@ public sealed class SyncService(
         await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, pause ? "sync.pause" : "sync.resume", $"sync-group/{g.Id}", "Success", $"nome={g.Name}", now), ct);
         await servers.SaveChangesAsync(ct);
         await _notifier.SyncChangedAsync(g.Id, ct);
+    }
+
+    /// <summary>Corrige a pasta de entrega de um secundário (SDD §21.4). O primário reenvia os backups para a pasta nova.</summary>
+    public async Task<SyncGroupDto> ChangeShippingPathAsync(Guid groupId, Guid memberId, string shippingPath, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var g = await sync.GetGroupAsync(groupId, ct) ?? throw new NotFoundException("Grupo não encontrado.");
+        var before = g.Members.FirstOrDefault(m => m.Id == memberId)?.ShippingPath;
+        if (g.ChangeShippingPath(memberId, shippingPath ?? "", now))
+        {
+            await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "sync.group.shipping-path", $"sync-group/{g.Id}", "Success",
+                $"nome={g.Name} membro={memberId} antes={before} depois={shippingPath!.Trim()}", now), ct);
+            await servers.SaveChangesAsync(ct);
+            await _notifier.SyncChangedAsync(g.Id, ct);
+        }
+        return await ToDtoAsync(g, ct);
+    }
+
+    /// <summary>Exclui o grupo (SDD §21.4): os agentes param de enviar e restaurar. As cópias nos secundários ficam como estão.</summary>
+    public async Task RemoveGroupAsync(Guid groupId, string reason, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var g = await sync.GetGroupAsync(groupId, ct) ?? throw new NotFoundException("Grupo não encontrado.");
+        g.Remove(reason, now);
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "sync.group.remove", $"sync-group/{g.Id}", "Success",
+            $"nome={g.Name} motivo={g.RemovalReason}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.SyncChangedAsync(g.Id, ct);
+    }
+
+    public static readonly TimeSpan FolderCommandTtl = TimeSpan.FromMinutes(2);
+
+    /// <summary>Pede ao agente do servidor a árvore de pastas permitidas (SDD §21.5). O resultado sai em /operations/{id}.</summary>
+    public Task<OperationAcceptedDto> RequestFolderBrowseAsync(Guid serverId, Actor actor, CancellationToken ct)
+        => QueueFolderCommandAsync(serverId, AgentCommandType.BrowseFolders, "{}", "sync.folders.browse", null, actor, ct);
+
+    /// <summary>Pede ao agente que grave e apague um arquivo de teste na pasta (SDD §21.5).</summary>
+    public Task<OperationAcceptedDto> RequestShippingPathTestAsync(Guid serverId, string path, Actor actor, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Trim().Length > ReplicationGroup.MaxPathLength) throw new DomainException("Informe a pasta a testar.");
+        var p = path.Trim();
+        return QueueFolderCommandAsync(serverId, AgentCommandType.TestShippingPath, JsonSerializer.Serialize(new { path = p }), "sync.path.test", p, actor, ct);
+    }
+
+    private async Task<OperationAcceptedDto> QueueFolderCommandAsync(Guid serverId, AgentCommandType type, string payload, string auditAction,
+        string? path, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var server = await servers.GetAsync(serverId, ct) ?? throw new NotFoundException("Servidor não encontrado.");
+        if (server.Agent is not { IsRevoked: false, CertificateThumbprint: not null } agent)
+            throw new ConflictException($"O agente de {server.Name} não está apto a receber comandos.");
+        var cmd = AgentCommand.Create(agent.Id, type, payload, Guid.CreateVersion7(now).ToString(), Guid.CreateVersion7(now), now, FolderCommandTtl,
+            requestedByName: actor.Name, target: path is null ? "pastas" : $"pasta/{path}");
+        await commands.AddAsync(cmd, ct);
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, auditAction, $"server/{server.Id}", "Requested",
+            $"operation={cmd.Id}{(path is null ? "" : $" pasta={path}")}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        return new OperationAcceptedDto(cmd.Id, cmd.Status.ToString(), cmd.CommandType.ToString(), "Pedido enviado ao agente.");
     }
 
     // ---- Canal do agente ----

@@ -35,6 +35,25 @@ internal static class SyncEndpoints
             return Results.Ok(await svc.GetGroupAsync(id, ct));
         }).RequireAuthorization(Permissions.SyncManage);
 
+        g.MapPut("/{id:guid}/members/{memberId:guid}/shipping-path", async (Guid id, Guid memberId, ChangeShippingPathRequest req, SyncService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.ChangeShippingPathAsync(id, memberId, req.ShippingPath, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.SyncManage);
+
+        g.MapDelete("/{id:guid}", async (Guid id, string? reason, SyncService svc, HttpContext http, CancellationToken ct) =>
+        {
+            await svc.RemoveGroupAsync(id, reason ?? "", http.ToActor(), ct);
+            return Results.NoContent();
+        }).RequireAuthorization(Permissions.SyncManage);
+
+        // Escolha da pasta de entrega (SDD §21.5): o agente responde em /operations/{id}.
+        v1.MapPost("/servers/{id:guid}/shipping-folders/browse", async (Guid id, SyncService svc, HttpContext http, CancellationToken ct)
+            => Results.Accepted(null, await svc.RequestFolderBrowseAsync(id, http.ToActor(), ct)))
+            .WithTags("Sync").RequireAuthorization(Permissions.SyncManage);
+
+        v1.MapPost("/servers/{id:guid}/shipping-folders/test", async (Guid id, ShippingPathTestRequest req, SyncService svc, HttpContext http, CancellationToken ct)
+            => Results.Accepted(null, await svc.RequestShippingPathTestAsync(id, req.Path, http.ToActor(), ct)))
+            .WithTags("Sync").RequireAuthorization(Permissions.SyncManage);
+
         g.MapPost("/{id:guid}/resume", async (Guid id, SyncService svc, HttpContext http, CancellationToken ct) =>
         {
             await svc.ResumeAsync(id, http.ToActor(), ct);

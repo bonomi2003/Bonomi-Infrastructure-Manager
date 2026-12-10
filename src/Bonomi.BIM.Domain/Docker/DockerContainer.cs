@@ -105,7 +105,7 @@ public static class DockerInventory
     }
 }
 
-public enum ContainerAction { Start, Stop, Restart }
+public enum ContainerAction { Start, Stop, Restart, Remove }
 
 /// <summary>Estados de origem permitidos para cada ação (SDD §13.3).</summary>
 public static class ContainerActionRules
@@ -115,6 +115,8 @@ public static class ContainerActionRules
         ContainerAction.Start => state is ContainerState.Created or ContainerState.Exited,
         ContainerAction.Stop => state is ContainerState.Running or ContainerState.Paused or ContainerState.Restarting,
         ContainerAction.Restart => state is ContainerState.Running or ContainerState.Paused or ContainerState.Exited or ContainerState.Created,
+        // Só parado (SDD §21.6): o Docker recusa remover um container rodando sem force, e o BIM nunca usa force.
+        ContainerAction.Remove => state is ContainerState.Exited or ContainerState.Created or ContainerState.Dead,
         _ => false
     };
 
@@ -123,6 +125,7 @@ public static class ContainerActionRules
         ContainerAction.Start => AgentCommandType.StartContainer,
         ContainerAction.Stop => AgentCommandType.StopContainer,
         ContainerAction.Restart => AgentCommandType.RestartContainer,
+        ContainerAction.Remove => AgentCommandType.RemoveContainer,
         _ => throw new ArgumentOutOfRangeException(nameof(action))
     };
 
@@ -133,6 +136,7 @@ public static class ContainerActionRules
         AgentCommandType.StartContainer => ContainerAction.Start,
         AgentCommandType.StopContainer => ContainerAction.Stop,
         AgentCommandType.RestartContainer => ContainerAction.Restart,
+        AgentCommandType.RemoveContainer => ContainerAction.Remove,
         _ => null
     };
 }

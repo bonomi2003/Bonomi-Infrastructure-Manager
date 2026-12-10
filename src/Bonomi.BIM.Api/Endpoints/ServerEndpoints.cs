@@ -30,6 +30,17 @@ internal static class ServerEndpoints
             => Results.Ok(await svc.GetMetricsAsync(id, take ?? 120, ct)))
             .RequireAuthorization(Permissions.ServersRead);
 
+        g.MapPut("/{id:guid}", async (Guid id, CreateServerRequest req, ServerService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.UpdateAsync(id, req, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.ServersWrite);
+
+        // Remoção lógica: revoga o agente e esconde o servidor; bloqueada se em uso por sincronização/failover (409).
+        g.MapDelete("/{id:guid}", async (Guid id, string? reason, ServerService svc, HttpContext http, CancellationToken ct) =>
+        {
+            await svc.RemoveAsync(id, reason ?? "", http.ToActor(), ct);
+            return Results.NoContent();
+        }).RequireAuthorization(Permissions.ServersWrite);
+
         g.MapPost("/{id:guid}/maintenance", async (Guid id, MaintenanceRequest req, ServerService svc, HttpContext http, CancellationToken ct) =>
         {
             await svc.SetMaintenanceAsync(id, req.Enabled, http.ToActor(), ct);

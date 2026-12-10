@@ -31,6 +31,17 @@ public sealed class BackupShipperTests : IDisposable
     private readonly string _dst = Files.TempDir();
 
     [Fact, Trait("Req", "RF086")]
+    public async Task Relative_destination_is_an_error_not_a_local_folder()
+    {
+        // No Linux, \\SQL-02\bim-inbox virava uma pasta relativa e o envio "dava certo" sem chegar a lugar nenhum.
+        var b = await Files.BackupAsync(_src, "FiadoDigital", "F_LOG_1.trn", 10, 20);
+        var r = await new BackupShipper().ShipAsync("FiadoDigital", [b], "relativa/inbox", default);
+        Assert.Equal(0, r.Shipped);
+        Assert.Contains("absoluto", r.Error);
+        Assert.False(Directory.Exists("relativa"));
+    }
+
+    [Fact, Trait("Req", "RF086")]
     public async Task Ships_data_then_manifest_and_is_idempotent()
     {
         var b = await Files.BackupAsync(_src, "FiadoDigital", "F_LOG_1.trn", 10, 20);

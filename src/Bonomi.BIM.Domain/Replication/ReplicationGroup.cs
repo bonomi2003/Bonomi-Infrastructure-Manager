@@ -71,6 +71,10 @@ public sealed class ReplicationGroup
     /// <summary>Servidores testemunha (D9): votam no quórum, não guardam dados.</summary>
     public List<Guid> WitnessServerIds { get; private set; } = [];
     public LagThresholds Lag => new(WarningLagSeconds, CriticalLagSeconds);
+    /// <summary>Grupo excluído (SDD §21.4): some das listas e os agentes param de sincronizar. Histórico fica.</summary>
+    public DateTimeOffset? RemovedAt { get; private set; }
+    public string? RemovalReason { get; private set; }
+    public bool IsRemoved => RemovedAt is not null;
 
     public static ReplicationGroup Create(ReplicationGroupDefinition d, DateTimeOffset now)
     {
@@ -180,6 +184,29 @@ public sealed class ReplicationGroup
         if (string.IsNullOrWhiteSpace(shippingPath) || shippingPath.Trim().Length > MaxPathLength) throw new DomainException("Pasta de entrega inválida.");
         m.Role = MemberRole.Secondary;
         m.ShippingPath = shippingPath.Trim();
+        UpdatedAt = now;
+    }
+
+    /// <summary>Corrige a pasta de entrega de um secundário (SDD §21.4). O primário reenvia tudo para a pasta nova.</summary>
+    public bool ChangeShippingPath(Guid memberId, string shippingPath, DateTimeOffset now)
+    {
+        if (IsRemoved) throw new DomainException("Grupo excluído.");
+        var m = _members.SingleOrDefault(x => x.Id == memberId) ?? throw new DomainException("Membro não encontrado.");
+        if (m.Role != MemberRole.Secondary) throw new DomainException("Só um secundário tem pasta de entrega.");
+        if (string.IsNullOrWhiteSpace(shippingPath) || shippingPath.Trim().Length > MaxPathLength) throw new DomainException("Pasta de entrega inválida.");
+        var path = shippingPath.Trim();
+        if (m.ShippingPath == path) return false;
+        m.ShippingPath = path;
+        UpdatedAt = now;
+        return true;
+    }
+
+    public void Remove(string reason, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 3) throw new DomainException("Informe o motivo da exclusão.");
+        if (IsRemoved) return;
+        RemovedAt = now;
+        RemovalReason = reason.Trim().Length > 500 ? reason.Trim()[..500] : reason.Trim();
         UpdatedAt = now;
     }
 

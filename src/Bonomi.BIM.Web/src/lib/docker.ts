@@ -6,6 +6,7 @@ const allowed: Record<ContainerAction, string[]> = {
   start: ['Created', 'Exited'],
   stop: ['Running', 'Paused', 'Restarting'],
   restart: ['Running', 'Paused', 'Exited', 'Created'],
+  remove: ['Exited', 'Created', 'Dead'],
 };
 
 export const canRunAction = (action: ContainerAction, state: string): boolean => allowed[action].includes(state);
@@ -35,7 +36,7 @@ export function containerStateTone(state: string): Tone {
   }
 }
 
-export const actionLabels: Record<ContainerAction, string> = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar' };
+export const actionLabels: Record<ContainerAction, string> = { start: 'Iniciar', stop: 'Parar', restart: 'Reiniciar', remove: 'Remover' };
 
 export function formatBytes(value: number | null | undefined): string {
   if (value === null || value === undefined) return '—';

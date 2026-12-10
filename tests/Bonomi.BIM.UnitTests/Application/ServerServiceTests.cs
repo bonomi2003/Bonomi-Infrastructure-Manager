@@ -133,6 +133,50 @@ public class ServerServiceTests
         Assert.Equal("Maintenance", (await _sut.GetAsync(reg.Server.Id, default))!.Status);
         Assert.Contains(_audit.Entries, e => e.Action == "server.maintenance");
     }
+    [Fact]
+    public async Task Update_changes_registration_data_and_audits()
+    {
+        var reg = await _sut.RegisterAsync(Req(), Admin, default);
+        var env2 = Guid.NewGuid();
+
+        var updated = await _sut.UpdateAsync(reg.Server.Id, new CreateServerRequest("APP-02", null, "10.8.0.12", "1.2.3.4", env2, null, null, "Web"), Admin, default);
+
+        Assert.Equal(("APP-02", "app-02", "10.8.0.12", env2, "Web"), (updated.Name, updated.Hostname, updated.PrivateIp, updated.EnvironmentId, updated.Purpose));
+        Assert.Contains(_audit.Entries, e => e.Action == "server.update" && e.Details!.Contains("APP-01") && e.Details.Contains("APP-02"));
+        await Assert.ThrowsAsync<DomainException>(() => _sut.UpdateAsync(reg.Server.Id, Req() with { PrivateIp = " " }, Admin, default));
+    }
+
+    [Fact]
+    public async Task Remove_revokes_the_agent_hides_the_server_and_audits()
+    {
+        var reg = await _sut.RegisterAsync(Req(), Admin, default);
+        var en = await _sut.EnrollAgentAsync(new EnrollAgentRequest(reg.Server.Id, reg.EnrollmentToken, "1.0.0", null), "ip", default);
+
+        await _sut.RemoveAsync(reg.Server.Id, "máquina desligada", Admin, default);
+
+        var server = _repo.Servers.Single();
+        Assert.True(server.IsRemoved);
+        Assert.True(server.Agent!.IsRevoked);
+        Assert.Empty((await _sut.ListAsync(null, 1, 50, default)).Items);
+        Assert.Null(await _sut.GetAsync(reg.Server.Id, default));
+        Assert.Contains(_audit.Entries, e => e.Action == "server.remove" && e.Details == "máquina desligada");
+        await Assert.ThrowsAsync<UnauthorizedAgentException>(() => _sut.RecordHeartbeatAsync(en.AgentId, en.Credential, new HeartbeatRequest(null, null, null, null, null, null), default));
+    }
+
+    [Fact]
+    public async Task Remove_is_blocked_while_the_server_is_used_by_sync_or_failover()
+    {
+        var usage = new FakeServerUsage();
+        var sut = new ServerService(_repo, _audit, _clock, usage: usage);
+        var reg = await sut.RegisterAsync(Req(), Admin, default);
+        usage.Usage[reg.Server.Id] = "grupo de sincronização Fiado";
+
+        var ex = await Assert.ThrowsAsync<ConflictException>(() => sut.RemoveAsync(reg.Server.Id, "teste", Admin, default));
+        Assert.Contains("Fiado", ex.Message);
+        Assert.False(_repo.Servers.Single().IsRemoved);
+        await Assert.ThrowsAsync<DomainException>(() => _sut.RemoveAsync(reg.Server.Id, "", Admin, default));
+    }
+
 }
 
 public class ServerServiceMetricsTimeTests
@@ -168,4 +212,10 @@ public class ServerServiceMetricsTimeTests
             HeartbeatRequest.Empty with { Metrics = new MetricsPayload(10, 20, 30, 0, 0, Now.AddMinutes(minutes)) }, default);
         Assert.Equal(Now, Assert.Single(repo.Metrics).CollectedAt);
     }
+}
+
+internal sealed class FakeServerUsage : IServerUsage
+{
+    public Dictionary<Guid, string> Usage { get; } = new();
+    public Task<string?> FindUsageAsync(Guid serverId, CancellationToken ct) => Task.FromResult(Usage.GetValueOrDefault(serverId));
 }

@@ -12,6 +12,8 @@ const containers: Container[] = [
     state: 'Running', status: 'Up 3 hours', cpuPercent: 4.5, memoryBytes: 300 * 1024 * 1024, reportedAt: '2026-12-09T20:00:00Z' },
   { id: 'c2', serverId: 's1', serverName: 'APP-01', shortId: 'bbbbbbbbbbbb', name: 'worker', image: 'fiado/worker:1.0',
     state: 'Exited', status: 'Exited (0) 2 hours ago', cpuPercent: null, memoryBytes: null, reportedAt: '2026-12-09T20:00:00Z' },
+  { id: 'c3', serverId: 's2', serverName: 'SQL-01', shortId: 'cccccccccccc', name: 'agent01', image: 'bim/agent:1.0',
+    state: 'Running', status: 'Up 1 hour', cpuPercent: 1, memoryBytes: 50 * 1024 * 1024, reportedAt: '2026-12-09T20:00:00Z' },
 ];
 
 const accepted: OperationAccepted = { operationId: 'op1', status: 'Pending', operationType: 'RestartContainer', message: 'ok' };
@@ -82,5 +84,26 @@ describe('ContainersPage', () => {
     realtime.emit('operationChanged', { id: 'op9', serverId: 's1', operationType: 'StopContainer', status: 'Failed',
       target: 'container/worker', requestedBy: 'x', createdAt: '', finishedAt: '', result: null, error: 'no such container' });
     expect(await screen.findByText(/falhou.*no such container/i)).toBeInTheDocument();
+  });
+
+  it('filtra por servidor (SDD §21.6)', async () => {
+    renderPage();
+    await screen.findByText('agent01');
+    await userEvent.selectOptions(screen.getByLabelText('Servidor'), 's2');
+    expect(screen.getByText('agent01')).toBeInTheDocument();
+    expect(screen.queryByText('fiado-api')).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Servidor'), '');
+    expect(screen.getByText('fiado-api')).toBeInTheDocument();
+  });
+
+  it('remove só container parado, com confirmação (SDD §21.6)', async () => {
+    const { run } = renderPage();
+    const running = (await screen.findByText('fiado-api')).closest('tr')!;
+    expect(within(running).getByRole('button', { name: /remover fiado-api/i })).toBeDisabled();
+    const stopped = screen.getByText('worker').closest('tr')!;
+    await userEvent.click(within(stopped).getByRole('button', { name: /remover worker/i }));
+    expect(screen.getByText(/não pode ser desfeita/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }));
+    expect(run).toHaveBeenCalledWith('c2', 'remove', expect.any(String));
   });
 });
