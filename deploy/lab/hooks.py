@@ -7,6 +7,8 @@ import hashlib, hmac, json, os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SECRET = os.environ.get("BIM_WEBHOOK_SECRET", "lab-webhook-segredo").encode()
+# Sprint 17 (SDD §27): também faz o papel da Evolution API em /message/sendText/{instância}.
+EVOLUTION_KEY = os.environ.get("LAB_EVOLUTION_KEY", "lab-evolution-chave")
 received = []
 
 
@@ -21,6 +23,13 @@ class Hooks(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path.startswith("/message/sendText/"):
+            valid = hmac.compare_digest(self.headers.get("apikey", ""), EVOLUTION_KEY)
+            payload = json.loads(body or b"{}")
+            received.append({"path": self.path, "event": "whatsapp", "apikeyValid": valid, "payload": payload})
+            del received[:-200]
+            print(f"whatsapp para {payload.get('number')} chave {'ok' if valid else 'INVÁLIDA'}: {str(payload.get('text'))[:200]}", flush=True)
+            return self._send(201 if valid else 401, {"key": {"id": "lab"}, "status": "PENDING"} if valid else {"error": "Unauthorized"})
         expected = "sha256=" + hmac.new(SECRET, body, hashlib.sha256).hexdigest()
         valid = hmac.compare_digest(expected, self.headers.get("X-BIM-Signature", ""))
         try:

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -51,6 +52,41 @@ public sealed class TelegramSender(HttpClient http) : INotificationSender
             var body = await res.Content.ReadAsStringAsync(ct);
             // Nunca propagar a URL (ela contém o token).
             throw new HttpRequestException($"Telegram respondeu HTTP {(int)res.StatusCode}: {(body.Length > 300 ? body[..300] : body)}");
+        }
+    }
+}
+
+/// <summary>
+/// WhatsApp (RF129) pela Evolution API v2 (SDD §27, D38–D41): POST {baseUrl}/message/sendText/{instance} com o cabeçalho
+/// apikey, uma chamada por destino.
+/// </summary>
+public sealed class WhatsAppSender(HttpClient http) : INotificationSender
+{
+    public NotificationChannelKind Kind => NotificationChannelKind.WhatsApp;
+
+    public static string Text(OutgoingNotification m) => $"*{m.Subject}*\n\n{m.Body}";
+
+    public async Task SendAsync(IReadOnlyDictionary<string, string> settings, string? secret, OutgoingNotification message, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(secret)) throw new InvalidOperationException("Chave da Evolution API não configurada.");
+        var url = $"{settings["baseUrl"].TrimEnd('/')}/message/sendText/{Uri.EscapeDataString(settings["instance"])}";
+        foreach (var number in NotificationChannel.WhatsAppRecipients(settings["to"]))
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, url) 
+            {
+                // Corpo bufferizado (Content-Length), não "chunked" como o JsonContent.Create.
+                Content = new StringContent(JsonSerializer.Serialize(new { number, text = Text(message) }), Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("apikey", secret);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            using var res = await http.SendAsync(req, timeout.Token);
+            if (!res.IsSuccessStatusCode)
+            {
+                var body = await res.Content.ReadAsStringAsync(ct);
+                body = body.Replace(secret, "***", StringComparison.Ordinal);
+                throw new HttpRequestException($"Evolution API respondeu HTTP {(int)res.StatusCode} para {number}: {(body.Length > 300 ? body[..300] : body)}");
+            }
         }
     }
 }

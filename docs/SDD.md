@@ -1693,3 +1693,39 @@ O ensaio fica `Pronto` quando nenhuma etapa bloqueia.
   - O ensaio de failover com o primário no ar ficou pronto, com "Atenção" no isolamento (D33).
   - O checkpoint foi assinado e a verificação conferiu 40 registros e 2 checkpoints (um do trabalho de fundo ao subir, outro pedido). O arquivo `checkpoints.jsonl` está no volume de chaves e a chave tem permissão 600.
 - Achado no laboratório: o grupo continua "saudável" por alguns segundos depois de o agente da réplica parar, porque vale o último relatório. O ensaio usa o heartbeat do agente, então bloqueia antes da tela de Sincronização mudar.
+
+## 27. Sprint 17 — Alertas por WhatsApp pela Evolution API (RF129)
+
+### 27.1 Problema
+
+D13 deixou o WhatsApp fora do sprint 7, porque a API oficial exige conta Business e modelos aprovados. O Alcimar já
+usa a Evolution API (gateway de WhatsApp que ele mesmo hospeda) e escolheu esse caminho em 2026-12-10.
+
+### 27.2 Decisões
+
+| # | Decisão |
+| --- | --- |
+| D38 | Novo tipo de canal `WhatsApp`, enviado pela Evolution API v2: `POST {baseUrl}/message/sendText/{instance}`, cabeçalho `apikey` e corpo `{number, text}`. Fecha D13. |
+| D39 | Campos do canal: `baseUrl` e `instance` (obrigatórios) e `to` (um ou mais destinos separados por vírgula). Cada destino é um número só com dígitos, de 10 a 15, com DDI (ex.: 5511999998888), ou um grupo (`...@g.us`). A chave (`apikey`) é o segredo do canal, guardada cifrada como o token do Telegram. |
+| D40 | `baseUrl` em HTTPS. HTTP só para endereço interno: `localhost`, IP privado ou nome sem ponto (serviço do Docker). Assim a chave não atravessa a internet em texto puro. A saída passa pela proteção contra SSRF (D17), como o webhook. |
+| D41 | Texto: título em negrito do WhatsApp (`*...*`), linha em branco e o corpo. Um envio por destino; se algum falhar, a entrega é tentada de novo pela caixa de saída (D14) e o erro nunca mostra a chave. |
+
+### 27.3 Testes (TDD)
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | campos obrigatórios; números e grupos válidos e inválidos; HTTP só para endereço interno; chave obrigatória |
+| Infraestrutura | envio real para um servidor HTTP local: caminho, `apikey`, `number` e `text` de cada destino; erro sem vazar a chave |
+| Aplicação/API | canal salvo e testado pelo botão Testar; WhatsApp entra na lista de canais |
+| Web | formulário do canal WhatsApp (URL, instância, destinos e chave) |
+| Laboratório | `deploy/lab/whatsapp_e2e.py`: o serviço `hooks` faz o papel da Evolution API e confere a `apikey` |
+
+### 27.4 Resultados (2026-12-10)
+
+- Testes: unidade, API (inclui envio real para servidor HTTP local) e web passam.
+- Laboratório (`whatsapp_e2e.py`, na nuvem): chave errada recusada com HTTP 401 sem mostrar a chave; com a chave certa o
+  teste chega aos 2 destinos (número e grupo) pela instância `bonomi alertas`; parando o SQL-01 o incidente abre e o
+  WhatsApp "Alerta" chega 60 s depois; religando, o "Resolvido" chega em 10 s.
+- Achado: o `JsonContent.Create` do .NET manda o corpo em partes (*chunked*, sem `Content-Length`), e o servidor do
+  laboratório leu corpo vazio. O envio passou a usar corpo bufferizado, com teste que confere o `Content-Length`.
+  Isso também evita problema com proxies na frente da Evolution API.

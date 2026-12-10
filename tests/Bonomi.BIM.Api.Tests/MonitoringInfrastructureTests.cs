@@ -196,6 +196,42 @@ public sealed class MonitoringInfrastructureTests(FakeTargetServer server) : ICl
         Assert.DoesNotContain("SECRET", ex.Message);
     }
 
+    [Fact, Trait("Req", "RF129")]
+    public async Task WhatsApp_posts_send_text_to_the_evolution_api_for_each_recipient()
+    {
+        using var http = new HttpClient();
+        var sender = new WhatsAppSender(http);
+        Assert.Equal(Bonomi.BIM.Domain.Alerts.NotificationChannelKind.WhatsApp, sender.Kind);
+
+        await sender.SendAsync(new Dictionary<string, string>
+        {
+            ["baseUrl"] = server.HttpUrl + "/", ["instance"] = "bonomi alertas", ["to"] = "5511999998888, 120363025246125486@g.us",
+        }, "chave-evo", Message(), default);
+
+        var got = server.Received.Where(r => r.Path == "/message/sendText/bonomi alertas").ToList();
+        Assert.Equal(2, got.Count);
+        Assert.All(got, r => Assert.Equal("chave-evo", r.Headers["apikey"]));
+        // Corpo com Content-Length (não "chunked"): servidores simples e alguns proxies na frente da Evolution leem corpo vazio.
+        Assert.All(got, r => Assert.Equal(Encoding.UTF8.GetByteCount(r.Body).ToString(), r.Headers.GetValueOrDefault("Content-Length")));
+        var bodies = got.Select(r => JsonDocument.Parse(r.Body).RootElement).ToList();
+        Assert.Equal(["5511999998888", "120363025246125486@g.us"], bodies.Select(b => b.GetProperty("number").GetString()));
+        Assert.All(bodies, b => Assert.StartsWith("*", b.GetProperty("text").GetString()));
+        Assert.All(bodies, b => Assert.Contains("CPU alta em SQL-01", b.GetProperty("text").GetString()));
+    }
+
+    [Fact, Trait("Req", "RF129")]
+    public async Task WhatsApp_error_names_the_status_but_not_the_key()
+    {
+        using var http = new HttpClient();
+        var sender = new WhatsAppSender(http);
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => sender.SendAsync(new Dictionary<string, string>
+        {
+            ["baseUrl"] = server.HttpUrl + "/fail", ["instance"] = "bonomi", ["to"] = "5511999998888",
+        }, "CHAVE-SECRETA", Message(), default));
+        Assert.Contains("500", ex.Message);
+        Assert.DoesNotContain("CHAVE-SECRETA", ex.Message);
+    }
+
     [Fact]
     public void Secret_protector_round_trips_and_hides_plaintext()
     {

@@ -85,6 +85,8 @@ public static class DependencyInjection
             new Monitoring.WebhookSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient("notifications")));
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender>(sp =>
             new Monitoring.TelegramSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient("notifications")));
+        services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender>(sp =>
+            new Monitoring.WhatsAppSender(sp.GetRequiredService<IHttpClientFactory>().CreateClient("notifications")));
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender, Monitoring.SmtpSender>();
         services.AddScoped(sp => new Bonomi.BIM.Application.Monitoring.ApplicationService(
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.IApplicationRepository>(), sp.GetRequiredService<IAuditLog>(),

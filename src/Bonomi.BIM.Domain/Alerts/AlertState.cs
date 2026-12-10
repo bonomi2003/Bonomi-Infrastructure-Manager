@@ -52,7 +52,7 @@ public sealed class AlertState
     }
 }
 
-public enum NotificationChannelKind { Email, Telegram, Webhook }
+public enum NotificationChannelKind { Email, Telegram, Webhook, WhatsApp }
 
 public enum NotificationEvent { Opened, Escalated, Resolved, Test }
 
@@ -76,6 +76,7 @@ public sealed class NotificationChannel
         [NotificationChannelKind.Email] = ["host", "port", "from", "to"],
         [NotificationChannelKind.Telegram] = ["chatId"],
         [NotificationChannelKind.Webhook] = ["url"],
+        [NotificationChannelKind.WhatsApp] = ["baseUrl", "instance", "to"],
     };
 
     private static readonly Dictionary<NotificationChannelKind, string[]> Allowed = new()
@@ -83,7 +84,26 @@ public sealed class NotificationChannel
         [NotificationChannelKind.Email] = ["host", "port", "useTls", "user", "from", "to"],
         [NotificationChannelKind.Telegram] = ["chatId", "apiBaseUrl"],
         [NotificationChannelKind.Webhook] = ["url"],
+        [NotificationChannelKind.WhatsApp] = ["baseUrl", "instance", "to"],
     };
+
+    private static readonly System.Text.RegularExpressions.Regex WhatsAppRecipient = new(@"^(\d{10,15}|[0-9-]{5,40}@g\.us)$");
+
+    /// <summary>Destinos do canal WhatsApp (D39): números com DDI ou grupos, separados por vírgula ou ponto e vírgula.</summary>
+    public static IReadOnlyList<string> WhatsAppRecipients(string to)
+        => to.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>D40: HTTPS, ou HTTP só para localhost, IP privado ou nome sem ponto (serviço do Docker).</summary>
+    public static bool IsAllowedEvolutionUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return false;
+        if (u.Scheme == Uri.UriSchemeHttps) return true;
+        if (u.Scheme != Uri.UriSchemeHttp) return false;
+        if (u.IsLoopback || !u.Host.Contains('.')) return true;
+        if (!System.Net.IPAddress.TryParse(u.Host, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+        var b = ip.GetAddressBytes();
+        return b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168);
+    }
 
     public static NotificationChannel Create(NotificationChannelKind kind, DateTimeOffset now) => new() { Kind = kind, UpdatedAt = now };
 
@@ -103,6 +123,15 @@ public sealed class NotificationChannel
                 throw new DomainException("Porta SMTP inválida.");
             if (Kind == NotificationChannelKind.Telegram && (protectedSecret ?? ProtectedSecret) is null)
                 throw new DomainException("Informe o token do bot.");
+            if (Kind == NotificationChannelKind.WhatsApp)
+            {
+                if (!IsAllowedEvolutionUrl(clean["baseUrl"]))
+                    throw new DomainException("A Evolution API precisa de URL HTTPS (HTTP só para endereço interno: localhost, IP privado ou serviço do Docker).");
+                var to = WhatsAppRecipients(clean["to"]);
+                if (to.Count == 0 || to.Any(n => !WhatsAppRecipient.IsMatch(n)))
+                    throw new DomainException("Cada destino é um número com DDI, só dígitos (ex.: 5511999998888), ou um grupo terminado em @g.us.");
+                if ((protectedSecret ?? ProtectedSecret) is null) throw new DomainException("Informe a chave (apikey) da Evolution API.");
+            }
         }
         Enabled = enabled; Settings = clean; UpdatedAt = now;
         if (protectedSecret is not null) ProtectedSecret = protectedSecret.Length == 0 ? null : protectedSecret;
