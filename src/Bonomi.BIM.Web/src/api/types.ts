@@ -280,3 +280,212 @@ export interface ServerSummary {
   name: string;
   status: string;
 }
+
+// ---- Sprint 7: aplicações, alertas, incidentes, notificações, auditoria (SDD §17) ----
+
+export type EndpointKind = 'Live' | 'Ready' | 'Startup' | 'Dependencies';
+export type HealthState = 'Unknown' | 'Healthy' | 'Degraded' | 'Down' | 'Maintenance';
+
+export interface HealthEndpointInput {
+  kind: EndpointKind | string;
+  url: string;
+  expectedStatus?: number;
+  timeoutMs?: number;
+  slowMs?: number;
+  intervalSeconds?: number;
+  authHeader?: string | null;
+}
+
+export interface HealthEndpoint {
+  id: string;
+  kind: EndpointKind | string;
+  url: string;
+  expectedStatus: number;
+  timeoutMs: number;
+  slowMs: number;
+  intervalSeconds: number;
+  hasAuthHeader: boolean;
+  health: HealthState | string;
+  consecutiveFailures: number;
+  lastDurationMs: number | null;
+  lastError: string | null;
+  lastCheckAt: string | null;
+  certificateExpiresAt: string | null;
+}
+
+export interface MaintenanceWindow {
+  id: string;
+  startsAt: string;
+  endsAt: string;
+  reason: string;
+  createdBy: string;
+}
+
+export interface MonitoredApplication {
+  id: string;
+  name: string;
+  environmentId: string;
+  description: string | null;
+  syncGroupId: string | null;
+  dependencies: string[];
+  health: HealthState | string;
+  availability24h: number | null;
+  endpoints: HealthEndpoint[];
+  maintenance: MaintenanceWindow[];
+  createdAt: string;
+}
+
+export interface SaveApplication {
+  name: string;
+  environmentId: string;
+  description?: string | null;
+  syncGroupId?: string | null;
+  dependencies?: string[];
+  endpoints: HealthEndpointInput[];
+}
+
+export interface HealthCheck {
+  endpointId: string;
+  at: string;
+  up: boolean;
+  statusCode: number | null;
+  durationMs: number;
+  error: string | null;
+}
+
+export interface Outage {
+  endpointId: string;
+  kind: string;
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number;
+  lastError: string | null;
+}
+
+export interface Availability {
+  days: number;
+  percent: number | null;
+  observedSeconds: number;
+  downSeconds: number;
+}
+
+export interface AlertRule {
+  key: string;
+  name: string;
+  warning: number;
+  critical: number;
+  consecutiveSamples: number;
+  lowerIsWorse: boolean;
+  enabled: boolean;
+}
+
+export interface AlertStateItem {
+  ruleKey: string;
+  resource: string;
+  rootResource: string;
+  rootName: string;
+  level: 'Normal' | 'Warning' | 'Critical' | string;
+  message: string;
+  since: string;
+  updatedAt: string;
+}
+
+export interface IncidentAlert {
+  ruleKey: string;
+  resource: string;
+  level: string;
+  peakLevel: string;
+  message: string;
+  raisedAt: string;
+  updatedAt: string;
+}
+
+export interface IncidentEvent {
+  at: string;
+  kind: string;
+  actor: string;
+  text: string;
+}
+
+export interface Incident {
+  id: string;
+  number: number;
+  title: string;
+  rootResource: string;
+  rootName: string;
+  status: 'Open' | 'Acknowledged' | 'Resolved' | string;
+  severity: 'Warning' | 'Critical' | string;
+  assignee: string | null;
+  rootCause: string | null;
+  autoResolved: boolean;
+  openedAt: string;
+  acknowledgedAt: string | null;
+  resolvedAt: string | null;
+  alerts: IncidentAlert[];
+  timeline: IncidentEvent[];
+}
+
+export interface IncidentMetrics {
+  days: number;
+  total: number;
+  open: number;
+  meanTimeToAcknowledgeSeconds: number | null;
+  meanTimeToResolveSeconds: number | null;
+}
+
+export type ChannelKind = 'Email' | 'Telegram' | 'Webhook';
+
+export interface NotificationChannel {
+  kind: ChannelKind | string;
+  enabled: boolean;
+  settings: Record<string, string>;
+  secretConfigured: boolean;
+  lastSentAt: string | null;
+  lastError: string | null;
+}
+
+export interface SaveChannel {
+  enabled: boolean;
+  settings: Record<string, string>;
+  /** null mantém o segredo atual; '' apaga. */
+  secret: string | null;
+}
+
+export interface NotificationDelivery {
+  id: string;
+  channel: string;
+  event: string;
+  subject: string;
+  status: 'Pending' | 'Sent' | 'Failed' | string;
+  attempts: number;
+  createdAt: string;
+  sentAt: string | null;
+  lastError: string | null;
+}
+
+export interface AuditEntry {
+  sequence: number;
+  at: string;
+  actor: string;
+  origin: string;
+  action: string;
+  target: string;
+  result: string;
+  details: string | null;
+}
+
+export interface AuditPage {
+  items: AuditEntry[];
+  chainValid: boolean;
+  nextBefore: number | null;
+}
+
+export interface AuditFilter {
+  actor?: string;
+  action?: string;
+  target?: string;
+  from?: string;
+  to?: string;
+  before?: number;
+  take?: number;
+}

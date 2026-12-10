@@ -81,4 +81,22 @@ describe('api client', () => {
     await api.listContainers('s1');
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/docker/containers?serverId=s1');
   });
+  it('sprint 7: DELETE sem corpo, canal em minúsculas e exportação da auditoria com token', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(json({ kind: 'Webhook', enabled: true, settings: {}, secretConfigured: true, lastSentAt: null, lastError: null }))
+      .mockResolvedValueOnce(new Response('sequence,at\n1,x\n', { status: 200, headers: { 'Content-Type': 'text/csv' } }));
+    const api = createApiClient({ baseUrl: '', getToken: () => 'tok', fetchImpl: fetchMock });
+
+    await expect(api.deleteApplication('a1')).resolves.toBeUndefined();
+    await api.saveChannel('Webhook', { enabled: true, settings: { url: 'https://x' }, secret: null });
+    const blob = await api.exportAudit({ actor: 'ana', before: 5, take: 10 });
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/applications/a1');
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/notification-channels/webhook');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ enabled: true, settings: { url: 'https://x' }, secret: null });
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/audit/export?actor=ana');
+    expect(new Headers(fetchMock.mock.calls[2][1].headers).get('Authorization')).toBe('Bearer tok');
+    expect(await blob.text()).toContain('sequence');
+  });
 });
