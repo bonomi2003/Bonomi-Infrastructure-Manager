@@ -71,6 +71,17 @@ message ContainerInfo {
   google.protobuf.Timestamp started_at = 6;
   optional double cpu_percent = 7;
   optional int64 memory_bytes = 8;
+  // Sprint 14 (SDD §24, D22): detalhes do inspect. Ausentes em agentes antigos.
+  optional int32 restart_count = 9;
+  string restart_policy = 10;
+  string compose_project = 11;
+  string compose_service = 12;
+  string ports = 13;
+  string networks = 14;
+  string mounts = 15;
+  optional double cpu_limit = 16;
+  optional int64 memory_limit_bytes = 17;
+  bool has_details = 18;
 }
 
 message ContainerInventory {

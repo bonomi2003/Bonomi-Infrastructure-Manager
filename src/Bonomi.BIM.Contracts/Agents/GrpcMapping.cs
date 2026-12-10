@@ -44,12 +44,28 @@ public static class GrpcMapping
         };
         if (r.CpuPercent is { } cpu) m.CpuPercent = cpu;
         if (r.MemoryBytes is { } mem) m.MemoryBytes = mem;
+        if (r.Details is { } d)
+        {
+            m.HasDetails = true;
+            if (d.RestartCount is { } rc) m.RestartCount = rc;
+            m.RestartPolicy = d.RestartPolicy ?? "";
+            m.ComposeProject = d.ComposeProject ?? "";
+            m.ComposeService = d.ComposeService ?? "";
+            m.Ports = d.Ports ?? "";
+            m.Networks = d.Networks ?? "";
+            m.Mounts = d.Mounts ?? "";
+            if (d.CpuLimit is { } cl) m.CpuLimit = cl;
+            if (d.MemoryLimitBytes is { } ml) m.MemoryLimitBytes = ml;
+        }
         return m;
     }
 
     public static ContainerReport ToReport(this ContainerInfo m) => new(
         m.ContainerId, m.Name, m.Image, m.State, m.Status, m.StartedAt?.ToDateTimeOffset(),
-        m.HasCpuPercent ? m.CpuPercent : null, m.HasMemoryBytes ? m.MemoryBytes : null);
+        m.HasCpuPercent ? m.CpuPercent : null, m.HasMemoryBytes ? m.MemoryBytes : null,
+        m.HasDetails ? new ContainerReportDetails(m.HasRestartCount ? m.RestartCount : null, Empty(m.RestartPolicy), Empty(m.ComposeProject),
+            Empty(m.ComposeService), Empty(m.Ports), Empty(m.Networks), Empty(m.Mounts), m.HasCpuLimit ? m.CpuLimit : null,
+            m.HasMemoryLimitBytes ? m.MemoryLimitBytes : null) : null);
 
     public static AgentCommandMessage ToMessage(this AgentCommandEnvelope e) => new()
     {
