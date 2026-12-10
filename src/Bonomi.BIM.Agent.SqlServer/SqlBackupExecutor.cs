@@ -26,7 +26,8 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
     public string ServerPathOf(string database, string fileName)
         => $"{serverBackupDirectory.TrimEnd('/', '\\')}{_serverSeparator}{SafeName(database)}{_serverSeparator}{fileName}";
 
-    public string LocalPathOf(BackupReport report) => Path.Combine(_local, SafeName(report.DatabaseName), report.FileName!);
+    public string LocalPathOf(BackupReport report) => LocalPathOf(report.DatabaseName, report.FileName!);
+    public string LocalPathOf(string database, string fileName) => Path.Combine(_local, SafeName(database), fileName);
 
     private readonly string _local = localBackupDirectory ?? serverBackupDirectory;
     private readonly char _serverSeparator = serverBackupDirectory.Contains('\\') ? '\\' : '/';

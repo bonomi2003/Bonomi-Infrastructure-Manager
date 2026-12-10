@@ -111,10 +111,24 @@ public sealed class SqlRestoreExecutor(string connectionString) : IRestoreExecut
         await restore.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task RestoreLogAsync(string database, string serverPath, CancellationToken ct)
+    /// <param name="stopAtServerLocal">STOPAT no relógio do SQL Server (RF074); nulo aplica o log inteiro.</param>
+    public Task RestoreLogAsync(string database, string serverPath, CancellationToken ct) => RestoreLogAsync(database, serverPath, null, ct);
+
+    public async Task RestoreLogAsync(string database, string serverPath, DateTime? stopAtServerLocal, CancellationToken ct)
     {
         await using var c = await OpenAsync(ct);
-        await using var cmd = new SqlCommand($"RESTORE LOG {Quote(database)} FROM DISK = @p WITH NORECOVERY, CHECKSUM", c)
+        await using var cmd = new SqlCommand($"RESTORE LOG {Quote(database)} FROM DISK = @p WITH NORECOVERY, CHECKSUM{(stopAtServerLocal is null ? "" : ", STOPAT = @t")}", c)
+        { CommandTimeout = (int)SqlBackupExecutor.CommandTimeout.TotalSeconds };
+        cmd.Parameters.AddWithValue("@p", serverPath);
+        if (stopAtServerLocal is { } t) cmd.Parameters.Add(new SqlParameter("@t", System.Data.SqlDbType.DateTime2) { Value = t });
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>Diferencial sobre um completo restaurado com NORECOVERY (os arquivos já foram movidos pelo completo).</summary>
+    public async Task RestoreDifferentialAsync(string database, string serverPath, CancellationToken ct)
+    {
+        await using var c = await OpenAsync(ct);
+        await using var cmd = new SqlCommand($"RESTORE DATABASE {Quote(database)} FROM DISK = @p WITH NORECOVERY, CHECKSUM", c)
         { CommandTimeout = (int)SqlBackupExecutor.CommandTimeout.TotalSeconds };
         cmd.Parameters.AddWithValue("@p", serverPath);
         await cmd.ExecuteNonQueryAsync(ct);
