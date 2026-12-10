@@ -119,3 +119,17 @@ Para rodar só alguns cenários, acrescente os nomes ao final: `baseline detecti
 - Apagar tudo, inclusive bancos e backups: `docker compose -f deploy/lab/docker-compose.yml down -v`
 
 Este laboratório usa senhas fixas e desliga o MFA. Não use esta configuração em produção.
+
+## Failover automático (sprint 12, SDD §22)
+
+Na tela **Failover**, o cartão "Failover automático" mostra o estado (Desligado, Monitorando, Suspeita de queda,
+Bloqueado, Failover disparado). "Política automática" liga e ajusta (exige `sync.manage` e `failover.approve`; o
+admin do laboratório tem os dois). Depois de um failover automático o grupo volta para manual.
+
+Roteiro automático (queda curta sem failover, perda do primário e primário isolado da rede, cada um com failback),
+com o laboratório no ar e o primário no SQL-01 (leva cerca de 25 min por causa do intervalo mínimo de 10 min entre failovers):
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v ./deploy/lab:/suite:ro bootstrap python -u /suite/auto_failover_e2e.py
+```

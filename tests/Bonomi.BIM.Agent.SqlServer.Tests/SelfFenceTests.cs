@@ -37,6 +37,29 @@ public sealed class SelfFenceTests : IDisposable
     }
 
     [Fact]
+    public void Bim_waits_well_beyond_the_agent_lease()
+    {
+        // No laboratório, com a rede cortada, o ciclo do agente atrasou 45 s além do arrendamento (timeouts de gRPC e das sondas).
+        // O BIM só promove um primário calado depois de o agente ter tido folga para se isolar.
+        Assert.True(Bonomi.BIM.Domain.Failover.AutomaticFailoverDecider.SilenceBeforePromotion - SyncAgentLoop.Lease >= TimeSpan.FromSeconds(60));
+    }
+
+    [Fact]
+    public async Task Cycle_without_the_bim_does_not_wait_on_reports_that_would_fail()
+    {
+        // Laboratório (§22.8): com a rede cortada, cada relatório esperava o timeout do gRPC e o ciclo passava de um minuto,
+        // atrasando a checagem do arrendamento. Sem atribuição fresca, o ciclo não tenta falar com o BIM de novo.
+        _gateway.Assignments = [Primary()];
+        var loop = Loop();
+        await loop.RunOnceAsync(_gateway, default);
+        var before = _gateway.ReportAttempts;
+
+        _gateway.Down = true;
+        await loop.RunOnceAsync(_gateway, default);
+        Assert.Equal(before, _gateway.ReportAttempts);
+    }
+
+    [Fact]
     public async Task Isolated_primary_fences_itself_after_the_lease()
     {
         _gateway.Assignments = [Primary()];
@@ -45,11 +68,11 @@ public sealed class SelfFenceTests : IDisposable
 
         _gateway.Down = true;
         _peers.Reachable = false;
-        _now = _now.AddSeconds(30);
+        _now = _now.AddSeconds(25);
         await loop.RunOnceAsync(_gateway, default);
-        Assert.DoesNotContain("readonly:LabDb", _sql.Calls); // ainda dentro do arrendamento
+        Assert.DoesNotContain("readonly:LabDb", _sql.Calls); // ainda dentro do arrendamento (30 s)
 
-        _now = _now.AddSeconds(40);
+        _now = _now.AddSeconds(10);
         await loop.RunOnceAsync(_gateway, default);
         Assert.Contains("readonly:LabDb", _sql.Calls);
         Assert.Contains("sql02:1433", _peers.Endpoints);

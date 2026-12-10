@@ -102,7 +102,7 @@ public class AutomaticFailoverTests
         SuspectFor(300);
         var d = AutomaticFailoverDecider.Decide(Input(lastContact: Now.AddSeconds(-50)));
         Assert.Equal(AutomaticFailoverState.Suspect, d.State);
-        Assert.Equal(40, d.SecondsRemaining); // 60 s de arrendamento + 30 s de margem
+        Assert.Equal(70, d.SecondsRemaining); // 120 s de silêncio: 30 s de arrendamento do agente + 90 s de margem (laboratório, §22.8)
     }
 
     [Fact]
@@ -154,6 +154,18 @@ public class AutomaticFailoverTests
             lastFailover: condition == "cooldown" ? Now.AddMinutes(-30) : null));
         Assert.Equal(AutomaticFailoverState.Blocked, d.State);
         Assert.NotEmpty(d.Reasons);
+    }
+
+    [Fact]
+    public void Known_blockers_show_even_while_the_primary_is_healthy()
+    {
+        // Sem isso a tela diria "Monitorando" logo depois de um failover, quando o automático não agiria (laboratório, SDD §22.7).
+        var healthy = AllDown().Select(v => v with { PrimaryUnavailable = false }).ToList();
+        var d = AutomaticFailoverDecider.Decide(Input(healthy, lastFailover: Now.AddMinutes(-5)));
+        Assert.Equal(AutomaticFailoverState.Blocked, d.State);
+        Assert.False(d.Unanimous);
+        Assert.Contains("Cooldown", d.Reasons);
+        Assert.Equal(AutomaticFailoverState.Monitoring, AutomaticFailoverDecider.Decide(Input(healthy)).State);
     }
 
     [Fact]

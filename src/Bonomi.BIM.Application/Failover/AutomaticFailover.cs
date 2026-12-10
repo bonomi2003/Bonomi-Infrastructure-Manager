@@ -66,7 +66,8 @@ public sealed partial class FailoverService
                 $"nome={g.Name} primario voltou a responder antes do failover", now), ct);
         }
 
-        if (g.SetAutomaticState(d.State.ToString()) && d.State == AutomaticFailoverState.Blocked)
+        // Grupo ocupado (inclusive pela própria operação automática) não vira alerta de bloqueio.
+        if (g.SetAutomaticState(d.State.ToString()) && d.State == AutomaticFailoverState.Blocked && d.Reasons.Any(r => r != "GroupBusy"))
         {
             changed = true;
             await audit.RecordAsync(new AuditRecord("bim", "automatic-failover", "failover.automatic.blocked", $"sync-group/{g.Id}", "Failed",
@@ -77,7 +78,7 @@ public sealed partial class FailoverService
         {
             var targetServer = g.Members.Single(m => m.Id == target).ServerId;
             var evidence = $"todos os {g.VoterIds.Count} votantes confirmaram a queda desde {g.SuspectedSince:O}; "
-                + (g.PrimarySelfFencedAt is { } at ? $"primário confirmou o auto-isolamento em {at:O}" : "agente do primário calado além do arrendamento (60 s + 30 s)");
+                + (g.PrimarySelfFencedAt is { } at ? $"primário confirmou o auto-isolamento em {at:O}" : $"agente do primário calado além do arrendamento ({(int)AutomaticFailoverDecider.SilenceBeforePromotion.TotalSeconds} s)");
             var op = FailoverExecution.StartAutomatic(g.Id, target, g.Generation, evidence, now);
             await failovers.AddAsync(op, ct);
             await audit.RecordAsync(new AuditRecord("bim", "automatic-failover", "failover.automatic.started", $"failover/{op.Id}", "Success",

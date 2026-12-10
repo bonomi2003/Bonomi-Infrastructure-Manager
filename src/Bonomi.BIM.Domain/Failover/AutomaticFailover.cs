@@ -43,8 +43,11 @@ public static class AutomaticFailoverDecider
 {
     public static readonly TimeSpan VoteMaxAge = TimeSpan.FromSeconds(60);
     /// <summary>Sem falar com o BIM por este tempo, o primário isolado se põe em READ_ONLY (§22.1, barreira 2).</summary>
-    public static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
-    public static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan Lease = TimeSpan.FromSeconds(30);
+    /// <summary>Folga para o ciclo do agente isolado (timeout do gRPC, sondas, intervalo do ciclo); ver §22.8.</summary>
+    public static readonly TimeSpan LeaseMargin = TimeSpan.FromSeconds(90);
+    /// <summary>Silêncio do agente do primário exigido antes de promover sem confirmação do auto-isolamento.</summary>
+    public static TimeSpan SilenceBeforePromotion => Lease + LeaseMargin;
 
     public static AutomaticFailoverDecision Decide(AutomaticFailoverInput i)
     {
@@ -55,8 +58,8 @@ public static class AutomaticFailoverDecider
         var fresh = i.Votes.Where(v => v.PrimaryMemberId == g.PrimaryMemberId && v.ObservedAt <= i.Now && i.Now - v.ObservedAt <= VoteMaxAge)
             .GroupBy(v => v.VoterId).ToDictionary(x => x.Key, x => x.OrderByDescending(v => v.ObservedAt).First());
         var unanimous = g.VoterIds.All(id => fresh.TryGetValue(id, out var v) && v.PrimaryUnavailable);
-        if (!unanimous) return new(AutomaticFailoverState.Monitoring, false, null, [], null);
 
+        // Os bloqueios aparecem mesmo com o primário saudável: quem olha a tela sabe antes se o automático agiria (§22.7).
         var reasons = new List<string>();
         if (g.WitnessServerIds.Count == 0) reasons.Add("NoWitness");
         if (g.IsPaused) reasons.Add("GroupPaused");
@@ -65,11 +68,13 @@ public static class AutomaticFailoverDecider
         if (i.LastFailoverAt is { } last && i.Now - last < TimeSpan.FromMinutes(policy.CooldownMinutes)) reasons.Add("Cooldown");
 
         var target = PickTarget(i, policy, reasons);
+        if (!unanimous)
+            return reasons.Count > 0 ? new(AutomaticFailoverState.Blocked, false, null, reasons, null) : new(AutomaticFailoverState.Monitoring, false, null, [], null);
 
         var since = g.SuspectedSince ?? i.Now;
         var detectionLeft = TimeSpan.FromSeconds(policy.DetectionSeconds) - (i.Now - since);
         var fenceLeft = i.PrimarySelfFenced || i.PrimaryAgentLastContact is null ? TimeSpan.Zero
-            : Lease + LeaseMargin - (i.Now - i.PrimaryAgentLastContact.Value);
+            : SilenceBeforePromotion - (i.Now - i.PrimaryAgentLastContact.Value);
         var left = detectionLeft > fenceLeft ? detectionLeft : fenceLeft;
 
         if (reasons.Count > 0) return new(AutomaticFailoverState.Blocked, true, null, reasons, null);

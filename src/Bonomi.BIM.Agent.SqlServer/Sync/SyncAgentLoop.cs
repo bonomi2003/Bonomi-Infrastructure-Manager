@@ -15,7 +15,7 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
 {
     public const string SelfFenceFile = "self-fenced.json";
     /// <summary>Sem atribuição fresca do BIM por este tempo, o primário isolado se põe em READ_ONLY (SDD §22.1).</summary>
-    public static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan Lease = Bonomi.BIM.Domain.Failover.AutomaticFailoverDecider.Lease;
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private DateTimeOffset? _lastContact;
     private HashSet<Guid>? _selfFenced;
@@ -34,6 +34,8 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
     public async Task RunOnceAsync(ISyncGateway gateway, CancellationToken ct)
     {
         var (assignments, fresh) = await AssignmentsAsync(gateway, ct);
+        // Sem o BIM, os relatórios só esperariam o timeout do gRPC e atrasariam a checagem do arrendamento (§22.8).
+        _offline = !fresh;
         var now = _clock();
         if (fresh || _lastContact is null) _lastContact = now; // ao iniciar, o arrendamento conta a partir de agora
         var selfFenced = await SelfFenceAsync(assignments, fresh, now, ct);
@@ -210,8 +212,11 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
         return new PrimaryProbeReport(failures >= FailuresForUnavailable, failures, DateTimeOffset.UtcNow);
     }
 
-    private static async Task<bool> TryReportAsync(ISyncGateway gateway, SyncStatusReport report, CancellationToken ct)
+    private bool _offline;
+
+    private async Task<bool> TryReportAsync(ISyncGateway gateway, SyncStatusReport report, CancellationToken ct)
     {
+        if (_offline) return false;
         try
         {
             await gateway.ReportSyncStatusAsync(report, ct);
