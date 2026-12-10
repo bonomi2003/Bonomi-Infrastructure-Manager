@@ -203,3 +203,61 @@ describe('DatabasesPage', () => {
     expect(await screen.findByText(/restauração a ponto no tempo concluída/)).toBeInTheDocument();
   });
 });
+
+describe('DatabasesPage — diagnóstico e opções (SDD §25)', () => {
+  const withOptions: Database[] = [
+    { ...dbs[0], autoClose: true, autoShrink: false, pageVerify: 'CHECKSUM', optionWarnings: ['AUTO_CLOSE ligado'], blockedSessions: 2, longestBlockSeconds: 45 },
+    { ...dbs[1], autoClose: false, autoShrink: false, pageVerify: 'CHECKSUM', optionWarnings: [], blockedSessions: 0, longestBlockSeconds: 0 },
+  ];
+
+  function renderTools(canDiagnose = true, canManage = true) {
+    const sqlTools = {
+      diagnose: vi.fn(() => Promise.resolve(accepted)),
+      getOperation: vi.fn(() => new Promise<never>(() => {})),
+      fixOptions: vi.fn(() => Promise.resolve(accepted)),
+      createDatabase: vi.fn(() => Promise.resolve(accepted)),
+    };
+    render(
+      <ThemeProvider theme={buildTheme('dark')}>
+        <DatabasesPage loadDatabases={() => Promise.resolve(withOptions)} loadBackups={() => Promise.resolve([])} requestBackup={() => Promise.resolve(accepted)}
+          canRunBackups sqlTools={sqlTools} canDiagnose={canDiagnose} canManageDatabases={canManage} />
+      </ThemeProvider>,
+    );
+    return sqlTools;
+  }
+
+  it('mostra avisos de opções e bloqueios, e corrige as opções', async () => {
+    const tools = renderTools();
+    const row = (await screen.findByText('FiadoDigital')).closest('tr')!;
+    expect(within(row).getByText('AUTO_CLOSE ligado')).toBeInTheDocument();
+    expect(within(row).getByText('2 bloqueadas · 45 s')).toBeInTheDocument();
+    const other = screen.getByText('Relatorios').closest('tr')!;
+    expect(within(other).queryByRole('button', { name: /Corrigir opções/ })).not.toBeInTheDocument();
+
+    await userEvent.click(within(row).getByRole('button', { name: 'Corrigir opções de FiadoDigital' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Corrigir' }));
+    await waitFor(() => expect(tools.fixOptions).toHaveBeenCalledWith('d1'));
+    expect(await screen.findByText(/AUTO_CLOSE OFF/)).toBeInTheDocument();
+  });
+
+  it('abre o diagnóstico do servidor e o novo banco', async () => {
+    const tools = renderTools();
+    await screen.findByText('FiadoDigital');
+    await userEvent.click(screen.getByRole('button', { name: 'Diagnóstico de SQL-01' }));
+    await waitFor(() => expect(tools.diagnose).toHaveBeenCalledWith('s1', 'queries', 'cpu'));
+    expect(screen.getByRole('tab', { name: 'Bloqueios' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Fechar' }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Novo banco' }));
+    expect(screen.getByLabelText('Nome do banco')).toBeInTheDocument();
+  });
+
+  it('esconde as ações sem as permissões', async () => {
+    renderTools(false, false);
+    const row = (await screen.findByText('FiadoDigital')).closest('tr')!;
+    expect(within(row).getByText('AUTO_CLOSE ligado')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Novo banco' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Diagnóstico de/ })).not.toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: /Corrigir opções/ })).not.toBeInTheDocument();
+  });
+});

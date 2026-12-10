@@ -128,13 +128,13 @@ public sealed class DockerService(
 
         if (command.Status == AgentCommandStatus.Dispatched) command.MarkRunning(now);
         // A árvore de pastas é o único resultado grande (SDD §21.5).
-        var max = command.CommandType == AgentCommandType.BrowseFolders ? MaxLargeResult : 1000;
+        var max = command.CommandType is AgentCommandType.BrowseFolders or AgentCommandType.SqlDiagnostics ? MaxLargeResult : 1000;
         if (result.Succeeded) command.Complete(Limit(result.Result, max) ?? "", now);
         else command.Fail(Limit(result.Error) ?? "Falha sem detalhes.", now);
 
         var action = ContainerActionRules.FromCommandType(command.CommandType);
         await audit.RecordAsync(new AuditRecord($"agent/{agentId}", "mtls",
-            action?.AuditAction() ?? $"agent.command.{command.CommandType}", $"server/{server.Id}/{command.Target}",
+            action?.AuditAction() ?? AuditActionFor(command.CommandType), $"server/{server.Id}/{command.Target}",
             result.Succeeded ? "Success" : "Failed", $"operation={command.Id}{(result.Succeeded ? "" : $" erro={Limit(result.Error)}")}", now), ct);
         await servers.SaveChangesAsync(ct);
         await _notifier.OperationChangedAsync(ToDto(command, server.Id), ct);
@@ -162,6 +162,14 @@ public sealed class DockerService(
     }
 
     public const int MaxLargeResult = 60_000;
+
+    private static string AuditActionFor(AgentCommandType type) => type switch
+    {
+        AgentCommandType.SqlDiagnostics => "database.diagnostics",
+        AgentCommandType.SetDatabaseOption => "database.options.fix",
+        AgentCommandType.CreateDatabase => "database.create",
+        _ => $"agent.command.{type}"
+    };
 
     private static string? Limit(string? v, int max = 1000) => v is null ? null : v.Length <= max ? v : v[..max];
 

@@ -20,10 +20,14 @@ public static class Permissions
     public const string EnvironmentsManage = "environments.manage";
     /// <summary>Restauração a ponto no tempo: a cópia expõe todos os dados do banco (SDD §20.4).</summary>
     public const string RestoresRun = "restores.run";
+    /// <summary>Texto de consultas pode ter dados (SDD §25, D30).</summary>
+    public const string DatabasesDiagnose = "databases.diagnose";
+    /// <summary>Criar banco e corrigir opções (SDD §25, D27/D31).</summary>
+    public const string DatabasesManage = "databases.manage";
 
     public static readonly IReadOnlyList<string> All =
         [ServersRead, ServersWrite, AgentsRevoke, UsersManage, AuditRead, DockerOperate, BackupsRun, SyncManage, FailoverRequest, FailoverApprove,
-         AppsManage, AlertsManage, IncidentsManage, EnvironmentsManage, RestoresRun];
+         AppsManage, AlertsManage, IncidentsManage, EnvironmentsManage, RestoresRun, DatabasesDiagnose, DatabasesManage];
 }
 
 /// <summary>Mapa perfil → permissões (seção 17, SDD §12.2).</summary>
@@ -33,10 +37,11 @@ public static class RolePermissions
     {
         [AccessRole.SuperAdmin] = [.. Permissions.All],
         [AccessRole.InfrastructureAdmin] = [Permissions.ServersRead, Permissions.ServersWrite, Permissions.AgentsRevoke, Permissions.DockerOperate, Permissions.BackupsRun, Permissions.SyncManage, Permissions.FailoverRequest,
-            Permissions.AppsManage, Permissions.AlertsManage, Permissions.IncidentsManage, Permissions.EnvironmentsManage, Permissions.RestoresRun],
-        [AccessRole.DatabaseAdmin] = [Permissions.ServersRead, Permissions.BackupsRun, Permissions.SyncManage, Permissions.FailoverRequest, Permissions.IncidentsManage, Permissions.RestoresRun],
+            Permissions.AppsManage, Permissions.AlertsManage, Permissions.IncidentsManage, Permissions.EnvironmentsManage, Permissions.RestoresRun, Permissions.DatabasesDiagnose, Permissions.DatabasesManage],
+        [AccessRole.DatabaseAdmin] = [Permissions.ServersRead, Permissions.BackupsRun, Permissions.SyncManage, Permissions.FailoverRequest, Permissions.IncidentsManage, Permissions.RestoresRun,
+            Permissions.DatabasesDiagnose, Permissions.DatabasesManage],
         [AccessRole.DevOps] = [Permissions.ServersRead, Permissions.DockerOperate, Permissions.AppsManage, Permissions.IncidentsManage],
-        [AccessRole.Operator] = [Permissions.ServersRead, Permissions.IncidentsManage],
+        [AccessRole.Operator] = [Permissions.ServersRead, Permissions.IncidentsManage, Permissions.DatabasesDiagnose],
         [AccessRole.Approver] = [Permissions.ServersRead, Permissions.FailoverApprove],
         [AccessRole.Auditor] = [Permissions.ServersRead, Permissions.AuditRead],
         [AccessRole.Viewer] = [Permissions.ServersRead],

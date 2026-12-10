@@ -31,7 +31,13 @@ public enum AgentCommandType
     /// <summary>Grava e apaga um arquivo de teste na pasta de entrega (SDD §21.5).</summary>
     TestShippingPath,
     /// <summary>Remove um container parado, sem force (SDD §21.6).</summary>
-    RemoveContainer
+    RemoveContainer,
+    /// <summary>Consultas pesadas, bloqueios ou deadlocks, sob demanda (SDD §25, D29).</summary>
+    SqlDiagnostics,
+    /// <summary>Desliga AUTO_CLOSE/AUTO_SHRINK e liga PAGE_VERIFY CHECKSUM (SDD §25, D27).</summary>
+    SetDatabaseOption,
+    /// <summary>Cria um banco novo (SDD §25, D31). O BIM nunca apaga bancos.</summary>
+    CreateDatabase
 }
 
 public static class AgentCommandTypeExtensions

@@ -78,12 +78,19 @@ public static class GrpcMapping
             ActiveConnections = r.ActiveConnections
         };
         if (r.LogUsedBytes is { } used) m.LogUsedBytes = used;
+        if (r.AutoClose is { } ac) m.AutoClose = ac;
+        if (r.AutoShrink is { } ash) m.AutoShrink = ash;
+        m.PageVerify = r.PageVerify ?? "";
+        if (r.BlockedSessions is { } bs) m.BlockedSessions = bs;
+        if (r.LongestBlockSeconds is { } lb) m.LongestBlockSeconds = lb;
         return m;
     }
 
     public static DatabaseReport ToReport(this DatabaseInfo m) => new(
         m.InstanceName, m.Version, m.Edition, m.EngineEdition, m.Name, m.State, m.RecoveryModel, m.DataSizeBytes, m.LogSizeBytes,
-        m.HasLogUsedBytes ? m.LogUsedBytes : null, m.ActiveConnections);
+        m.HasLogUsedBytes ? m.LogUsedBytes : null, m.ActiveConnections,
+        m.HasAutoClose ? m.AutoClose : null, m.HasAutoShrink ? m.AutoShrink : null, Empty(m.PageVerify),
+        m.HasBlockedSessions ? m.BlockedSessions : null, m.HasLongestBlockSeconds ? m.LongestBlockSeconds : null);
 
     public static BackupMessage ToMessage(this BackupReport r) => new()
     {

@@ -201,6 +201,17 @@ public sealed class AlertService(
                 list.Add(new(new(AlertRule.Keys.SqlExpress, $"database/{db.Id}"), root, rootName, usage,
                     $"Banco {db.Name} em {usage:0} % do limite do Express", Window: [usage], Suppressed: maintenance));
             }
+            // SDD §25 (D27/D28): AUTO_CLOSE e bloqueios.
+            if (db.AutoClose is { } autoClose)
+                list.Add(new(new(AlertRule.Keys.SqlAutoClose, $"database/{db.Id}/auto-close"), root, rootName, autoClose ? 1 : 0,
+                    autoClose ? $"Banco {db.Name} com AUTO_CLOSE ligado (lento e esconde o uso do log)" : $"AUTO_CLOSE de {db.Name} desligado",
+                    Window: [autoClose ? 1 : 0], Suppressed: maintenance));
+            if (db.LongestBlockSeconds is { } block)
+                list.Add(new(new(AlertRule.Keys.SqlBlocking, $"database/{db.Id}/blocking"), root, rootName, block,
+                    block == 0 ? $"Sem bloqueios em {db.Name}"
+                        : $"{db.BlockedSessions ?? 0} sessão(ões) bloqueada(s) em {db.Name}, a maior há {block} s",
+                    Window: [block], Suppressed: maintenance));
+
             var recent = await databases.ListBackupsAsync(db.Id, 20, ct);
             var failures = recent.OrderByDescending(b => b.FinishedAt).TakeWhile(b => b.Status != BackupRecordStatus.Verified).Count();
             if (recent.Count > 0)
