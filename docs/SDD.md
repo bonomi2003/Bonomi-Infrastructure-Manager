@@ -1458,7 +1458,7 @@ falta criar um banco pelo BIM (pedido do Alcimar no sprint 11).
 | D29 | **Diagnóstico sob demanda**, comando `SqlDiagnostics` com `kind`. Exige `VIEW SERVER STATE`, que o monitor já usa. |
 | D29a | `queries`: as 20 consultas que mais pesam (`sys.dm_exec_query_stats`), ordenadas por CPU, duração ou leituras: execuções, médias, banco e texto (até 1 000 caracteres). |
 | D29b | `blocking`: a cadeia de bloqueio agora, com a sessão que bloqueia na raiz, o login, o host, o programa, a espera e o texto. |
-| D29c | `deadlocks`: os últimos 20 `xml_deadlock_report` do `system_health` (`sys.fn_xe_file_target_read_file`). Para cada um: a hora, a vítima e os processos (spid, banco, login, comando). |
+| D29c | `deadlocks`: os últimos 20 `xml_deadlock_report` do `system_health`: o ring buffer (imediato) e os arquivos `.xel` (`sys.fn_xe_file_target_read_file`, histórico), sem repetir. Para cada um: a hora, a vítima e os processos (spid, banco, login, comando). |
 | D30 | O texto das consultas pode ter dados (literais). Nova permissão `databases.diagnose` (Super admin, Admin de infraestrutura, DBA e Operador). O pedido é auditado; o resultado fica só na operação. |
 | D31 | **Novo banco** (`CreateDatabase`): nome `^[A-Za-z0-9_-]{1,100}$`, modelo de recuperação (FULL padrão) e collation opcional da lista do servidor. O agente cria e já deixa `AUTO_CLOSE OFF` e `PAGE_VERIFY CHECKSUM`. O backup completo inicial sai sozinho pelo agendador (sem completo não há cadeia). Exige a nova permissão `databases.manage` (Super admin, Admin de infraestrutura e DBA) e é auditado. O BIM nunca apaga bancos. |
 
@@ -1492,3 +1492,20 @@ falta criar um banco pelo BIM (pedido do Alcimar no sprint 11).
 | Aplicação/API | permissões `databases.diagnose`/`databases.manage`; auditoria; alertas de AUTO_CLOSE e bloqueio |
 | Web | chips, corrigir, novo banco, diálogo de diagnóstico |
 | Laboratório | `deploy/lab/sql_e2e.py`: banco novo pelo BIM, AUTO_CLOSE do LabDb (Express) corrigido, bloqueio de 40 s gera alerta, deadlock aparece no diagnóstico |
+
+### 25.6 Resultados (2026-12-10)
+
+- Testes: Unit 488, Agent 66, Agent.SqlServer 112 (10 novos contra SQL Server Express real), Api 118 e web 189, todos verdes.
+- Achados durante o TDD:
+  - o texto da sessão bloqueada vinha na forma parametrizada pelo SQL Server (`(@1 int,@2 tinyint)UPDATE ...`);
+  - a cadeia passou a usar `sys.dm_exec_input_buffer`, que mostra o lote que o programa enviou;
+  - os deadlocks são lidos do ring buffer do `system_health`, porque o arquivo `.xel` pode demorar a receber o evento.
+- Laboratório (`deploy/lab/sql_e2e.py`, nuvem):
+
+| Cenário | Medido |
+| --- | --- |
+| Banco novo pelo BIM | agente criou em 4 s (FULL, AUTO_CLOSE OFF, CHECKSUM); no inventário em 19 s |
+| AUTO_CLOSE ligado no SQL | aviso e alerta em 35 s; "Corrigir opções" desligou e o alerta fechou em 30 s |
+| Bloqueio de 100 s | inventário mostrou a sessão bloqueada; cadeia com a raiz no diagnóstico (8 s); alerta aos 41 s de espera; fechou depois do ROLLBACK |
+| Consulta pesada | 1ª no top por CPU, diagnóstico em 4 s |
+| Deadlock forçado | apareceu com a vítima e os dois processos, diagnóstico em 4 s |
