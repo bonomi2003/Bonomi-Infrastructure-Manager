@@ -80,8 +80,11 @@ public sealed class EnvironmentMigrationTests : IAsyncLifetime
         {
             var db = scope.ServiceProvider.GetRequiredService<BimDbContext>();
             await db.GetService<IMigrator>().MigrateAsync("20261210023913_AddRetention");
-            db.Servers.Add(Server.Register(new ServerRegistration("OLD-01", "old-01", "10.0.0.9", null, legacy, null, null, null), DateTimeOffset.UtcNow).Server);
-            await db.SaveChangesAsync();
+            // SQL cru: o modelo atual tem colunas que ainda não existem neste ponto do histórico.
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO servers ("Id","EnvironmentId","Name","Hostname","PrivateIp","InMaintenance","CreatedAt","UpdatedAt")
+                VALUES ({Guid.NewGuid()}, {legacy}, 'OLD-01', 'old-01', '10.0.0.9', false, now(), now())
+                """);
             await db.Database.MigrateAsync();
         }
         await using (var scope = sp.CreateAsyncScope())

@@ -30,6 +30,12 @@ public interface IServerRepository
     Task SaveChangesAsync(CancellationToken ct);
 }
 
+/// <summary>Onde o servidor está em uso (grupo de sincronização, testemunha de failover); nulo se livre para remover.</summary>
+public interface IServerUsage
+{
+    Task<string?> FindUsageAsync(Guid serverId, CancellationToken ct);
+}
+
 public sealed class NotFoundException(string message) : Exception(message);
 
 public sealed class UnauthorizedAgentException() : Exception("Agente não autorizado.");

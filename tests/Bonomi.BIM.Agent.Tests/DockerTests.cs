@@ -99,6 +99,15 @@ public class DockerEngineClientTests
     }
 
     [Fact]
+    public async Task Remove_deletes_without_force()
+    {
+        var (client, handler) = Create();
+        handler.Routes[$"DELETE /containers/{Id}"] = (HttpStatusCode.NoContent, "");
+        Assert.True(await client.ExecuteAsync("remove", Id, default));
+        Assert.Equal([$"DELETE /containers/{Id}"], handler.Calls); // sem ?force=true: container rodando é recusado pelo Docker
+    }
+
+    [Fact]
     public async Task Not_modified_means_already_in_desired_state()
     {
         var (client, handler) = Create();

@@ -77,8 +77,8 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(200)");
 
                     b.Property<string>("Result")
-                        .HasMaxLength(1000)
-                        .HasColumnType("character varying(1000)");
+                        .HasMaxLength(60000)
+                        .HasColumnType("character varying(60000)");
 
                     b.Property<int>("RetryCount")
                         .HasColumnType("integer");
@@ -1028,6 +1028,13 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("PrimaryMemberId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("RemovalReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -1175,6 +1182,13 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<string>("Purpose")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("RemovalReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<long?>("StorageBytes")
                         .HasColumnType("bigint");

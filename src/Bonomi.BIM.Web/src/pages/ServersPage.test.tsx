@@ -29,6 +29,8 @@ function renderPage(perms: { canWrite?: boolean; canRevoke?: boolean } = { canWr
     getServerMetrics: vi.fn((_: string) => Promise.resolve([{ cpuPercent: 33, memoryPercent: 44, diskPercent: 55, collectedAt: '2026-12-10T11:00:00Z' }])),
     setMaintenance: vi.fn((_: string, _e: boolean) => Promise.resolve()),
     revokeAgent: vi.fn((_: string, _r: string) => Promise.resolve()),
+    updateServer: vi.fn((id: string, body: CreateServer) => Promise.resolve(server({ id, ...body, hostname: body.hostname ?? 'x' }))),
+    removeServer: vi.fn((_: string, _r: string) => Promise.resolve()),
   };
   render(
     <ThemeProvider theme={buildTheme('dark')}>
@@ -88,6 +90,43 @@ describe('ServersPage', () => {
     expect(screen.queryByRole('button', { name: 'Novo servidor' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Entrar em manutenção' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Revogar agente' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Editar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remover servidor' })).not.toBeInTheDocument();
+  });
+
+  it('edita os dados do servidor', async () => {
+    const { api } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Detalhes de SQL-01' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar' }));
+    const ip = screen.getByLabelText(/IP privado/);
+    await userEvent.clear(ip);
+    await userEvent.type(ip, '10.8.0.99');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(api.updateServer).toHaveBeenCalled());
+    const [id, body] = vi.mocked(api.updateServer).mock.calls[0];
+    expect(id).toBe('s1');
+    expect(body).toMatchObject({ name: 'SQL-01', privateIp: '10.8.0.99', environmentId: 'e1', purpose: 'SQL primário' });
+  });
+
+  it('remove o servidor só com motivo e confirmação', async () => {
+    const { api } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: 'Detalhes de SQL-01' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remover servidor' }));
+    const confirm = screen.getByRole('button', { name: 'Confirmar remoção' });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Motivo da remoção'), 'desativado');
+    await userEvent.click(confirm);
+    expect(api.removeServer).toHaveBeenCalledWith('s1', 'desativado');
+  });
+
+  it('mostra o motivo quando a remoção é bloqueada', async () => {
+    const { api } = renderPage();
+    vi.mocked(api.removeServer).mockRejectedValueOnce(new Error('Servidor está no grupo de sincronização LabDb.'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Detalhes de SQL-01' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remover servidor' }));
+    await userEvent.type(screen.getByLabelText('Motivo da remoção'), 'desativado');
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar remoção' }));
+    expect(await screen.findByText(/grupo de sincronização LabDb/)).toBeInTheDocument();
   });
 
   it('recarrega quando um servidor muda', async () => {

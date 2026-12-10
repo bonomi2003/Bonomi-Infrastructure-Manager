@@ -59,6 +59,9 @@ public sealed class AgentWorker(
                 if (_pointInTime is { } pit) handlers.Add(new PointInTimeCommandHandler(pit.RunAsync));
                 loops.Add(RunSqlLoopAsync(sqlLoopInstance, ct));
             }
+            var (browse, test) = ShippingFolderCommandHandler.All(new ShippingFolders(o.SqlServer.ShippingRoots ?? []));
+            handlers.Add(browse);
+            handlers.Add(test);
             // Mesmo sem SQL Server o agente participa como testemunha do quórum (D9).
             loops.Add(RunSyncLoopAsync(syncLoop, TimeSpan.FromSeconds(Math.Max(5, o.SqlServer.SyncIntervalSeconds)), ct));
             sqlLoop = Task.WhenAll(loops);

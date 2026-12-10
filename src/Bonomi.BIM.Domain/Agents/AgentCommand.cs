@@ -25,7 +25,13 @@ public enum AgentCommandType
     /// <summary>Restaura o último backup em banco isolado, roda CHECKDB e apaga (CT019, SDD §18.4).</summary>
     RestoreTest,
     /// <summary>Restaura em banco novo até uma data e hora (RF074, SDD §20.3). Não toca o banco de origem.</summary>
-    PointInTimeRestore
+    PointInTimeRestore,
+    /// <summary>Lista as pastas dentro das raízes permitidas do agente (SDD §21.5).</summary>
+    BrowseFolders,
+    /// <summary>Grava e apaga um arquivo de teste na pasta de entrega (SDD §21.5).</summary>
+    TestShippingPath,
+    /// <summary>Remove um container parado, sem force (SDD §21.6).</summary>
+    RemoveContainer
 }
 
 public static class AgentCommandTypeExtensions

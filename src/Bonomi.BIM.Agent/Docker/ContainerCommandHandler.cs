@@ -17,6 +17,7 @@ public sealed class ContainerCommandHandler(string commandType, string action, I
         new ContainerCommandHandler("StartContainer", "start", engine, allowOperations),
         new ContainerCommandHandler("StopContainer", "stop", engine, allowOperations),
         new ContainerCommandHandler("RestartContainer", "restart", engine, allowOperations),
+        new ContainerCommandHandler("RemoveContainer", "remove", engine, allowOperations),
     ];
 
     public async Task<AgentCommandResult> ExecuteAsync(AgentCommandEnvelope command, CancellationToken ct)

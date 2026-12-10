@@ -98,6 +98,8 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     registerServer: (body: CreateServer) => request<RegisterServerResult>('POST', '/api/v1/servers', body),
     getServerMetrics: (id: string) => request<MetricSample[]>('GET', `/api/v1/servers/${encodeURIComponent(id)}/metrics?take=30`),
     setMaintenance: (id: string, enabled: boolean) => request<void>('POST', `/api/v1/servers/${encodeURIComponent(id)}/maintenance`, { enabled }),
+    updateServer: (id: string, body: CreateServer) => request<ServerDetail>('PUT', `/api/v1/servers/${encodeURIComponent(id)}`, body),
+    removeServer: (id: string, reason: string) => request<void>('DELETE', `/api/v1/servers/${encodeURIComponent(id)}?reason=${encodeURIComponent(reason)}`),
     revokeAgent: (agentId: string, reason: string) => request<void>('POST', `/api/v1/agents/${encodeURIComponent(agentId)}/revoke`, { reason }),
     listServers: async () => (await request<{ items: ServerSummary[] }>('GET', '/api/v1/servers?pageSize=200')).items,
     listSyncGroups: () => request<SyncGroup[]>('GET', '/api/v1/sync-groups'),
@@ -105,6 +107,14 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
       request<SyncOperation[]>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/operations?take=100`),
     createSyncGroup: (body: CreateSyncGroup) => request<SyncGroup>('POST', '/api/v1/sync-groups', body),
     pauseSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/pause`),
+    changeShippingPath: (groupId: string, memberId: string, shippingPath: string) =>
+      request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/shipping-path`, { shippingPath }),
+    removeSyncGroup: (groupId: string, reason: string) =>
+      request<void>('DELETE', `/api/v1/sync-groups/${encodeURIComponent(groupId)}?reason=${encodeURIComponent(reason)}`),
+    browseFolders: (serverId: string) => request<OperationAccepted>('POST', `/api/v1/servers/${encodeURIComponent(serverId)}/shipping-folders/browse`),
+    testShippingPath: (serverId: string, path: string) =>
+      request<OperationAccepted>('POST', `/api/v1/servers/${encodeURIComponent(serverId)}/shipping-folders/test`, { path }),
+    getOperation: (id: string) => request<Operation>('GET', `/api/v1/operations/${encodeURIComponent(id)}`),
     resumeSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/resume`),
     saveFailoverSettings: (groupId: string, body: FailoverSettings) =>
       request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/failover-settings`, body),

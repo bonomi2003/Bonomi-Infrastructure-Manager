@@ -37,6 +37,8 @@ export interface ServersApi {
   getServerMetrics: (id: string) => Promise<MetricSample[]>;
   setMaintenance: (id: string, enabled: boolean) => Promise<void>;
   revokeAgent: (agentId: string, reason: string) => Promise<void>;
+  updateServer: (id: string, body: CreateServer) => Promise<unknown>;
+  removeServer: (id: string, reason: string) => Promise<void>;
 }
 
 interface Props {
@@ -60,6 +62,10 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<CreateServer | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeReason, setRemoveReason] = useState('');
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [registered, setRegistered] = useState<RegisterServerResult | null>(null);
   const [detail, setDetail] = useState<ServerDetail | null>(null);
   const [metrics, setMetrics] = useState<MetricSample[] | null>(null);
@@ -94,9 +100,46 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
   const set = <K extends keyof CreateServer>(key: K, value: string) =>
     setForm((f) => (f ? { ...f, [key]: (key === 'name' || key === 'privateIp' || key === 'environmentId') ? value : value.trim() === '' ? null : value } : f));
 
+  const closeForm = () => { setForm(null); setEditingId(null); setFormError(null); };
+
+  const startEdit = (s: ServerDetail) => {
+    setEditingId(s.id);
+    setForm({
+      name: s.name, hostname: s.hostname, privateIp: s.privateIp, publicIp: s.publicIp, environmentId: s.environmentId,
+      provider: s.provider, datacenter: s.datacenter, purpose: s.purpose,
+    });
+    closeDetail();
+  };
+
+  const closeDetail = () => { setDetail(null); setRevoking(false); setRemoving(false); setRemoveReason(''); setRemoveError(null); };
+
+  const remove = async () => {
+    if (!detail) return;
+    setRemoveError(null);
+    try {
+      await api.removeServer(detail.id, removeReason.trim());
+      setNotice({ text: `${detail.name} removido. O agente dele foi revogado.`, severity: 'success' });
+      closeDetail();
+      await refresh();
+    } catch (e) {
+      setRemoveError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const register = async () => {
     if (!form) return;
     setFormError(null);
+    if (editingId) {
+      try {
+        await api.updateServer(editingId, form);
+        setNotice({ text: `${form.name} atualizado.`, severity: 'success' });
+        closeForm();
+        await refresh();
+      } catch (e) {
+        setFormError(e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
     try {
       const result = await api.registerServer(form);
       setForm(null);
@@ -201,8 +244,8 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
         </Table>
       </TableContainer>
 
-      <Dialog open={form !== null} onClose={() => setForm(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>Novo servidor</DialogTitle>
+      <Dialog open={form !== null} onClose={closeForm} maxWidth="sm" fullWidth>
+        <DialogTitle>{editingId ? `Editar ${form?.name ?? ''}` : 'Novo servidor'}</DialogTitle>
         <DialogContent>
           {formError && <Alert severity="error" sx={{ mb: 2 }}>{formError}</Alert>}
           {form && (
@@ -223,9 +266,9 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setForm(null)}>Cancelar</Button>
+          <Button onClick={closeForm}>Cancelar</Button>
           <Button variant="contained" disabled={!form?.name.trim() || !form?.privateIp.trim() || !form?.environmentId} onClick={() => void register()}>
-            Cadastrar
+            {editingId ? 'Salvar' : 'Cadastrar'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -248,7 +291,7 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
         </DialogActions>
       </Dialog>
 
-      <Dialog open={detail !== null} onClose={() => { setDetail(null); setRevoking(false); }} maxWidth="md" fullWidth>
+      <Dialog open={detail !== null} onClose={closeDetail} maxWidth="md" fullWidth>
         <DialogTitle>{detail?.name}</DialogTitle>
         <DialogContent>
           {detail && (
@@ -297,10 +340,30 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
                   <TextField label="Motivo" fullWidth size="small" value={reason} onChange={(e) => setReason(e.target.value)} />
                 </Box>
               )}
+
+              {removing && (
+                <Box sx={{ mt: 3 }}>
+                  <Alert severity="error" sx={{ mb: 2 }}>
+                    O servidor sai das listas e o agente dele é revogado. O histórico e a auditoria ficam guardados.
+                    Servidores que fazem parte de um grupo de sincronização não podem ser removidos.
+                  </Alert>
+                  {removeError && <Alert severity="warning" sx={{ mb: 2 }}>{removeError}</Alert>}
+                  <TextField label="Motivo da remoção" fullWidth size="small" value={removeReason} onChange={(e) => setRemoveReason(e.target.value)} />
+                </Box>
+              )}
             </>
           )}
         </DialogContent>
         <DialogActions>
+          {detail && canWrite && !removing && !revoking && (
+            <Button onClick={() => startEdit(detail)}>Editar</Button>
+          )}
+          {detail && canWrite && !removing && !revoking && (
+            <Button color="error" onClick={() => setRemoving(true)}>Remover servidor</Button>
+          )}
+          {removing && (
+            <Button color="error" variant="contained" disabled={removeReason.trim().length < 3} onClick={() => void remove()}>Confirmar remoção</Button>
+          )}
           {detail && canWrite && (
             <Button onClick={() => void toggleMaintenance(detail)}>
               {detail.status === 'Maintenance' ? 'Sair da manutenção' : 'Entrar em manutenção'}
@@ -312,7 +375,7 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
           {revoking && (
             <Button color="error" variant="contained" disabled={reason.trim().length < 3} onClick={() => void revoke()}>Confirmar revogação</Button>
           )}
-          <Button onClick={() => { setDetail(null); setRevoking(false); }}>Fechar</Button>
+          <Button onClick={closeDetail}>Fechar</Button>
         </DialogActions>
       </Dialog>
 

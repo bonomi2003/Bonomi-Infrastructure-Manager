@@ -1260,3 +1260,64 @@ histórico de backups já está em Bancos e deployments está fora do MVP. A API
 - **Manutenção** (`servers.write`) liga/desliga; **revogar agente** (`agents.revoke`) pede motivo e confirmação.
 - Tempo real: `serverStatusChanged`/heartbeat atualizam a lista.
 - Testes (Vitest): lista e filtro, cadastro com token e variáveis, manutenção, revogação com motivo, permissões.
+
+### 21.1 Pedidos do teste no laboratório (10/12/2026)
+
+O teste da tela pelo responsável gerou quatro ajustes, todos no mesmo PR.
+
+### 21.2 Editar e remover servidor
+
+- `PUT /servers/{id}` (`servers.write`) altera nome, hostname, IPs, ambiente, provedor, datacenter e finalidade, com as
+  mesmas validações do cadastro; auditoria `server.update` com antes e depois.
+- `DELETE /servers/{id}?reason=` (`servers.write`) é exclusão lógica: grava `RemovedAt`/`RemovalReason`, revoga o
+  agente e apaga o token de registro. O servidor some das listas, junto com seus containers e bancos; histórico e
+  auditoria (`server.remove`) ficam.
+- Bloqueio (409): servidor que é membro ou testemunha de um grupo de sincronização ativo. Primeiro exclua o grupo.
+
+### 21.3 Causa do grupo parado em "Inicializando"
+
+O grupo do laboratório foi criado com a pasta de entrega `\\SQL-02\bim-inbox` (exemplo da tela). No Linux esse texto
+não é um caminho de rede: virava uma pasta relativa dentro do container do agente, o envio "dava certo" e nada chegava
+ao SQL-02, sem erro em log. Correções:
+
+- `BackupShipper` recusa destino que não é caminho absoluto no sistema do agente (`Path.IsPathFullyQualified`) e
+  registra o erro.
+- A tela não sugere mais um caminho UNC; o campo ganhou **Procurar** e **Testar** (§21.5).
+
+### 21.4 Editar pasta e excluir grupo de sincronização
+
+- `PUT /sync-groups/{id}/members/{memberId}/shipping-path` (`sync.manage`) troca a pasta de um secundário
+  (idempotente, só secundário). O primário reenvia todos os backups enviáveis para a pasta nova, porque o envio decide
+  pelo manifesto no destino. Auditoria `sync.group.shipping-path` com antes e depois.
+- `DELETE /sync-groups/{id}?reason=` (`sync.manage`) é exclusão lógica: o grupo some das listas e das atribuições dos
+  agentes, e os mesmos bancos podem entrar num grupo novo. As cópias que já estão nos secundários ficam (RESTORING) e
+  são apagadas no SQL Server por quem decidir. Auditoria `sync.group.remove`.
+
+### 21.5 Procurar pastas e testar a gravação
+
+- Agente: `Agent:SqlServer:ShippingRoots` lista as raízes que podem ser mostradas. Sem raízes, nada é listado. O
+  comando `BrowseFolders` devolve a árvore até 3 níveis e 500 pastas (sinaliza quando corta). `TestShippingPath`
+  exige caminho absoluto, cria a pasta se preciso, grava, lê e apaga um arquivo `.bim-teste-*`.
+- API: `POST /servers/{id}/shipping-folders/browse` e `/test` (`sync.manage`) devolvem 202 com a operação; o resultado
+  sai em `GET /operations/{id}`. O resultado de `BrowseFolders` pode ter até 60.000 caracteres (os demais, 1.000).
+  Auditoria `sync.folders.browse` e `sync.path.test`.
+- Web: componente `FolderPicker` no cadastro do grupo e na edição de pastas. Ele pede ao agente do **primário** (é ele
+  quem grava) e espera a resposta, que chega no próximo heartbeat (~10 s).
+- Laboratório: `ShippingRoots__0=/ship` nos dois agentes.
+- Limite conhecido: o teste confirma que o primário grava; não confirma que o secundário enxerga a mesma pasta. Isso
+  aparece no estado da réplica (pendências) poucos minutos depois.
+
+### 21.6 Containers: remover e filtrar por servidor
+
+- Ação `remove` (`docker.operate`) só para container parado (Exited, Created, Dead). O agente chama `DELETE
+  /containers/{id}` sem `force`, então o Docker recusa um container rodando mesmo se a regra falhar. Volumes nomeados
+  ficam. Confirmação na tela e auditoria `docker.container.remove`. "Editar" container continua fora: mudar imagem ou
+  variáveis é recriar, o que pertence a Deployments.
+- Filtro por servidor na tela (Todos ou um servidor), aplicado sobre o inventário já carregado.
+
+### 21.7 Testes
+
+Unitários (domínio, serviços de servidor, sincronização e Docker), agente (pastas, teste de gravação, envio recusando
+caminho relativo, remoção sem force), API (editar/remover servidor, editar pasta e excluir grupo, ida e volta do
+`BrowseFolders` com resultado grande, permissões de DevOps) e web (Servidores, FolderPicker, Sincronização,
+Containers).

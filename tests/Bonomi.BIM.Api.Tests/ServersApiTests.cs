@@ -140,4 +140,36 @@ public class ServersApiTests : IClassFixture<BimApiFactory>, IAsyncLifetime
         Assert.Single(page!.Items);
         Assert.True(page.Total >= 2);
     }
+
+    [Fact, Trait("Req", "RF017")]
+    public async Task Update_changes_server_data()
+    {
+        var reg = await RegisterAsync("EDIT-01");
+        var req = NewServer("EDIT-01B") with { PrivateIp = "10.8.0.99" };
+        var resp = await _admin.PutAsJsonAsync($"/api/v1/servers/{reg.Server.Id}", req);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var dto = await _admin.GetFromJsonAsync<ServerDto>($"/api/v1/servers/{reg.Server.Id}");
+        Assert.Equal("EDIT-01B", dto!.Name);
+        Assert.Equal("10.8.0.99", dto.PrivateIp);
+    }
+
+    [Fact, Trait("Req", "RF017")]
+    public async Task Update_with_invalid_data_returns_400()
+    {
+        var reg = await RegisterAsync("EDIT-02");
+        var resp = await _admin.PutAsJsonAsync($"/api/v1/servers/{reg.Server.Id}", NewServer(""));
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+    }
+
+    [Fact, Trait("Req", "RF017")]
+    public async Task Remove_requires_reason_and_hides_server()
+    {
+        var reg = await RegisterAsync("DEL-01");
+        var noReason = await _admin.DeleteAsync($"/api/v1/servers/{reg.Server.Id}");
+        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+
+        var resp = await _admin.DeleteAsync($"/api/v1/servers/{reg.Server.Id}?reason=desativado");
+        Assert.Equal(HttpStatusCode.NoContent, resp.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _admin.GetAsync($"/api/v1/servers/{reg.Server.Id}")).StatusCode);
+    }
 }

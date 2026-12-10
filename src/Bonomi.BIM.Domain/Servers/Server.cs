@@ -24,6 +24,10 @@ public sealed class Server
     public DateTimeOffset UpdatedAt { get; private set; }
     public EnrollmentToken? EnrollmentToken { get; private set; }
     public ServerAgent? Agent { get; private set; }
+    /// <summary>Remoção lógica: o histórico (auditoria, métricas, backups) continua referenciando o servidor.</summary>
+    public DateTimeOffset? RemovedAt { get; private set; }
+    public string? RemovalReason { get; private set; }
+    public bool IsRemoved => RemovedAt is not null;
 
     public static readonly TimeSpan EnrollmentTokenValidity = TimeSpan.FromHours(24);
 
@@ -106,6 +110,36 @@ public sealed class Server
     {
         if (Agent is null) throw new DomainException("Servidor sem agente registrado.");
         Agent.Revoke(reason, now);
+        UpdatedAt = now;
+    }
+
+    /// <summary>Edita os dados cadastrais. Agente, métricas e inventário não mudam.</summary>
+    public void Update(ServerRegistration r, DateTimeOffset now)
+    {
+        if (IsRemoved) throw new DomainException("Servidor removido.");
+        if (string.IsNullOrWhiteSpace(r.Name)) throw new DomainException("Nome do servidor é obrigatório.");
+        if (string.IsNullOrWhiteSpace(r.PrivateIp)) throw new DomainException("IP privado é obrigatório.");
+        if (r.EnvironmentId == Guid.Empty) throw new DomainException("Ambiente é obrigatório.");
+        Name = r.Name.Trim();
+        Hostname = string.IsNullOrWhiteSpace(r.Hostname) ? Name.ToLowerInvariant() : r.Hostname.Trim();
+        PrivateIp = r.PrivateIp.Trim();
+        PublicIp = string.IsNullOrWhiteSpace(r.PublicIp) ? null : r.PublicIp.Trim();
+        EnvironmentId = r.EnvironmentId;
+        Provider = r.Provider;
+        Datacenter = r.Datacenter;
+        Purpose = r.Purpose;
+        UpdatedAt = now;
+    }
+
+    /// <summary>Remove o servidor: o agente é revogado e o token de instalação deixa de valer.</summary>
+    public void Remove(string reason, DateTimeOffset now)
+    {
+        if (IsRemoved) return;
+        if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 3) throw new DomainException("Informe o motivo da remoção.");
+        if (Agent is { IsRevoked: false }) Agent.Revoke($"servidor removido: {reason.Trim()}", now);
+        EnrollmentToken = null;
+        RemovedAt = now;
+        RemovalReason = reason.Trim().Length > 500 ? reason.Trim()[..500] : reason.Trim();
         UpdatedAt = now;
     }
 

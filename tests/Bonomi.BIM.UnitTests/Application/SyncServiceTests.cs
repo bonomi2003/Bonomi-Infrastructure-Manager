@@ -275,4 +275,72 @@ public class SyncServiceTests
         Assert.Equal("SQL-01", g.PrimaryServerName);
         Assert.Equal("SQL-02", Assert.Single(g.Replicas).ServerName);
     }
+
+    [Fact, Trait("Req", "RF079")]
+    public async Task Changing_the_shipping_path_updates_assignments_and_audits()
+    {
+        var (primary, _, group) = await GroupAsync();
+        var member = group.Members!.Single(m => m.Role == "Secondary");
+        var dto = await _sut.ChangeShippingPathAsync(group.Id, member.MemberId, "/ship/sql02", Dba, default);
+
+        Assert.Equal("/ship/sql02", dto.Members!.Single(m => m.MemberId == member.MemberId).ShippingPath);
+        var p = Assert.Single(await _sut.GetAssignmentsAsync(primary.AgentId, primary.Thumb, default));
+        Assert.Equal(["/ship/sql02"], p.Destinations);
+        var entry = Assert.Single(_audit.Entries, e => e.Action == "sync.group.shipping-path");
+        Assert.Contains(@"\\SQL-02\bim-inbox", entry.Details);
+        Assert.Contains("/ship/sql02", entry.Details);
+    }
+
+    [Fact, Trait("Req", "RF079")]
+    public async Task Changing_the_path_of_an_unknown_group_is_not_found()
+        => await Assert.ThrowsAsync<NotFoundException>(() => _sut.ChangeShippingPathAsync(Guid.NewGuid(), Guid.NewGuid(), "/x", Dba, default));
+
+    [Fact, Trait("Req", "RF079")]
+    public async Task Removing_a_group_stops_assignments_and_hides_it()
+    {
+        var (primary, secondary, group) = await GroupAsync();
+        await _sut.RemoveGroupAsync(group.Id, "pasta errada", Dba, default);
+
+        Assert.Empty(await _sut.ListGroupsAsync(default));
+        Assert.Null(await _sut.GetGroupAsync(group.Id, default));
+        Assert.Empty(await _sut.GetAssignmentsAsync(primary.AgentId, primary.Thumb, default));
+        Assert.Empty(await _sut.GetAssignmentsAsync(secondary.AgentId, secondary.Thumb, default));
+        Assert.Contains(_audit.Entries, e => e.Action == "sync.group.remove" && e.Details!.Contains("pasta errada"));
+
+        // Os mesmos bancos podem entrar num grupo novo.
+        await _sut.CreateGroupAsync(Request(primary.ServerId, secondary.ServerId, ["FiadoDigital"]), Dba, default);
+    }
+
+    [Fact, Trait("Req", "RF079")]
+    public async Task Browsing_folders_queues_a_command_for_the_server_agent()
+    {
+        var node = await AgentAsync("SQL-01");
+        var accepted = await _sut.RequestFolderBrowseAsync(node.ServerId, Dba, default);
+
+        var cmd = Assert.Single(_commands.Commands, c => c.Id == accepted.OperationId);
+        Assert.Equal(AgentCommandType.BrowseFolders, cmd.CommandType);
+        Assert.Equal(node.AgentId, cmd.AgentId);
+        Assert.True(cmd.ExpiresAt - Now <= TimeSpan.FromMinutes(5));
+        Assert.Contains(_audit.Entries, e => e.Action == "sync.folders.browse");
+    }
+
+    [Fact, Trait("Req", "RF079")]
+    public async Task Testing_a_path_queues_the_write_test_with_the_path()
+    {
+        var node = await AgentAsync("SQL-01");
+        var accepted = await _sut.RequestShippingPathTestAsync(node.ServerId, " /ship/sql02 ", Dba, default);
+
+        var cmd = Assert.Single(_commands.Commands, c => c.Id == accepted.OperationId);
+        Assert.Equal(AgentCommandType.TestShippingPath, cmd.CommandType);
+        Assert.Contains("\"/ship/sql02\"", cmd.Payload);
+        await Assert.ThrowsAsync<DomainException>(() => _sut.RequestShippingPathTestAsync(node.ServerId, " ", Dba, default));
+    }
+
+    [Fact, Trait("Req", "RF079")]
+    public async Task Browsing_needs_an_apt_agent()
+    {
+        var reg = await _serverService.RegisterAsync(new CreateServerRequest("SEM-AGENTE", null, "10.8.0.90", null, Guid.NewGuid(), null, null, null), Dba, default);
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.RequestFolderBrowseAsync(reg.Server.Id, Dba, default));
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.RequestFolderBrowseAsync(Guid.NewGuid(), Dba, default));
+    }
 }

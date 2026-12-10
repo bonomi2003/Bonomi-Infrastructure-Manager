@@ -29,6 +29,9 @@ import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import PauseIcon from '@mui/icons-material/PauseCircleOutlined';
 import PlayIcon from '@mui/icons-material/PlayCircleOutlined';
+import EditIcon from '@mui/icons-material/EditOutlined';
+import DeleteIcon from '@mui/icons-material/DeleteOutlined';
+import { FolderPicker, type FolderApi } from '../components/FolderPicker';
 import type { CreateSyncGroup, Database, ServerSummary, SyncGroup, SyncOperation } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatDateTime } from '../lib/databases';
@@ -43,6 +46,9 @@ interface Props {
   loadServers: () => Promise<ServerSummary[]>;
   loadDatabases: (serverId: string) => Promise<Database[]>;
   createGroup: (body: CreateSyncGroup) => Promise<SyncGroup>;
+  changeShippingPath: (groupId: string, memberId: string, shippingPath: string) => Promise<SyncGroup>;
+  removeGroup: (groupId: string, reason: string) => Promise<void>;
+  folders: FolderApi;
   realtime?: RealtimeSource;
 }
 
@@ -57,7 +63,10 @@ function Kpi({ label, value, testId }: { label: string; value: string; testId: s
   );
 }
 
-export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage, loadServers, loadDatabases, createGroup, realtime }: Props) {
+export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage, loadServers, loadDatabases, createGroup,
+  changeShippingPath, removeGroup, folders, realtime }: Props) {
+  const [editing, setEditing] = useState<SyncGroup | null>(null);
+  const [removing, setRemoving] = useState<SyncGroup | null>(null);
   const [groups, setGroups] = useState<SyncGroup[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<{ group: SyncGroup; items: SyncOperation[] | null } | null>(null);
@@ -169,6 +178,16 @@ export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage,
                       </IconButton>
                     </Tooltip>
                   )}
+                  {canManage && (
+                    <Tooltip title="Editar pastas de entrega">
+                      <IconButton aria-label={`Editar ${g.name}`} onClick={() => setEditing(g)}><EditIcon /></IconButton>
+                    </Tooltip>
+                  )}
+                  {canManage && (
+                    <Tooltip title="Excluir grupo">
+                      <IconButton aria-label={`Excluir ${g.name}`} onClick={() => setRemoving(g)}><DeleteIcon /></IconButton>
+                    </Tooltip>
+                  )}
                 </Stack>
               </Stack>
 
@@ -264,11 +283,31 @@ export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage,
       </Dialog>
 
       {creating && (
-        <CreateGroupDialog loadServers={loadServers} loadDatabases={loadDatabases} onClose={() => setCreating(false)}
+        <CreateGroupDialog loadServers={loadServers} loadDatabases={loadDatabases} folders={folders} onClose={() => setCreating(false)}
           onCreate={async (body) => {
             const created = await createGroup(body);
             setCreating(false);
             setNotice({ text: `${created.name} criado. O primário fará o backup completo inicial e enviará aos secundários.`, severity: 'success' });
+            await refresh();
+          }} />
+      )}
+
+      {editing && (
+        <EditPathsDialog group={editing} folders={folders} onClose={() => setEditing(null)}
+          onSave={async (changes) => {
+            for (const c of changes) await changeShippingPath(editing.id, c.memberId, c.path);
+            setEditing(null);
+            setNotice({ text: `${editing.name}: pasta de entrega atualizada. O primário reenvia os backups para a pasta nova.`, severity: 'success' });
+            await refresh();
+          }} />
+      )}
+
+      {removing && (
+        <RemoveGroupDialog group={removing} onClose={() => setRemoving(null)}
+          onRemove={async (reason) => {
+            await removeGroup(removing.id, reason);
+            setRemoving(null);
+            setNotice({ text: `${removing.name} excluído. Os agentes param de sincronizar esse grupo.`, severity: 'success' });
             await refresh();
           }} />
       )}
@@ -280,7 +319,81 @@ export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage,
   );
 }
 
-function CreateGroupDialog({ loadServers, loadDatabases, onClose, onCreate }: {
+function EditPathsDialog({ group, folders, onClose, onSave }: {
+  group: SyncGroup;
+  folders: FolderApi;
+  onClose: () => void;
+  onSave: (changes: { memberId: string; path: string }[]) => Promise<void>;
+}) {
+  const secondaries = (group.members ?? []).filter((m) => m.role === 'Secondary').length > 0
+    ? (group.members ?? []).filter((m) => m.role === 'Secondary').map((m) => ({ memberId: m.memberId, serverName: m.serverName, path: m.shippingPath ?? '' }))
+    : [...new Map(group.replicas.map((r) => [r.memberId, { memberId: r.memberId, serverName: r.serverName, path: r.shippingPath }])).values()];
+  const [paths, setPaths] = useState<Record<string, string>>(Object.fromEntries(secondaries.map((s) => [s.memberId, s.path])));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const changes = secondaries.filter((s) => (paths[s.memberId] ?? '').trim() && paths[s.memberId].trim() !== s.path)
+    .map((s) => ({ memberId: s.memberId, path: paths[s.memberId].trim() }));
+
+  const save = async () => {
+    setBusy(true); setError(null);
+    try { await onSave(changes); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Dialog open onClose={onClose} maxWidth="md" fullWidth>
+      <DialogTitle>Pastas de entrega de {group.name}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          {error && <Alert severity="error">{error}</Alert>}
+          <Typography variant="body2" color="text.secondary">
+            {`É a pasta de entrada de cada secundário, como ${group.primaryServerName} a enxerga. Depois de salvar, o primário reenvia os backups para a pasta nova.`}
+          </Typography>
+          {secondaries.map((s) => (
+            <FolderPicker key={s.memberId} serverId={group.primaryServerId} serverName={group.primaryServerName}
+              label={`Pasta de entrega para ${s.serverName}`} value={paths[s.memberId] ?? ''} api={folders}
+              onChange={(v) => setPaths((cur) => ({ ...cur, [s.memberId]: v }))} />
+          ))}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancelar</Button>
+        <Button variant="contained" disabled={changes.length === 0 || busy} onClick={() => void save()}>Salvar</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function RemoveGroupDialog({ group, onClose, onRemove }: { group: SyncGroup; onClose: () => void; onRemove: (reason: string) => Promise<void> }) {
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const remove = async () => {
+    setBusy(true); setError(null);
+    try { await onRemove(reason.trim()); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Excluir {group.name}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          {error && <Alert severity="error">{error}</Alert>}
+          <Alert severity="warning">
+            Os agentes param de enviar e restaurar os bancos deste grupo. As cópias que já estão nos secundários ficam como estão
+            (em RESTORING) e podem ser apagadas no SQL Server depois. O histórico e a auditoria continuam guardados.
+          </Alert>
+          <TextField label="Motivo da exclusão" value={reason} onChange={(e) => setReason(e.target.value)} fullWidth />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancelar</Button>
+        <Button color="error" variant="contained" disabled={reason.trim().length < 3 || busy} onClick={() => void remove()}>Excluir grupo</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function CreateGroupDialog({ loadServers, loadDatabases, folders, onClose, onCreate }: {
+  folders: FolderApi;
   loadServers: () => Promise<ServerSummary[]>;
   loadDatabases: (serverId: string) => Promise<Database[]>;
   onClose: () => void;
@@ -355,8 +468,9 @@ function CreateGroupDialog({ loadServers, loadDatabases, onClose, onCreate }: {
             <option value="">Selecione</option>
             {servers.filter((s) => s.id !== primary).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </TextField>
-          <TextField label="Pasta de entrega (vista pelo primário)" value={path} onChange={(e) => setPath(e.target.value)} required
-            helperText="Compartilhamento da pasta de entrada do secundário, ex.: \\SQL-02\bim-inbox" />
+          <FolderPicker serverId={primary} serverName={servers.find((s) => s.id === primary)?.name ?? 'o primário'}
+            label="Pasta de entrega (vista pelo primário)" value={path} onChange={setPath} api={folders}
+            helperText="Pasta de entrada do secundário como o primário a enxerga. Use Procurar e Testar para não errar." />
           <Stack direction="row" spacing={2}>
             <TextField label="Frequência (s)" type="number" value={interval} onChange={(e) => setInterval_(e.target.value)} />
             <TextField label="Alerta (s)" type="number" value={warning} onChange={(e) => setWarning(e.target.value)} />

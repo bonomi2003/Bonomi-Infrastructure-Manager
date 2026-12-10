@@ -2,6 +2,12 @@ namespace Bonomi.BIM.Contracts.Sync;
 
 public sealed record SyncSecondaryRequest(Guid ServerId, string ShippingPath);
 
+/// <summary>Nova pasta de entrega de um secundário (SDD §21.4).</summary>
+public sealed record ChangeShippingPathRequest(string ShippingPath);
+
+/// <summary>Pasta a testar pelo agente do servidor (SDD §21.5).</summary>
+public sealed record ShippingPathTestRequest(string Path);
+
 public sealed record CreateSyncGroupRequest(
     string Name, Guid PrimaryServerId, IReadOnlyList<string> Databases, IReadOnlyList<SyncSecondaryRequest> Secondaries,
     int SynchronizationIntervalSeconds = 30, int WarningLagSeconds = 120, int CriticalLagSeconds = 600);

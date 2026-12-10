@@ -173,6 +173,7 @@ services:
       Agent__SqlServer__InboxDirectory: /var/opt/mssql/inbox
       Agent__SqlServer__LogIntervalSeconds: "30"
       Agent__SqlServer__MonitorIntervalSeconds: "15"
+      Agent__SqlServer__ShippingRoots__0: /ship   # o que o botão Procurar pode listar (SDD §21.5)
     volumes:
       - labstate:/lab/state:ro
       - /var/run/docker.sock:/var/run/docker.sock
@@ -199,6 +200,7 @@ services:
       Agent__SqlServer__InboxDirectory: /var/opt/mssql/inbox
       Agent__SqlServer__LogIntervalSeconds: "30"
       Agent__SqlServer__MonitorIntervalSeconds: "15"
+      Agent__SqlServer__ShippingRoots__0: /ship
     volumes:
       - labstate:/lab/state:ro
       - agent02:/var/lib/bonomi-agent

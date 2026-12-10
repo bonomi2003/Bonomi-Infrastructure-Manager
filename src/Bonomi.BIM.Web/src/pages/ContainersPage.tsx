@@ -21,6 +21,8 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import PlayIcon from '@mui/icons-material/PlayArrowOutlined';
 import StopIcon from '@mui/icons-material/StopOutlined';
+import DeleteIcon from '@mui/icons-material/DeleteOutlined';
+import TextField from '@mui/material/TextField';
 import RestartIcon from '@mui/icons-material/RestartAltOutlined';
 import type { Container, ContainerAction, Operation, OperationAccepted } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
@@ -38,9 +40,10 @@ const icons: Record<ContainerAction, ReactElement> = {
   start: <PlayIcon fontSize="small" />,
   stop: <StopIcon fontSize="small" />,
   restart: <RestartIcon fontSize="small" />,
+  remove: <DeleteIcon fontSize="small" />,
 };
 
-const operationLabels: Record<string, string> = { StartContainer: 'Iniciar', StopContainer: 'Parar', RestartContainer: 'Reiniciar' };
+const operationLabels: Record<string, string> = { StartContainer: 'Iniciar', StopContainer: 'Parar', RestartContainer: 'Reiniciar', RemoveContainer: 'Remover' };
 
 const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
@@ -49,6 +52,9 @@ export function ContainersPage({ loadContainers, runAction, canOperate, realtime
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ container: Container; action: ContainerAction } | null>(null);
   const [notice, setNotice] = useState<{ text: string; severity: 'success' | 'error' | 'info' } | null>(null);
+  const [serverId, setServerId] = useState('');
+  const servers = [...new Map((containers ?? []).map((c) => [c.serverId, c.serverName])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const visible = containers?.filter((c) => !serverId || c.serverId === serverId) ?? null;
 
   const refresh = useCallback(async () => {
     try {
@@ -91,6 +97,12 @@ export function ContainersPage({ loadContainers, runAction, canOperate, realtime
       <Typography variant="h5" sx={{ fontWeight: 700 }}>Containers</Typography>
       <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>Inventário Docker de todos os servidores</Typography>
 
+      <TextField select label="Servidor" size="small" value={serverId} onChange={(e) => setServerId(e.target.value)}
+        sx={{ mb: 2, minWidth: 220 }} slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
+        <option value="">Todos</option>
+        {servers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </TextField>
+
       {error && <Alert severity="error" sx={{ mb: 2 }}>Não foi possível carregar os containers ({error}).</Alert>}
 
       <TableContainer component={Paper}>
@@ -108,10 +120,10 @@ export function ContainersPage({ loadContainers, runAction, canOperate, realtime
             </TableRow>
           </TableHead>
           <TableBody>
-            {containers?.length === 0 && (
+            {visible?.length === 0 && (
               <TableRow><TableCell colSpan={8}><Typography variant="body2" color="text.secondary">Nenhum container reportado pelos agentes.</Typography></TableCell></TableRow>
             )}
-            {containers?.map((c) => (
+            {visible?.map((c) => (
               <TableRow key={c.id} hover>
                 <TableCell>
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>{c.name}</Typography>
@@ -125,7 +137,7 @@ export function ContainersPage({ loadContainers, runAction, canOperate, realtime
                 <TableCell align="right">{formatBytes(c.memoryBytes)}</TableCell>
                 {canOperate && (
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    {(['start', 'stop', 'restart'] as const).map((a) => (
+                    {(['start', 'stop', 'restart', 'remove'] as const).map((a) => (
                       <Tooltip key={a} title={actionLabels[a]}>
                         <span>
                           <IconButton size="small" aria-label={`${actionLabels[a]} ${c.name}`} disabled={!canRunAction(a, c.state)}
@@ -148,6 +160,7 @@ export function ContainersPage({ loadContainers, runAction, canOperate, realtime
         <DialogContent>
           <DialogContentText>
             {pending ? `O comando será executado pelo agente do servidor ${pending.container.serverName} e registrado na auditoria.` : ''}
+            {pending?.action === 'remove' ? ' O container parado é apagado do Docker (sem force). Volumes nomeados ficam. Essa ação não pode ser desfeita.' : ''}
           </DialogContentText>
         </DialogContent>
         <DialogActions>

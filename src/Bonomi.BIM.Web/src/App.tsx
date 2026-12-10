@@ -122,7 +122,8 @@ export default function App() {
         {page === 'Sincronização' && (
           <SyncPage loadGroups={api.listSyncGroups} loadOperations={api.listSyncOperations} pause={api.pauseSyncGroup}
             resume={api.resumeSyncGroup} canManage={user.permissions.includes('sync.manage')} loadServers={api.listServers}
-            loadDatabases={api.listDatabases} createGroup={api.createSyncGroup} realtime={realtime} />
+            loadDatabases={api.listDatabases} createGroup={api.createSyncGroup} realtime={realtime}
+            changeShippingPath={api.changeShippingPath} removeGroup={api.removeSyncGroup} folders={api} />
         )}
         {page === 'Failover' && (
           <FailoverPage api={{ ...api, loadGroups: api.listSyncGroups, loadServers: api.listServers }} userEmail={user.email} canRequest={user.permissions.includes('failover.request')}

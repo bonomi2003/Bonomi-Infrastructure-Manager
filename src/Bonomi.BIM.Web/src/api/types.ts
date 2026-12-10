@@ -55,7 +55,7 @@ export interface Container {
   reportedAt: string;
 }
 
-export type ContainerAction = 'start' | 'stop' | 'restart';
+export type ContainerAction = 'start' | 'stop' | 'restart' | 'remove';
 
 export interface OperationAccepted {
   operationId: string;

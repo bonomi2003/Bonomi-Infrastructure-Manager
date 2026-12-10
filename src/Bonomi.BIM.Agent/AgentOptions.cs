@@ -36,6 +36,8 @@ public sealed class SqlServerAgentOptions
     public string? InboxDirectory { get; set; }
     /// <summary>A mesma pasta como o agente a vê, se for diferente (SQL Server em container).</summary>
     public string? LocalInboxDirectory { get; set; }
+    /// <summary>Raízes que a tela pode listar ao escolher a pasta de entrega (SDD §21.5). Vazio = não lista nada.</summary>
+    public string[] ShippingRoots { get; set; } = [];
     public int SyncIntervalSeconds { get; set; } = 10;
     /// <summary>Bancos com backup agendado; vazio = todos os bancos de usuário.</summary>
     public string[] Databases { get; set; } = [];

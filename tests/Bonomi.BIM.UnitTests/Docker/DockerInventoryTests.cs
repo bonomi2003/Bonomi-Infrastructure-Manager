@@ -123,6 +123,12 @@ public class ContainerActionRulesTests
     [InlineData(ContainerAction.Restart, ContainerState.Created, true)]
     [InlineData(ContainerAction.Restart, ContainerState.Removing, false)]
     [InlineData(ContainerAction.Restart, ContainerState.Unknown, false)]
+    [InlineData(ContainerAction.Remove, ContainerState.Exited, true)]
+    [InlineData(ContainerAction.Remove, ContainerState.Created, true)]
+    [InlineData(ContainerAction.Remove, ContainerState.Dead, true)]
+    [InlineData(ContainerAction.Remove, ContainerState.Running, false)]
+    [InlineData(ContainerAction.Remove, ContainerState.Paused, false)]
+    [InlineData(ContainerAction.Remove, ContainerState.Restarting, false)]
     public void Action_is_allowed_only_from_compatible_states(ContainerAction action, ContainerState state, bool allowed)
         => Assert.Equal(allowed, ContainerActionRules.IsAllowed(action, state));
 

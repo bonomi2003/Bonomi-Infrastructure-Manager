@@ -123,6 +123,50 @@ public sealed class SyncApiTests : IClassFixture<KestrelBimFactory>, IDisposable
     }
 
     [Fact]
+    public async Task Shipping_path_is_editable_and_group_can_be_removed()
+    {
+        var (_, _, p, s, group) = await GroupAsync("7");
+        using var _p = p; using var _s = s;
+        var admin = await _f.RestClientAsync();
+        var member = group.Members!.Single(m => m.Role == "Secondary");
+
+        var resp = await admin.PutAsJsonAsync($"api/v1/sync-groups/{group.Id}/members/{member.MemberId}/shipping-path", new ChangeShippingPathRequest("/ship/sql02"));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal(["/ship/sql02"], Assert.Single(await p.GetSyncAssignmentsAsync(default)).Destinations);
+        var blank = await admin.PutAsJsonAsync($"api/v1/sync-groups/{group.Id}/members/{member.MemberId}/shipping-path", new ChangeShippingPathRequest(" "));
+        Assert.Equal(HttpStatusCode.BadRequest, blank.StatusCode);
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.DeleteAsync($"api/v1/sync-groups/{group.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"api/v1/sync-groups/{group.Id}?reason=pasta%20errada")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync($"api/v1/sync-groups/{group.Id}")).StatusCode);
+        Assert.Empty(await p.GetSyncAssignmentsAsync(default));
+    }
+
+    [Fact]
+    public async Task Folder_browse_round_trips_through_the_agent_with_a_large_result()
+    {
+        var (primaryId, _, ps) = await _f.EnrollMtlsAgentAsync("SQL-P8", _dir);
+        using var p = new GrpcAgentGatewayClient(_f.GatewayUrl, ps);
+        var admin = await _f.RestClientAsync();
+
+        var resp = await admin.PostAsync($"api/v1/servers/{primaryId}/shipping-folders/browse", null);
+        Assert.Equal(HttpStatusCode.Accepted, resp.StatusCode);
+        var accepted = await resp.Content.ReadFromJsonAsync<Bonomi.BIM.Contracts.Docker.OperationAcceptedDto>();
+        var cmd = Assert.Single(await p.PullCommandsAsync(10, default), c => c.Type == "BrowseFolders");
+        var tree = "{\"roots\":[" + string.Join(",", Enumerable.Range(0, 60).Select(i => $"{{\"name\":\"pasta{i:00}\",\"path\":\"/ship/pasta{i:00}\",\"children\":[]}}")) + "]}";
+        Assert.True(tree.Length > 1000);
+        await p.ReportCommandResultAsync(AgentCommandResult.Success(cmd.Id, tree), default);
+
+        var op = await admin.GetFromJsonAsync<Bonomi.BIM.Contracts.Docker.OperationDto>($"api/v1/operations/{accepted!.OperationId}");
+        Assert.Equal("Succeeded", op!.Status);
+        Assert.Equal(tree, op.Result);
+
+        var test = await admin.PostAsJsonAsync($"api/v1/servers/{primaryId}/shipping-folders/test", new ShippingPathTestRequest("/ship/sql02"));
+        Assert.Equal(HttpStatusCode.Accepted, test.StatusCode);
+        Assert.Contains(await p.PullCommandsAsync(10, default), c => c.Type == "TestShippingPath" && c.Payload.Contains("/ship/sql02"));
+    }
+
+    [Fact]
     public async Task Invalid_group_is_a_validation_problem()
     {
         var (primaryId, _, ps) = await _f.EnrollMtlsAgentAsync("SQL-P6", _dir);
@@ -145,6 +189,9 @@ public sealed class SyncApiTests : IClassFixture<KestrelBimFactory>, IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await devops.PostAsJsonAsync("api/v1/sync-groups",
             new CreateSyncGroupRequest("X", Guid.NewGuid(), ["a"], []))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await devops.PostAsync($"api/v1/sync-groups/{Guid.NewGuid()}/pause", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await devops.DeleteAsync($"api/v1/sync-groups/{Guid.NewGuid()}?reason=teste")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await devops.PutAsJsonAsync($"api/v1/sync-groups/{Guid.NewGuid()}/members/{Guid.NewGuid()}/shipping-path", new ChangeShippingPathRequest("/x"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await devops.PostAsync($"api/v1/servers/{Guid.NewGuid()}/shipping-folders/browse", null)).StatusCode);
     }
 
     [Fact, Trait("Req", "RF010")]

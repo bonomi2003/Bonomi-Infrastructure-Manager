@@ -65,6 +65,8 @@ public sealed class BackupShipper
     public async Task<ShipResult> ShipAsync(string database, IReadOnlyList<ShippableBackup> backups, string destinationRoot, CancellationToken ct)
     {
         var shipped = 0;
+        if (!Path.IsPathFullyQualified(destinationRoot))
+            return new ShipResult(0, $"A pasta de entrega '{destinationRoot}' não é um caminho absoluto neste servidor.");
         try
         {
             var dir = Path.Combine(destinationRoot, SqlBackupExecutor.SafeName(database));

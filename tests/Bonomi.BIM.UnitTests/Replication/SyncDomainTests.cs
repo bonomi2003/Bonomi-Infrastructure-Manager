@@ -177,3 +177,45 @@ public class ReplicationOperationTests
         Assert.Equal("Rejected:FiadoDigital:b.trn", b.IdempotencyKey);
     }
 }
+
+[Trait("Req", "RF079")]
+public class ReplicationGroupEditTests
+{
+    [Fact]
+    public void Changes_the_shipping_path_of_a_secondary()
+    {
+        var g = SyncData.Group();
+        var m = g.MemberFor(SyncData.Sql02)!;
+        Assert.True(g.ChangeShippingPath(m.Id, " /ship/sql02 ", SyncData.Now.AddMinutes(1)));
+        Assert.Equal("/ship/sql02", m.ShippingPath);
+        Assert.Equal(SyncData.Now.AddMinutes(1), g.UpdatedAt);
+        Assert.False(g.ChangeShippingPath(m.Id, "/ship/sql02", SyncData.Now)); // idempotente
+    }
+
+    [Fact]
+    public void Primary_has_no_shipping_path_to_change()
+    {
+        var g = SyncData.Group();
+        Assert.Throws<DomainException>(() => g.ChangeShippingPath(g.PrimaryMemberId, "/ship/x", SyncData.Now));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public void Blank_shipping_path_is_rejected(string path)
+    {
+        var g = SyncData.Group();
+        Assert.Throws<DomainException>(() => g.ChangeShippingPath(g.MemberFor(SyncData.Sql02)!.Id, path, SyncData.Now));
+    }
+
+    [Fact]
+    public void Remove_requires_reason_and_marks_group()
+    {
+        var g = SyncData.Group();
+        Assert.Throws<DomainException>(() => g.Remove(" ", SyncData.Now));
+        g.Remove("pasta errada", SyncData.Now.AddMinutes(2));
+        Assert.True(g.IsRemoved);
+        Assert.Equal("pasta errada", g.RemovalReason);
+        Assert.Throws<DomainException>(() => g.ChangeShippingPath(g.MemberFor(SyncData.Sql02)!.Id, "/x", SyncData.Now));
+    }
+}

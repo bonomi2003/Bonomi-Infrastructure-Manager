@@ -36,7 +36,8 @@ internal sealed class ServerRepository(BimDbContext db) : IServerRepository
     public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
 
     private IQueryable<Server> Filter(Guid? environmentId)
-        => environmentId is null ? db.Servers : db.Servers.Where(s => s.EnvironmentId == environmentId);
+        => environmentId is null ? db.Servers.Where(s => s.RemovedAt == null)
+            : db.Servers.Where(s => s.RemovedAt == null && s.EnvironmentId == environmentId);
 }
 
 /// <summary>Auditoria encadeada por hash. Persistida junto com a unidade de trabalho do caso de uso.</summary>
@@ -56,10 +57,25 @@ internal sealed class SystemClock : IClock
     public DateTimeOffset UtcNow => DateTimeOffset.UtcNow;
 }
 
+/// <summary>Uso do servidor que impede a remoção: membro de grupo de sincronização ou testemunha de failover.</summary>
+internal sealed class ServerUsage(BimDbContext db) : IServerUsage
+{
+    public async Task<string?> FindUsageAsync(Guid serverId, CancellationToken ct)
+    {
+        foreach (var g in await db.ReplicationGroups.AsNoTracking().Where(g => g.RemovedAt == null).ToListAsync(ct))
+        {
+            if (g.Members.Any(m => m.ServerId == serverId)) return $"grupo de sincronização {g.Name}";
+            if (g.WitnessServerIds.Contains(serverId)) return $"testemunha do failover do grupo {g.Name}";
+        }
+        return null;
+    }
+}
+
 internal sealed class DockerRepository(BimDbContext db) : IDockerRepository
 {
     public async Task<IReadOnlyList<DockerContainer>> ListAsync(Guid? serverId, CancellationToken ct)
         => await (serverId is null ? db.DockerContainers : db.DockerContainers.Where(c => c.ServerId == serverId))
+            .Where(c => db.Servers.Any(s => s.Id == c.ServerId && s.RemovedAt == null))
             .OrderBy(c => c.Name).ToListAsync(ct);
 
     public Task<DockerContainer?> GetAsync(Guid id, CancellationToken ct) => db.DockerContainers.FirstOrDefaultAsync(c => c.Id == id, ct);
@@ -97,7 +113,8 @@ internal sealed class AgentCommandRepository(BimDbContext db) : IAgentCommandRep
 internal sealed class DatabaseRepository(BimDbContext db) : IDatabaseRepository
 {
     public async Task<IReadOnlyList<SqlDatabase>> ListAsync(Guid? serverId, CancellationToken ct)
-        => await (serverId is null ? db.SqlDatabases : db.SqlDatabases.Where(d => d.ServerId == serverId)).OrderBy(d => d.Name).ToListAsync(ct);
+        => await (serverId is null ? db.SqlDatabases : db.SqlDatabases.Where(d => d.ServerId == serverId))
+            .Where(d => db.Servers.Any(s => s.Id == d.ServerId && s.RemovedAt == null)).OrderBy(d => d.Name).ToListAsync(ct);
 
     public Task<SqlDatabase?> GetAsync(Guid id, CancellationToken ct) => db.SqlDatabases.FirstOrDefaultAsync(d => d.Id == id, ct);
 
@@ -133,9 +150,9 @@ internal sealed class SyncRepository(BimDbContext db) : ISyncRepository
     public async Task AddGroupAsync(ReplicationGroup group, CancellationToken ct) => await db.ReplicationGroups.AddAsync(group, ct);
 
     public async Task<IReadOnlyList<ReplicationGroup>> ListGroupsAsync(CancellationToken ct)
-        => await db.ReplicationGroups.OrderBy(g => g.Name).ToListAsync(ct);
+        => await db.ReplicationGroups.Where(g => g.RemovedAt == null).OrderBy(g => g.Name).ToListAsync(ct);
 
-    public Task<ReplicationGroup?> GetGroupAsync(Guid id, CancellationToken ct) => db.ReplicationGroups.FirstOrDefaultAsync(g => g.Id == id, ct);
+    public Task<ReplicationGroup?> GetGroupAsync(Guid id, CancellationToken ct) => db.ReplicationGroups.FirstOrDefaultAsync(g => g.Id == id && g.RemovedAt == null, ct);
 
     public async Task<IReadOnlyList<ReplicaState>> ListStatesAsync(Guid groupId, CancellationToken ct)
     {

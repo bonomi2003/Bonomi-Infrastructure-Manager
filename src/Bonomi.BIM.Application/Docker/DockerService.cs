@@ -127,7 +127,9 @@ public sealed class DockerService(
         if (command.IsFinished) return; // resultado repetido: idempotente
 
         if (command.Status == AgentCommandStatus.Dispatched) command.MarkRunning(now);
-        if (result.Succeeded) command.Complete(Limit(result.Result) ?? "", now);
+        // A árvore de pastas é o único resultado grande (SDD §21.5).
+        var max = command.CommandType == AgentCommandType.BrowseFolders ? MaxLargeResult : 1000;
+        if (result.Succeeded) command.Complete(Limit(result.Result, max) ?? "", now);
         else command.Fail(Limit(result.Error) ?? "Falha sem detalhes.", now);
 
         var action = ContainerActionRules.FromCommandType(command.CommandType);
@@ -159,7 +161,9 @@ public sealed class DockerService(
         return list;
     }
 
-    private static string? Limit(string? v) => v is null ? null : v.Length <= 1000 ? v : v[..1000];
+    public const int MaxLargeResult = 60_000;
+
+    private static string? Limit(string? v, int max = 1000) => v is null ? null : v.Length <= max ? v : v[..max];
 
     private static OperationAcceptedDto Accepted(AgentCommand c)
         => new(c.Id, c.Status.ToString(), c.CommandType.ToString(), "Operação encaminhada para execução.");
