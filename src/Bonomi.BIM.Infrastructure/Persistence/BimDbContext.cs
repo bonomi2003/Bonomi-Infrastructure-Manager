@@ -29,6 +29,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<AgentCommand> AgentCommands => Set<AgentCommand>();
     public DbSet<SqlDatabase> SqlDatabases => Set<SqlDatabase>();
     public DbSet<BackupRecord> BackupFiles => Set<BackupRecord>();
+    public DbSet<BackupPolicySettings> BackupPolicies => Set<BackupPolicySettings>();
     public DbSet<ReplicationGroup> ReplicationGroups => Set<ReplicationGroup>();
     public DbSet<ReplicaState> ReplicaStates => Set<ReplicaState>();
     public DbSet<ReplicationOperation> ReplicationOperations => Set<ReplicationOperation>();
@@ -206,6 +207,18 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.RecoveryModel).HasConversion<string>().HasMaxLength(20);
             e.Ignore(x => x.ExpressLimit);
             e.HasIndex(x => new { x.ServerId, x.InstanceName, x.Name }).IsUnique();
+        });
+
+        b.Entity<BackupPolicySettings>(e =>
+        {
+            e.ToTable("backup_policies");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.InstanceName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.DatabaseName).HasMaxLength(SqlDatabase.MaxNameLength).IsRequired();
+            e.Property(x => x.RestoreTestDay).HasConversion<string>().HasMaxLength(10);
+            e.Property(x => x.UpdatedBy).HasMaxLength(200);
+            e.Ignore(x => x.Values);
+            e.HasIndex(x => new { x.ServerId, x.InstanceName, x.DatabaseName }).IsUnique();
         });
 
         b.Entity<BackupRecord>(e =>

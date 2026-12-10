@@ -131,7 +131,7 @@ public sealed class AgentWorker(
         var coordinator = new SqlBackupCoordinator(executor, transfer, clock);
         _restoreTester = new RestoreTester(s.ConnectionString, executor);
         var policy = new BackupPolicy(TimeOnly.TryParse(s.FullBackupAtUtc, out var at) ? at : new TimeOnly(2, 0), Math.Max(0, s.LogIntervalSeconds));
-        logger.LogInformation("SQL Server monitorado; backups automáticos {State} (completo às {Full} UTC, log a cada {Log} s).",
+        logger.LogInformation("SQL Server monitorado; backups automáticos {State} (padrão local até chegar a política do BIM: completo às {Full} UTC, log a cada {Log} s).",
             s.AutomaticBackups ? "ligados" : "desligados", policy.FullAtUtc, policy.LogIntervalSeconds);
         // Sincronização (SDD §15): o mesmo agente pode ser primário de um grupo e secundário de outro.
         RestoreWorker? restorer = null;
@@ -152,7 +152,9 @@ public sealed class AgentWorker(
             return (r.Succeeded, r.Error);
         }, s.BackupDirectory);
         return (new SqlServerAgentLoop(new SqlServerMonitor(s.ConnectionString), coordinator, policy, s.AutomaticBackups, s.Databases, clock,
-            TimeSpan.FromSeconds(Math.Max(10, s.MonitorIntervalSeconds)), fenced), coordinator, sync, actions);
+            TimeSpan.FromSeconds(Math.Max(10, s.MonitorIntervalSeconds)), fenced,
+            new BackupPolicySource(policy, Path.Combine(options.Value.StateDirectory, "backup-policies.json"), clock, TimeSpan.FromMinutes(1)),
+            (db, ex) => logger.LogWarning(ex, "Limpeza de retenção de {Database} falhou.", db)), coordinator, sync, actions);
     }
 
     private async Task RunSyncLoopAsync(SyncAgentLoop loop, TimeSpan interval, CancellationToken ct)

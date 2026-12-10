@@ -20,3 +20,20 @@ public sealed record RequestBackupRequest(string Type);
 /// <summary>Teste de restauração em banco isolado (CT019, SDD §18.4).</summary>
 public sealed record RestoreTestDto(Guid Id, string Status, string? RequestedBy, DateTimeOffset RequestedAt, DateTimeOffset? FinishedAt,
     string? FullFile, int? LogsApplied, DateTimeOffset? RecoveryPoint, string? CheckDb, long? Rows, int? DurationMs, string? Error);
+
+/// <summary>Política de backup de um banco (SDD §19.2). Horários "HH:mm" em UTC; dia do teste de restauração em inglês (Sunday…) ou nulo.</summary>
+public sealed record BackupPolicyDto(
+    Guid DatabaseId, string DatabaseName, bool IsDefault, string FullAtUtc, bool FullEnabled, int LogIntervalSeconds, int DifferentialIntervalHours,
+    int MonthlyDay, string MonthlyAtUtc, int FullRetentionDays, int DifferentialRetentionDays, int LogRetentionDays, int MonthlyRetentionMonths,
+    bool RetentionEnabled, string? RestoreTestDay, string RestoreTestAtUtc, DateTimeOffset? UpdatedAt, string? UpdatedBy);
+
+public sealed record SaveBackupPolicyRequest(
+    string FullAtUtc, bool FullEnabled, int LogIntervalSeconds, int DifferentialIntervalHours, int MonthlyDay, string MonthlyAtUtc,
+    int FullRetentionDays, int DifferentialRetentionDays, int LogRetentionDays, int MonthlyRetentionMonths, bool RetentionEnabled,
+    string? RestoreTestDay, string RestoreTestAtUtc);
+
+/// <summary>Política enviada ao agente pelo canal mTLS.</summary>
+public sealed record AgentBackupPolicy(
+    string InstanceName, string DatabaseName, string FullAtUtc, bool FullEnabled, int LogIntervalSeconds, int DifferentialIntervalHours,
+    int MonthlyDay, string MonthlyAtUtc, int FullRetentionDays, int DifferentialRetentionDays, int LogRetentionDays, int MonthlyRetentionMonths,
+    bool RetentionEnabled);

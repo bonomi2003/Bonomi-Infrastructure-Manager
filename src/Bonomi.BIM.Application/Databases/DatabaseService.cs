@@ -21,6 +21,8 @@ public interface IDatabaseRepository
     Task AddBackupAsync(BackupRecord backup, CancellationToken ct);
     Task<IReadOnlyList<BackupRecord>> ListBackupsAsync(Guid databaseId, int take, CancellationToken ct);
     Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct);
+    Task<IReadOnlyList<BackupPolicySettings>> ListPoliciesAsync(Guid? serverId, CancellationToken ct);
+    Task AddPolicyAsync(BackupPolicySettings policy, CancellationToken ct);
 }
 
 /// <summary>Bancos SQL Server e backups (MOD-05, MOD-06, SDD §14).</summary>
@@ -58,6 +60,8 @@ public sealed class DatabaseService(
         {
             "Full" => BackupType.Full,
             "TransactionLog" => BackupType.TransactionLog,
+            "Differential" => BackupType.Differential,
+            "Monthly" => BackupType.Monthly,
             _ => throw new DomainException($"Tipo de backup não suportado: {r.BackupType}")
         };
 
@@ -163,6 +167,110 @@ public sealed class DatabaseService(
         await _notifier.OperationChangedAsync(new OperationDto(command.Id, server.Id, command.CommandType.ToString(), command.Status.ToString(),
             command.Target, command.RequestedByName, command.CreatedAt, null, null, null), ct);
         return new(command.Id, command.Status.ToString(), command.CommandType.ToString(), "Teste de restauração encaminhado.");
+    }
+
+    // ---------- Política de backup por banco (SDD §19.2) e teste de restauração semanal (§19.3) ----------
+
+    public static readonly Actor Scheduler = new("agendador", "bim");
+
+    public async Task<BackupPolicyDto> GetBackupPolicyAsync(Guid databaseId, CancellationToken ct)
+    {
+        var db = await databases.GetAsync(databaseId, ct) ?? throw new NotFoundException("Banco não encontrado.");
+        return ToPolicyDto(db, await FindPolicyAsync(db, ct));
+    }
+
+    public async Task<BackupPolicyDto> SaveBackupPolicyAsync(Guid databaseId, SaveBackupPolicyRequest r, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var db = await databases.GetAsync(databaseId, ct) ?? throw new NotFoundException("Banco não encontrado.");
+        var values = ToValues(r);
+        var policy = await FindPolicyAsync(db, ct);
+        if (policy is null)
+        {
+            policy = BackupPolicySettings.Create(db.ServerId, db.InstanceName, db.Name, values, actor.Name, now);
+            await databases.AddPolicyAsync(policy, ct);
+        }
+        else policy.Apply(values, actor.Name, now);
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "database.backup-policy", $"server/{db.ServerId}/database/{db.Name}", "Success",
+            $"full={(values.FullEnabled ? values.FullAtUtc.ToString("HH:mm", CultureInfo.InvariantCulture) : "off")} log={values.LogIntervalSeconds} " +
+            $"diff={values.DifferentialIntervalHours}h mensal={values.MonthlyDay} retencao={(values.RetentionEnabled ? "on" : "off")} " +
+            $"teste={values.RestoreTestDay?.ToString() ?? "off"}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        return ToPolicyDto(db, policy);
+    }
+
+    /// <summary>Políticas dos bancos deste agente (padrão para os que não têm política gravada).</summary>
+    public async Task<IReadOnlyList<AgentBackupPolicy>> GetAgentBackupPoliciesAsync(Guid agentId, string thumbprint, CancellationToken ct)
+    {
+        var server = await servers.AuthenticateCertificateAsync(agentId, thumbprint, clock.UtcNow, ct);
+        var stored = await databases.ListPoliciesAsync(server.Id, ct);
+        return (await databases.ListAsync(server.Id, ct)).Select(db =>
+        {
+            var v = Match(stored, db)?.Values ?? BackupPolicyValues.Default;
+            return new AgentBackupPolicy(db.InstanceName, db.Name, Time(v.FullAtUtc), v.FullEnabled, v.LogIntervalSeconds, v.DifferentialIntervalHours,
+                v.MonthlyDay, Time(v.MonthlyAtUtc), v.FullRetentionDays, v.DifferentialRetentionDays, v.LogRetentionDays, v.MonthlyRetentionMonths,
+                v.RetentionEnabled);
+        }).ToList();
+    }
+
+    /// <summary>
+    /// Pede o teste de restauração dos bancos cujo horário semanal passou (RF077). Só bancos ONLINE com backup completo
+    /// verificado neste servidor: réplicas (RESTORING) não têm cadeia própria. Devolve quantos foram pedidos.
+    /// </summary>
+    public async Task<int> RequestDueRestoreTestsAsync(CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var requested = 0;
+        var policies = await databases.ListPoliciesAsync(null, ct);
+        foreach (var db in await databases.ListAsync(null, ct))
+        {
+            if (!string.Equals(db.State, "ONLINE", StringComparison.OrdinalIgnoreCase)) continue;
+            var values = Match(policies, db)?.Values ?? BackupPolicyValues.Default;
+            if (RestoreTestSchedule.LastSlot(values, now) is null) continue;
+            var server = await servers.GetAsync(db.ServerId, ct);
+            if (server?.Agent is not { IsRevoked: false, CertificateThumbprint: not null } agent) continue;
+            var last = (await commands.ListByTypeAsync(agent.Id, AgentCommandType.RestoreTest, $"database/{db.Name}", 1, ct)).FirstOrDefault();
+            if (!RestoreTestSchedule.IsDue(values, last?.CreatedAt, now)) continue;
+            if (!(await databases.ListBackupsAsync(db.Id, ChainWindow, ct)).Any(b => b.BackupType == BackupType.Full && b.Status == BackupRecordStatus.Verified))
+                continue;
+            await RequestRestoreTestAsync(db.Id, $"weekly:{db.Id:N}:{RestoreTestSchedule.LastSlot(values, now):yyyyMMddHHmm}", Scheduler, ct);
+            requested++;
+        }
+        return requested;
+    }
+
+    private async Task<BackupPolicySettings?> FindPolicyAsync(SqlDatabase db, CancellationToken ct)
+        => Match(await databases.ListPoliciesAsync(db.ServerId, ct), db);
+
+    private static BackupPolicySettings? Match(IEnumerable<BackupPolicySettings> list, SqlDatabase db)
+        => list.FirstOrDefault(p => p.ServerId == db.ServerId && string.Equals(p.DatabaseName, db.Name, StringComparison.OrdinalIgnoreCase)
+                                    && string.Equals(p.InstanceName, db.InstanceName, StringComparison.OrdinalIgnoreCase));
+
+    private static string Time(TimeOnly t) => t.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+    private static TimeOnly ParseTime(string value, string field)
+        => TimeOnly.TryParseExact(value?.Trim(), ["HH:mm", "H:mm"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)
+            ? t : throw new DomainException($"{field} deve estar no formato HH:mm (UTC).");
+
+    private static BackupPolicyValues ToValues(SaveBackupPolicyRequest r)
+    {
+        DayOfWeek? day = null;
+        if (!string.IsNullOrWhiteSpace(r.RestoreTestDay))
+            day = Enum.TryParse<DayOfWeek>(r.RestoreTestDay, true, out var d) && Enum.IsDefined(d) ? d
+                : throw new DomainException("Dia do teste de restauração inválido.");
+        var v = new BackupPolicyValues(ParseTime(r.FullAtUtc, "Horário do completo"), r.FullEnabled, r.LogIntervalSeconds, r.DifferentialIntervalHours,
+            r.MonthlyDay, ParseTime(r.MonthlyAtUtc, "Horário do mensal"), r.FullRetentionDays, r.DifferentialRetentionDays, r.LogRetentionDays,
+            r.MonthlyRetentionMonths, r.RetentionEnabled, day, ParseTime(r.RestoreTestAtUtc, "Horário do teste de restauração"));
+        v.Validate();
+        return v;
+    }
+
+    private static BackupPolicyDto ToPolicyDto(SqlDatabase db, BackupPolicySettings? p)
+    {
+        var v = p?.Values ?? BackupPolicyValues.Default;
+        return new BackupPolicyDto(db.Id, db.Name, p is null, Time(v.FullAtUtc), v.FullEnabled, v.LogIntervalSeconds, v.DifferentialIntervalHours,
+            v.MonthlyDay, Time(v.MonthlyAtUtc), v.FullRetentionDays, v.DifferentialRetentionDays, v.LogRetentionDays, v.MonthlyRetentionMonths,
+            v.RetentionEnabled, v.RestoreTestDay?.ToString(), Time(v.RestoreTestAtUtc), p?.UpdatedAt, p?.UpdatedBy);
     }
 
     public async Task<IReadOnlyList<RestoreTestDto>> ListRestoreTestsAsync(Guid databaseId, int take, CancellationToken ct)

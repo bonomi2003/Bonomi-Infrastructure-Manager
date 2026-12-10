@@ -5,10 +5,13 @@ using Microsoft.Data.SqlClient;
 
 namespace Bonomi.BIM.Agent.SqlServer;
 
-/// <summary>TailLog: BACKUP LOG ... WITH NORECOVERY, o fencing da troca planejada (SDD §16.3).</summary>
-public enum SqlBackupKind { Full, Log, TailLog }
+/// <summary>
+/// TailLog: BACKUP LOG ... WITH NORECOVERY, o fencing da troca planejada (SDD §16.3).
+/// Differential e Monthly (completo COPY_ONLY, fora da cadeia) entram no sprint 9 (SDD §19.2).
+/// </summary>
+public enum SqlBackupKind { Full, Log, TailLog, Differential, Monthly }
 
-public sealed record LastBackups(DateTimeOffset? Full, DateTimeOffset? Log);
+public sealed record LastBackups(DateTimeOffset? Full, DateTimeOffset? Log, DateTimeOffset? Differential = null, DateTimeOffset? Monthly = null);
 
 /// <summary>
 /// BACKUP DATABASE/LOG com CHECKSUM, RESTORE VERIFYONLY, metadados do msdb e SHA-256 (SDD §14.3).
@@ -31,7 +34,7 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
 
     public async Task<BackupReport> BackupAsync(string database, SqlBackupKind kind, CancellationToken ct, Guid? commandId = null)
     {
-        var type = kind == SqlBackupKind.Full ? "Full" : "TransactionLog";
+        var type = TypeOf(kind);
         var started = DateTimeOffset.UtcNow;
         var instance = "";
         try
@@ -45,7 +48,9 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
 
             var folder = SafeName(canonical);
             var stamp = started.UtcDateTime.ToString("yyyyMMddHHmmssfff");
-            var fileName = $"{folder}_{(kind == SqlBackupKind.Full ? "FULL" : "LOG")}_{stamp}_{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))}.{(kind == SqlBackupKind.Full ? "bak" : "trn")}";
+            var isLog = kind is SqlBackupKind.Log or SqlBackupKind.TailLog;
+            var tag = kind switch { SqlBackupKind.Full => "FULL", SqlBackupKind.Differential => "DIFF", SqlBackupKind.Monthly => "MONTHLY", _ => "LOG" };
+            var fileName = $"{folder}_{tag}_{stamp}_{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))}.{(isLog ? "trn" : "bak")}";
             var serverDir = $"{serverBackupDirectory.TrimEnd('/', '\\')}{_serverSeparator}{folder}";
             var serverPath = $"{serverDir}{_serverSeparator}{fileName}";
 
@@ -54,6 +59,8 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
             var backupSql = kind switch
             {
                 SqlBackupKind.Full => $"BACKUP DATABASE {quoted} TO DISK = @p WITH CHECKSUM, INIT",
+                SqlBackupKind.Differential => $"BACKUP DATABASE {quoted} TO DISK = @p WITH DIFFERENTIAL, CHECKSUM, INIT",
+                SqlBackupKind.Monthly => $"BACKUP DATABASE {quoted} TO DISK = @p WITH COPY_ONLY, CHECKSUM, INIT",
                 SqlBackupKind.TailLog => $"BACKUP LOG {quoted} TO DISK = @p WITH CHECKSUM, INIT, NORECOVERY",
                 _ => $"BACKUP LOG {quoted} TO DISK = @p WITH CHECKSUM, INIT"
             };
@@ -133,21 +140,85 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand("""
-            SELECT type, MAX(DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), backup_finish_date))
+            SELECT type, is_copy_only, MAX(DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), backup_finish_date))
             FROM msdb.dbo.backupset
-            WHERE database_name = @n AND type IN ('D', 'L')
+            WHERE database_name = @n AND type IN ('D', 'I', 'L')
               AND database_guid = (SELECT database_guid FROM sys.database_recovery_status WHERE database_id = DB_ID(@n))
-            GROUP BY type
+            GROUP BY type, is_copy_only
             """, conn);
         cmd.Parameters.AddWithValue("@n", database);
-        DateTimeOffset? full = null, log = null;
+        DateTimeOffset? full = null, log = null, diff = null, monthly = null;
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
-            if (r.GetString(0) == "D") full = Utc(r.GetDateTime(1));
-            else log = Utc(r.GetDateTime(1));
+            var at = Utc(r.GetDateTime(2));
+            switch (r.GetString(0), r.GetBoolean(1))
+            {
+                case ("D", false): full = at; break;
+                case ("D", true): monthly = at; break; // completo COPY_ONLY (mensal, SDD §19.2)
+                case ("I", _): diff = at; break;
+                case ("L", false): log = at; break;
+            }
         }
-        return new LastBackups(full, log);
+        return new LastBackups(full, log, diff, monthly);
+    }
+
+    /// <summary>Backups deste agente que ainda estão no disco, para a retenção (SDD §19.2).</summary>
+    public async Task<IReadOnlyList<BackupFileInfo>> ListLocalBackupsAsync(string database, CancellationToken ct)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand("""
+            SELECT bs.type, bs.is_copy_only, mf.physical_device_name,
+                   DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), bs.backup_finish_date)
+            FROM msdb.dbo.backupset bs
+            JOIN msdb.dbo.backupmediafamily mf ON mf.media_set_id = bs.media_set_id
+            WHERE bs.database_name = @n AND bs.type IN ('D', 'I', 'L') AND mf.physical_device_name LIKE @dir ESCAPE '|'
+            """, conn);
+        var folder = SafeName(database);
+        var prefix = $"{serverBackupDirectory.TrimEnd('/', '\\')}{_serverSeparator}{folder}{_serverSeparator}";
+        cmd.Parameters.AddWithValue("@n", database);
+        cmd.Parameters.AddWithValue("@dir", prefix.Replace("|", "||").Replace("%", "|%").Replace("_", "|_").Replace("[", "|[") + "%");
+        var result = new List<BackupFileInfo>();
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var serverPath = r.GetString(2);
+            if (!File.Exists(Path.Combine(_local, folder, Sync.SqlRestoreExecutor.FileNameOf(serverPath)))) continue;
+            var kind = (r.GetString(0), r.GetBoolean(1)) switch
+            {
+                ("D", false) => SqlBackupKind.Full,
+                ("D", true) => SqlBackupKind.Monthly,
+                ("I", _) => SqlBackupKind.Differential,
+                _ => SqlBackupKind.Log,
+            };
+            result.Add(new BackupFileInfo(serverPath, kind, Utc(r.GetDateTime(3))));
+        }
+        return result.DistinctBy(f => f.Path).ToList();
+    }
+
+    /// <summary>
+    /// Apaga o que o <see cref="RetentionPlanner"/> permite. O SQL Server é o dono dos arquivos (Linux: 640 mssql), então a
+    /// exclusão vai por xp_delete_file, que só apaga arquivos de backup válidos. Devolve os caminhos apagados.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ApplyRetentionAsync(string database, BackupPolicy policy, DateTimeOffset now, CancellationToken ct)
+    {
+        var plan = RetentionPlanner.FilesToDelete(await ListLocalBackupsAsync(database, ct), policy, now);
+        if (plan.Count == 0) return [];
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        var deleted = new List<string>();
+        foreach (var f in plan)
+        {
+            var local = Path.Combine(_local, SafeName(database), Sync.SqlRestoreExecutor.FileNameOf(f.Path));
+            try { await ExecAsync(conn, "EXEC master.dbo.xp_delete_file 0, @p", ("@p", f.Path), ct); }
+            catch (SqlException) { /* tenta pelo agente abaixo */ }
+            if (File.Exists(local))
+                try { File.Delete(local); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            _hashes.Remove(local);
+            deleted.Add(f.Path);
+        }
+        return deleted;
     }
 
     private readonly Dictionary<string, (long Size, DateTime Modified, string Sha)> _hashes = new();
@@ -207,6 +278,14 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
         }
         return result;
     }
+
+    private static string TypeOf(SqlBackupKind kind) => kind switch
+    {
+        SqlBackupKind.Full => "Full",
+        SqlBackupKind.Differential => "Differential",
+        SqlBackupKind.Monthly => "Monthly",
+        _ => "TransactionLog",
+    };
 
     private static DateTimeOffset Utc(DateTime d) => new(DateTime.SpecifyKind(d, DateTimeKind.Utc));
 

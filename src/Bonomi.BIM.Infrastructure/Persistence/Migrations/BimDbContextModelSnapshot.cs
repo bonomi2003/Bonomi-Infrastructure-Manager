@@ -446,6 +446,81 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.ToTable("audit_logs", (string)null);
                 });
 
+            modelBuilder.Entity("Bonomi.BIM.Domain.Databases.BackupPolicySettings", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DatabaseName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<int>("DifferentialIntervalHours")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("DifferentialRetentionDays")
+                        .HasColumnType("integer");
+
+                    b.Property<TimeOnly>("FullAtUtc")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<bool>("FullEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("FullRetentionDays")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("InstanceName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<int>("LogIntervalSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("LogRetentionDays")
+                        .HasColumnType("integer");
+
+                    b.Property<TimeOnly>("MonthlyAtUtc")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<int>("MonthlyDay")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MonthlyRetentionMonths")
+                        .HasColumnType("integer");
+
+                    b.Property<TimeOnly>("RestoreTestAtUtc")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<string>("RestoreTestDay")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<bool>("RetentionEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ServerId", "InstanceName", "DatabaseName")
+                        .IsUnique();
+
+                    b.ToTable("backup_policies", (string)null);
+                });
+
             modelBuilder.Entity("Bonomi.BIM.Domain.Databases.SqlDatabase", b =>
                 {
                     b.Property<Guid>("Id")

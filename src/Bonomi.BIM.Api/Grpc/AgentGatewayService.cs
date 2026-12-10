@@ -56,6 +56,15 @@ public sealed class AgentGatewayService(ServerService servers, DockerService doc
         return response;
     }
 
+    public override async Task<BackupPoliciesResponse> GetBackupPolicies(BackupPoliciesRequest request, ServerCallContext context)
+    {
+        var (agentId, thumbprint) = Authenticate(context);
+        var list = await Guard(() => databases.GetAgentBackupPoliciesAsync(agentId, thumbprint, context.CancellationToken));
+        var response = new BackupPoliciesResponse();
+        response.Policies.AddRange(list.Select(p => p.ToMessage()));
+        return response;
+    }
+
     public override async Task<SyncStatusAck> ReportSyncStatus(SyncStatusMessage request, ServerCallContext context)
     {
         var (agentId, thumbprint) = Authenticate(context);

@@ -31,6 +31,12 @@ internal sealed class FakeExecutor(Func<DateTimeOffset> clock) : IBackupExecutor
     }
 
     public Task<LastBackups> GetLastBackupsAsync(string database, CancellationToken ct) => Task.FromResult(Initial);
+    public List<(string Db, BackupPolicy Policy)> Retentions { get; } = new();
+    public Task<IReadOnlyList<string>> ApplyRetentionAsync(string database, BackupPolicy policy, DateTimeOffset now, CancellationToken ct)
+    {
+        Retentions.Add((database, policy));
+        return Task.FromResult<IReadOnlyList<string>>([]);
+    }
     public string LocalPathOf(BackupReport report) => Path.Combine("/nao/existe", report.FileName!);
 }
 
@@ -39,6 +45,15 @@ internal sealed class FakeSqlGateway : ISqlGateway
     public List<IReadOnlyList<DatabaseReport>> Inventories { get; } = new();
     public List<BackupReport> Backups { get; } = new();
     public bool Down { get; set; }
+    public IReadOnlyList<Bonomi.BIM.Contracts.Databases.AgentBackupPolicy>? Policies { get; set; }
+    public int PolicyCalls { get; private set; }
+
+    public Task<IReadOnlyList<Bonomi.BIM.Contracts.Databases.AgentBackupPolicy>?> GetBackupPoliciesAsync(CancellationToken ct)
+    {
+        PolicyCalls++;
+        if (Down) throw new HttpRequestException("BIM fora do ar");
+        return Task.FromResult(Policies);
+    }
 
     public Task ReportDatabasesAsync(IReadOnlyList<DatabaseReport> databases, CancellationToken ct)
     {

@@ -149,4 +149,44 @@ public sealed class DatabaseApiTests : IClassFixture<KestrelBimFactory>, IDispos
     {
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
+
+    [Fact, Trait("Req", "RF063")]
+    public async Task Backup_policy_is_edited_by_dba_and_delivered_to_the_agent_over_mtls()
+    {
+        var (_, gateway, db) = await AgentWithDatabasesAsync("SQL-A7");
+        using var _ = gateway;
+        var admin = await _f.RestClientAsync();
+
+        var initial = await admin.GetFromJsonAsync<BackupPolicyDto>($"api/v1/databases/{db.Id}/backup-policy");
+        Assert.True(initial!.IsDefault);
+        Assert.Equal(("02:00", 30, 6, "Sunday"), (initial.FullAtUtc, initial.LogIntervalSeconds, initial.DifferentialIntervalHours, initial.RestoreTestDay));
+
+        var req = new SaveBackupPolicyRequest("01:30", true, 60, 4, 1, "03:00", 30, 7, 7, 12, true, "Saturday", "05:00");
+        var saved = await (await admin.PutAsJsonAsync($"api/v1/databases/{db.Id}/backup-policy", req)).EnsureSuccessStatusCode()
+            .Content.ReadFromJsonAsync<BackupPolicyDto>();
+        Assert.False(saved!.IsDefault);
+
+        var policies = await gateway.GetBackupPoliciesAsync(default);
+        var fiado = Assert.Single(policies!, p => p.DatabaseName == "FiadoDigital");
+        Assert.Equal(("01:30", 60, 4, true), (fiado.FullAtUtc, fiado.LogIntervalSeconds, fiado.DifferentialIntervalHours, fiado.RetentionEnabled));
+        Assert.Equal(30, Assert.Single(policies!, p => p.DatabaseName == "Simples").LogIntervalSeconds); // padrão
+
+        var invalid = await admin.PutAsJsonAsync($"api/v1/databases/{db.Id}/backup-policy", req with { LogIntervalSeconds = 5 });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
+    [Fact, Trait("Req", "RNF005")]
+    public async Task Devops_cannot_change_the_backup_policy()
+    {
+        var (_, gateway, db) = await AgentWithDatabasesAsync("SQL-A8");
+        using var _ = gateway;
+        var admin = await _f.RestClientAsync();
+        const string password = "DevOps!Senha-Forte2";
+        (await admin.PostAsJsonAsync("api/v1/users", new CreateUserRequest("devops-pol@bim.test", password, ["DevOps"]))).EnsureSuccessStatusCode();
+        var devops = await _f.RestClientAsync("devops-pol@bim.test", password);
+
+        Assert.Equal(HttpStatusCode.OK, (await devops.GetAsync($"api/v1/databases/{db.Id}/backup-policy")).StatusCode);
+        var req = new SaveBackupPolicyRequest("01:30", true, 60, 4, 1, "03:00", 30, 7, 7, 12, true, null, "05:00");
+        Assert.Equal(HttpStatusCode.Forbidden, (await devops.PutAsJsonAsync($"api/v1/databases/{db.Id}/backup-policy", req)).StatusCode);
+    }
 }

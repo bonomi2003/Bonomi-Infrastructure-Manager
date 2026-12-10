@@ -113,6 +113,11 @@ internal sealed class DatabaseRepository(BimDbContext db) : IDatabaseRepository
 
     public Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct)
         => db.BackupFiles.AnyAsync(b => b.DatabaseId == databaseId && b.BackupSetUuid == backupSetUuid, ct);
+
+    public async Task<IReadOnlyList<BackupPolicySettings>> ListPoliciesAsync(Guid? serverId, CancellationToken ct)
+        => await (serverId is null ? db.BackupPolicies : db.BackupPolicies.Where(p => p.ServerId == serverId)).ToListAsync(ct);
+
+    public async Task AddPolicyAsync(BackupPolicySettings policy, CancellationToken ct) => await db.BackupPolicies.AddAsync(policy, ct);
 }
 
 internal sealed class SyncRepository(BimDbContext db) : ISyncRepository

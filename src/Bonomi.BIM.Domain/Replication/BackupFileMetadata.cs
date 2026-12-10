@@ -1,6 +1,7 @@
 namespace Bonomi.BIM.Domain.Replication;
 
-public enum BackupType { Full, Differential, TransactionLog }
+/// <summary>Monthly: completo COPY_ONLY fora da cadeia (SDD §19.2).</summary>
+public enum BackupType { Full, Differential, TransactionLog, Monthly }
 
 /// <summary>
 /// Metadados de um arquivo de backup obtidos de RESTORE HEADERONLY e da verificação de checksum.
