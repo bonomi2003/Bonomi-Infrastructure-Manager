@@ -822,3 +822,122 @@ Observações:
 - O endpoint de escrita muda junto com a geração, antes do `RECOVERY` terminar; a aplicação vê alguns segundos de "in the middle of a restore", nunca dois primários.
 - O RTO da troca planejada é dominado pelo intervalo de busca de comandos dos agentes; reduzir é trabalho do sprint 7.
 - O `IDENTITY` pula 1000 depois de cada troca (cache de identidade do SQL Server); não é perda de dados.
+
+---
+
+## 17. Sprint 7 — Aplicações e health checks, alertas, incidentes e auditoria
+
+Escopo: RF115–RF121, RF123–RF128, RF130–RF139, US006 e a validação HTTP da aplicação no failover que o sprint 6 deixou para cá. Ficam para depois: WhatsApp (RF129, D13), retirada de instância do balanceamento (RF122, depende do MOD-12, fora do MVP) e integração do endpoint de escrita com DNS/proxy (D8 continua: o BIM publica o endpoint, a aplicação lê).
+
+### 17.1 Aplicações e health checks (MOD-09)
+
+```mermaid
+classDiagram
+  class Application { Name; EnvironmentId; Description; SyncGroupId?; Dependencies[] }
+  class HealthEndpoint { Kind live|ready|startup|dependencies; Url; ExpectedStatus; TimeoutMs; SlowMs; IntervalSeconds; AuthHeader? }
+  class HealthCheckResult { At; Up; StatusCode; DurationMs; Error; CertificateExpiresAt? }
+  class MaintenanceWindow { StartsAt; EndsAt; Reason; CreatedBy }
+  Application "1" --> "*" HealthEndpoint
+  HealthEndpoint "1" --> "*" HealthCheckResult
+  Application "1" --> "*" MaintenanceWindow
+```
+
+- **Quem verifica (D11):** o próprio BIM, num serviço em segundo plano (`HealthCheckWorker`), a cada `IntervalSeconds` (padrão 15 s, seção 16). As aplicações do MVP têm endpoints alcançáveis pelo BIM; checagem a partir do agente (endpoints privados) fica para quando aparecer o caso.
+- **Resultado:** `Up` se o status HTTP é o esperado (padrão 200) dentro do timeout. Guarda duração, código, erro e, em HTTPS, a data de expiração do certificado lida no handshake (RF119). Certificado inválido conta como falha (`Up=false`, erro "certificado inválido").
+- **Estado do endpoint:** `Healthy`, `Degraded` (respondeu, mas acima de `SlowMs` em 3 checagens seguidas, RF125), `Down` (falhas consecutivas, RF117), `Maintenance` (janela ativa, RF123), `Unknown`. O estado da aplicação é o pior entre `ready` e `live`; `dependencies` só informa (RF120: a seção 9 manda que banco fora afete o readiness, não o liveness).
+- **Histórico de indisponibilidade (RF121):** períodos `Down` consolidados (`OutageRecord`: início, fim, duração, causa = último erro).
+- **Disponibilidade (RF124):** por período (24 h, 7 d, 30 d) = 1 − (tempo em `Down` fora de manutenção / tempo observado). Tempo em manutenção não conta.
+- **Retenção:** resultados brutos por 7 dias; os períodos de indisponibilidade ficam.
+- **Failover (pendência do sprint 6):** se o grupo de sincronização tem aplicações ligadas, `ValidateApplication` também espera até 2 min o `ready` de todas ficar `Healthy` depois da troca; senão a operação fica `Blocked` com o motivo e pode ser retomada.
+
+### 17.2 Regras de alerta (RF126, RF127)
+
+Regras persistidas e editáveis, criadas com os valores da seção 10 da especificação:
+
+| Chave | Fonte | Alerta | Crítico | Janela |
+| --- | --- | --- | --- | --- |
+| `cpu.sustained` | amostras do heartbeat | 75 % | 90 % | 4 amostras |
+| `memory.used` | idem | 80 % | 95 % | 4 |
+| `disk.used` | idem | 75 % | 90 % | 1 |
+| `agent.silence` | segundos desde o último heartbeat | 30 s | 60 s | 1 |
+| `sync.lag` | maior atraso do grupo | 60 s | 120 s | 2 |
+| `health.failures` | falhas consecutivas do endpoint | 2 | 3 | 1 |
+| `ssl.expiry` | dias para vencer (escala invertida) | 30 d | 7 d | 1 |
+| `sqlexpress.usage` | % do limite de 10 GB | 70 % | 90 % | 1 |
+| `backup.failure` | backups com falha desde o último sucesso | 1 | 3 | 1 |
+
+- Cada regra tem `Enabled`, níveis, janela e canais. Escala invertida (`LowerIsWorse`) para `ssl.expiry`.
+- O `AlertEvaluator` (segundo plano, a cada 15 s) lê as fontes, calcula o nível por (regra, recurso) com `ThresholdEvaluator` e grava o `AlertState`. O estado persistido é o que evita duplicar notificação depois de reiniciar a API (RF133).
+- Recurso em manutenção (aplicação com janela ativa, servidor em `Maintenance`) não gera alerta.
+
+### 17.3 Incidentes (RF132, RF134–RF139)
+
+```mermaid
+stateDiagram-v2
+  [*] --> Open: alerta levantado
+  Open --> Acknowledged: alguém assume
+  Open --> Resolved: todos os alertas voltaram ao normal (automático)
+  Acknowledged --> Resolved: automático ou manual com nota
+  Resolved --> [*]
+```
+
+- **Abertura automática (RF134):** transição `Raised` abre incidente. **Agrupamento (RF132):** se já há incidente aberto para o mesmo recurso raiz (servidor, aplicação ou grupo), o alerta entra nele em vez de abrir outro.
+- **Severidade** = maior nível entre os alertas ativos do incidente; `Escalated` atualiza e notifica.
+- **Encerramento (RF137):** automático quando todos os alertas do incidente voltam ao normal (notifica a recuperação, US006); manual por quem tem `incidents.manage`, com nota obrigatória.
+- **Responsável e ações (RF135, RF136):** atribuir, assumir e anotar viram entradas na linha do tempo do incidente, com autor e horário (e auditoria).
+- **Causa raiz (RF138):** texto livre ao encerrar + relatório gerado com a linha do tempo, alertas, duração, MTTA e MTTR (Markdown para baixar).
+- **Indicadores (RF139):** MTTA (abertura → reconhecimento), MTTR (abertura → resolução) e disponibilidade das aplicações, por período.
+
+### 17.4 Notificações (RF128, RF130, RF131, RF133)
+
+| Canal | Configuração | Envio |
+| --- | --- | --- |
+| E-mail | SMTP host, porta, TLS, usuário, senha, remetente, destinatários | MailKit |
+| Telegram | token do bot, chat id | `POST https://api.telegram.org/bot{token}/sendMessage` |
+| Webhook | URL HTTPS, segredo | JSON com assinatura `X-BIM-Signature: sha256=HMAC(segredo, corpo)` |
+
+- Disparos: incidente aberto, escalado, recuperado/encerrado. Nada para `Deescalated` nem para alertas que entram num incidente já notificado no mesmo nível (sem ruído).
+- **Caixa de saída:** cada notificação vira uma `NotificationDelivery` (`Pending` → `Sent` | `Failed`) com até 5 tentativas e espera crescente; um canal fora do ar não atrasa os outros nem o avaliador.
+- **Segredos** (senha SMTP, token do bot, segredo do webhook) cifrados com Data Protection, nunca devolvidos pela API (só "configurado").
+- "Enviar teste" por canal.
+
+### 17.5 Auditoria (MOD-11)
+
+Tela com filtros (ator, ação, alvo, período), paginação por sequência, selo de integridade da cadeia (RNF012) e exportação CSV. A API passa a aceitar filtros e cursor; a verificação da cadeia continua completa (checkpoints assinados ficam para o sprint 8, junto com o pentest).
+
+### 17.6 API
+
+| Método | Rota | Permissão |
+| --- | --- | --- |
+| GET/POST | `/api/v1/applications` | `servers.read` / `apps.manage` |
+| GET/PUT/DELETE | `/api/v1/applications/{id}` | `servers.read` / `apps.manage` |
+| GET | `/api/v1/applications/{id}/checks?endpointId=&take=`, `/outages`, `/availability?days=` | `servers.read` |
+| POST/DELETE | `/api/v1/applications/{id}/maintenance` | `apps.manage` |
+| GET/PUT | `/api/v1/alert-rules`, `/api/v1/alert-rules/{key}` | `servers.read` / `alerts.manage` |
+| GET | `/api/v1/alerts` (estados ativos) | `servers.read` |
+| GET/PUT, POST `/test` | `/api/v1/notification-channels/{kind}` | `alerts.manage` |
+| GET | `/api/v1/incidents?status=`, `/{id}`, `/{id}/report` (Markdown), `/api/v1/incidents/metrics?days=` | `servers.read` |
+| POST | `/api/v1/incidents/{id}/acknowledge`, `/assign`, `/notes`, `/resolve` | `incidents.manage` |
+| GET | `/api/v1/audit?actor=&action=&target=&from=&to=&before=&take=`, `/api/v1/audit/export` (CSV) | `audit.read` |
+
+Permissões novas: `apps.manage` (SuperAdmin, InfrastructureAdmin, ApplicationAdmin), `alerts.manage` (SuperAdmin, InfrastructureAdmin), `incidents.manage` (SuperAdmin, InfrastructureAdmin, DatabaseAdmin, ApplicationAdmin, Operator). Eventos novos no hub: `applicationChanged`, `incidentChanged`.
+
+### 17.7 Estratégia de testes
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | estado do endpoint (falhas seguidas, lentidão, manutenção), disponibilidade e períodos de indisponibilidade, regra com escala invertida, abertura/agrupamento/escalada/resolução de incidente, MTTA/MTTR, assinatura do webhook |
+| Aplicação | avaliador por fonte (heartbeat, silêncio do agente, atraso, backup, SSL, Express, health check), sem alerta em manutenção, sem duplicar depois de reiniciar, caixa de saída com novas tentativas |
+| Infraestrutura | checagem HTTP real contra um servidor Kestrel de teste (200, 500, timeout, lentidão, certificado), envio para webhook e Telegram falsos (servidor HTTP local), SMTP falso |
+| API | REST e permissões, segredo nunca devolvido, CSV da auditoria, migração |
+| Web | Aplicações, Incidentes (linha do tempo, assumir, encerrar), Regras e canais, Auditoria |
+| Laboratório | aplicação de teste com `/health/live` e `/health/ready` ligada ao `LabDb`; derrubar o SQL-01 abre incidente, o failover resolve; webhook de teste no próprio laboratório recebe as notificações |
+
+### 17.8 Decisões
+
+| Id | Decisão | Motivo |
+| --- | --- | --- |
+| D11 | Health checks executados pelo BIM | endpoints do MVP são públicos; evita mais carga e configuração nos agentes |
+| D12 | Incidentes agrupados por recurso raiz | atende RF132 sem correlação complexa; uma queda de servidor não vira dez incidentes |
+| D13 | WhatsApp fora do sprint 7 | exige conta Business e aprovação de modelos de mensagem; o webhook cobre a integração com um provedor escolhido |
+| D14 | Caixa de saída de notificações no banco | envio confiável com novas tentativas, sem perder alerta se a API reiniciar |
