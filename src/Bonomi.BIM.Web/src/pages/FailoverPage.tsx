@@ -21,7 +21,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import type { CreateFailover, Failover, FailoverSettings, FailoverValidation, Quorum, ServerSummary, SyncGroup, SyncMember } from '../api/types';
+import type { AutomaticFailover, AutomaticFailoverSettings, CreateFailover, Failover, FailoverSettings, FailoverValidation, Quorum, ServerSummary, SyncGroup, SyncMember } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatDateTime } from '../lib/databases';
 import { formatLag } from '../lib/sync';
@@ -39,6 +39,8 @@ export interface FailoverApi {
   requestRebuild: (groupId: string, serverId: string, shippingPath: string) => Promise<Failover>;
   failoverAction: (id: string, action: 'approve' | 'execute' | 'resume' | 'cancel') => Promise<Failover>;
   saveFailoverSettings: (groupId: string, body: FailoverSettings) => Promise<unknown>;
+  getAutomaticFailover?: (groupId: string) => Promise<AutomaticFailover>;
+  saveAutomaticFailover?: (groupId: string, body: AutomaticFailoverSettings) => Promise<AutomaticFailover>;
 }
 
 interface Props {
@@ -95,6 +97,7 @@ function OperationCard({ op, userEmail, canRequest, canApproveOps, onAction }: {
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ alignItems: { md: 'center' }, mb: 1 }}>
         <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{failoverKindLabel(op.kind)} para {op.targetServerName}</Typography>
         <Chip size="small" color={failoverStatusTone(op.status)} label={failoverStatusLabel(op.status)} />
+        {op.isAutomatic && <Chip size="small" color="secondary" variant="outlined" label="Automático" />}
         <Box sx={{ flexGrow: 1 }} />
         {canApprove(op, userEmail, canApproveOps) && <Button size="small" variant="contained" onClick={() => onAction(op.id, 'approve')}>Aprovar</Button>}
         {canRequest && canExecute(op) && <Button size="small" variant="contained" color="warning" onClick={() => onAction(op.id, 'execute')}>Executar</Button>}
@@ -289,6 +292,106 @@ function SettingsDialog({ group, servers, api, onClose, onDone }: {
   );
 }
 
+const automaticStates: Record<string, { label: string; color: 'default' | 'success' | 'warning' | 'error' | 'info' }> = {
+  Disabled: { label: 'Desligado', color: 'default' },
+  Monitoring: { label: 'Monitorando', color: 'success' },
+  Suspect: { label: 'Suspeita de queda', color: 'warning' },
+  Blocked: { label: 'Bloqueado', color: 'error' },
+  Triggered: { label: 'Failover disparado', color: 'info' },
+};
+
+/** Estado ao vivo do failover automático (SDD §22.3). */
+function AutomaticCard({ auto, canChange, onConfigure }: { auto: AutomaticFailover | null; canChange: boolean; onConfigure: () => void }) {
+  if (!auto) return null;
+  const st = automaticStates[auto.state] ?? { label: auto.state, color: 'default' as const };
+  return (
+    <Paper sx={{ p: 2 }} data-testid="automatic-card">
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+        <Typography variant="h6" sx={{ fontWeight: 700 }}>Failover automático</Typography>
+        <Chip size="small" color={st.color} label={st.label} data-testid="automatic-state" />
+        <Box sx={{ flexGrow: 1 }} />
+        {canChange && <Button size="small" onClick={onConfigure}>Política automática</Button>}
+      </Stack>
+      {!auto.enabled && (
+        <Typography variant="body2" color="text.secondary">
+          Desligado: failover só com pedido e aprovação de duas pessoas. Ligado, o BIM promove sozinho quando todos os votantes confirmam a queda.
+        </Typography>
+      )}
+      {auto.enabled && (
+        <Stack spacing={0.5}>
+          <Typography variant="body2" color="text.secondary">
+            Detecção {auto.detectionSeconds} s · perda máxima {auto.maxDataLossSeconds} s · intervalo mínimo {auto.cooldownMinutes} min
+            {auto.enabledBy && ` · ligado por ${auto.enabledBy}`}{auto.enabledAt && ` em ${formatDateTime(auto.enabledAt)}`}
+          </Typography>
+          {auto.state === 'Suspect' && (
+            <Alert severity="warning">
+              Todos os votantes dizem que o primário caiu. Primário foi pedido para se isolar
+              {auto.primarySelfFenced ? ' e já confirmou' : ''}. Failover
+              {auto.targetServerName ? ` para ${auto.targetServerName}` : ''} em {auto.secondsRemaining ?? 0} s se a queda continuar.
+            </Alert>
+          )}
+          {auto.state === 'Blocked' && (
+            <Alert severity="error">Não vai promover sozinho: {auto.reasons.join('; ')}.</Alert>
+          )}
+          {auto.state === 'Triggered' && <Alert severity="info">Failover automático em andamento{auto.targetServerName ? ` para ${auto.targetServerName}` : ''}.</Alert>}
+        </Stack>
+      )}
+    </Paper>
+  );
+}
+
+function AutomaticDialog({ group, auto, api, onClose, onDone }: {
+  group: SyncGroup; auto: AutomaticFailover; api: FailoverApi; onClose: () => void; onDone: (enabled: boolean) => void;
+}) {
+  const [enabled, setEnabled] = useState(auto.enabled);
+  const [detection, setDetection] = useState(String(auto.detectionSeconds));
+  const [loss, setLoss] = useState(String(auto.maxDataLossSeconds));
+  const [cooldown, setCooldown] = useState(String(auto.cooldownMinutes));
+  const [target, setTarget] = useState(auto.preferredTargetServerId ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const secondaries = (group.members ?? []).filter((m) => m.role === 'Secondary');
+  const save = async () => {
+    setError(null);
+    try {
+      await api.saveAutomaticFailover!(group.id, {
+        enabled, detectionSeconds: Number(detection), maxDataLossSeconds: Number(loss), cooldownMinutes: Number(cooldown),
+        preferredTargetServerId: target || null,
+      });
+      onDone(enabled);
+    } catch (e) { setError(errorText(e)); }
+  };
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>Failover automático · {group.name}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          <Alert severity="info">
+            Ligar é aprovar com antecedência. O BIM só promove com todos os votantes (BIM, secundários e testemunhas) confirmando a queda pelo tempo de
+            detecção, e só depois de o primário se isolar ou ficar calado além do arrendamento. Depois de um failover automático o grupo volta para manual.
+          </Alert>
+          <FormControlLabel control={<Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />} label="Ligar failover automático" />
+          <TextField type="number" label="Tempo de detecção (s)" value={detection} onChange={(e) => setDetection(e.target.value)} disabled={!enabled}
+            helperText="30 a 900 s de queda confirmada antes de agir" slotProps={{ htmlInput: { min: 30, max: 900 } }} />
+          <TextField type="number" label="Perda máxima aceita (s)" value={loss} onChange={(e) => setLoss(e.target.value)} disabled={!enabled}
+            helperText="Réplica mais atrasada que isso não é promovida" slotProps={{ htmlInput: { min: 0, max: 3600 } }} />
+          <TextField type="number" label="Intervalo mínimo entre failovers (min)" value={cooldown} onChange={(e) => setCooldown(e.target.value)} disabled={!enabled}
+            slotProps={{ htmlInput: { min: 10, max: 1440 } }} />
+          <TextField select label="Alvo preferido" value={target} onChange={(e) => setTarget(e.target.value)} disabled={!enabled}
+            slotProps={{ select: { native: true }, inputLabel: { shrink: true } }}>
+            <option value="">Réplica mais atualizada</option>
+            {secondaries.map((m) => <option key={m.serverId} value={m.serverId}>{m.serverName}</option>)}
+          </TextField>
+          {error && <Alert severity="error">{error}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancelar</Button>
+        <Button variant="contained" onClick={() => void save()}>Salvar</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 /** Failover manual, troca planejada e reconstrução (SDD §16). */
 export function FailoverPage({ api, userEmail, canRequest, canApprove: canApproveOps, canManage, realtime }: Props) {
   const [groups, setGroups] = useState<SyncGroup[] | null>(null);
@@ -296,7 +399,8 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
   const [quorum, setQuorum] = useState<Quorum | null>(null);
   const [ops, setOps] = useState<Failover[]>([]);
   const [servers, setServers] = useState<ServerSummary[]>([]);
-  const [dialog, setDialog] = useState<'request' | 'settings' | null>(null);
+  const [dialog, setDialog] = useState<'request' | 'settings' | 'automatic' | null>(null);
+  const [auto, setAuto] = useState<AutomaticFailover | null>(null);
   const [rebuild, setRebuild] = useState<SyncMember | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -310,6 +414,7 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
       const [q, o] = await Promise.all([api.getQuorum(id), api.listFailovers(id)]);
       setQuorum(q);
       setOps(o);
+      if (api.getAutomaticFailover) setAuto(await api.getAutomaticFailover(id).catch(() => null));
     } catch (e) { setMessage(errorText(e)); }
   }, [api, groupId]);
 
@@ -366,6 +471,7 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
       </Paper>
 
       <QuorumCard quorum={quorum} />
+      <AutomaticCard auto={auto} canChange={canManage && canApproveOps && !!api.saveAutomaticFailover} onConfigure={() => setDialog('automatic')} />
 
       <Typography variant="h6" sx={{ fontWeight: 700 }}>Operações</Typography>
       {ops.length === 0 && <Typography color="text.secondary">Nenhuma operação de failover neste grupo.</Typography>}
@@ -379,6 +485,10 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
       )}
       {dialog === 'settings' && (
         <SettingsDialog group={group} servers={servers} api={api} onClose={() => setDialog(null)} onDone={() => done('Configuração salva.')} />
+      )}
+      {dialog === 'automatic' && auto && (
+        <AutomaticDialog group={group} auto={auto} api={api} onClose={() => setDialog(null)}
+          onDone={(on) => done(on ? 'Failover automático ligado.' : 'Failover automático desligado.')} />
       )}
       {rebuild && (
         <RebuildDialog member={rebuild} group={group} api={api} onClose={() => setRebuild(null)}

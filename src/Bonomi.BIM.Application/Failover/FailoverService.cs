@@ -27,7 +27,7 @@ public interface IFailoverRepository
 /// execução por etapas, avançada pelo orquestrador. Cada etapa com agente vira um AgentCommand de chave fixa,
 /// então reiniciar a API no meio não repete nada (CT024).
 /// </summary>
-public sealed class FailoverService(
+public sealed partial class FailoverService(
     IServerRepository servers, IDatabaseRepository databases, ISyncRepository sync, IFailoverRepository failovers,
     IAgentCommandRepository commands, IAuditLog audit, IClock clock, IRealtimeNotifier? notifier = null)
 {
@@ -64,6 +64,12 @@ public sealed class FailoverService(
 
     private async Task<(QuorumDecision Decision, QuorumDto Dto)> QuorumAsync(ReplicationGroup g, DateTimeOffset now, CancellationToken ct)
     {
+        var (decision, dto, _) = await QuorumWithVotesAsync(g, now, ct);
+        return (decision, dto);
+    }
+
+    private async Task<(QuorumDecision Decision, QuorumDto Dto, IReadOnlyList<QuorumVote> Votes)> QuorumWithVotesAsync(ReplicationGroup g, DateTimeOffset now, CancellationToken ct)
+    {
         var records = (await sync.ListVotesAsync(g.Id, ct)).Where(v => v.SubjectMemberId == g.PrimaryMemberId).ToList();
         var primaryServer = await servers.GetAsync(g.Members.Single(m => m.Id == g.PrimaryMemberId).ServerId, ct);
 
@@ -91,7 +97,7 @@ public sealed class FailoverService(
             var kind = g.WitnessServerIds.Contains(id) ? "Witness" : "Secondary";
             voters.Add(new QuorumVoterDto(id, (await servers.GetAsync(id, ct))?.Name ?? "", kind, r?.PrimaryUnavailable, r?.ConsecutiveFailures ?? 0, r?.ObservedAt));
         }
-        return (decision, new QuorumDto(g.Id, configured, decision.Reached, decision.Votes, decision.Required, voters));
+        return (decision, new QuorumDto(g.Id, configured, decision.Reached, decision.Votes, decision.Required, voters), votes);
     }
 
     // ---- Validação e pedido ----
@@ -252,8 +258,11 @@ public sealed class FailoverService(
             await audit.RecordAsync(new AuditRecord("bim", "orchestrator", $"failover.step.{step}", $"failover/{op.Id}", result,
                 error ?? op.Steps.First(s => s.Type == step).Detail, now), ct);
             if (op.Status == FailoverExecutionStatus.Succeeded)
+            {
                 await audit.RecordAsync(new AuditRecord("bim", "orchestrator", "failover.succeeded", $"failover/{op.Id}", "Success",
-                    $"tipo={op.Kind} rto_s={(int?)op.ObservedRto?.TotalSeconds} rpo_s={op.ObservedRpoSeconds}", now), ct);
+                    $"tipo={op.Kind} rto_s={(int?)op.ObservedRto?.TotalSeconds} rpo_s={op.ObservedRpoSeconds}{(op.IsAutomatic ? " automatico=sim" : "")}", now), ct);
+                if (op.IsAutomatic) await ReturnToManualAsync(op, now, ct);
+            }
             await servers.SaveChangesAsync(ct);
             await _notifier.FailoverChangedAsync(op.Id, ct);
             await _notifier.SyncChangedAsync(op.ReplicationGroupId, ct);
@@ -284,9 +293,10 @@ public sealed class FailoverService(
                     return null;
                 }
                 var fencing = op.FencingMethod is { } m ? new FencingProof(g.PrimaryMemberId, m, true, g.Generation, op.RequestedAt) : null;
-                var check = await CheckAsync(g, target, op.Kind == FailoverKind.PlannedSwitchover, op.Approval, fencing, now, ct);
+                var check = await CheckAsync(g, target, op.Kind == FailoverKind.PlannedSwitchover, op.Approval, fencing, now, ct, automatic: op.IsAutomatic);
                 if (check.Reasons.Count > 0) return "Condições não atendidas: " + string.Join(", ", check.Reasons.Select(Describe));
-                op.CompleteStep(step, now, $"quórum {check.Quorum.Votes}/{check.Quorum.Required}, réplica íntegra, aprovação de {op.ApprovedByName}");
+                op.CompleteStep(step, now, $"quórum {check.Quorum.Votes}/{check.Quorum.Required}, réplica íntegra, "
+                    + (op.IsAutomatic ? "política de failover automático" : $"aprovação de {op.ApprovedByName}"));
                 return null;
             }
             case FailoverStepType.FencePrimary:
@@ -427,7 +437,7 @@ public sealed class FailoverService(
     }
 
     private async Task<Check> CheckAsync(ReplicationGroup g, ReplicationMember target, bool planned, FailoverApproval? approval, FencingProof? fencing,
-        DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct, bool automatic = false)
     {
         var (decision, quorumDto) = await QuorumAsync(g, now, ct);
         var states = (await sync.ListStatesAsync(g.Id, ct)).Where(s => s.MemberId == target.Id).ToList();
@@ -436,9 +446,9 @@ public sealed class FailoverService(
             && string.Equals(s.SqlState, "RESTORING", StringComparison.OrdinalIgnoreCase)
             && ReplicaHealth.Evaluate(g, s, now).State is not (SynchronizationState.Disconnected or SynchronizationState.Failed));
 
-        var result = FailoverValidator.Validate(new FailoverRequest(g, target.Id, chainIntact, decision, fencing, approval, Automatic: false, now, planned));
+        var result = FailoverValidator.Validate(new FailoverRequest(g, target.Id, chainIntact, decision, fencing, approval, automatic, now, planned));
         var reasons = result.Reasons.Select(r => r.ToString()).ToList();
-        if (await failovers.HasActiveAsync(g.Id, ct) && approval is null) reasons.Add(nameof(FailoverBlockReason.GroupBusy));
+        if (await failovers.HasActiveAsync(g.Id, ct) && approval is null && !automatic) reasons.Add(nameof(FailoverBlockReason.GroupBusy));
         if (!await AgentOnlineAsync(target.ServerId, now, ct)) reasons.Add("TargetAgentOffline");
         if (planned)
         {
@@ -480,6 +490,12 @@ public sealed class FailoverService(
         nameof(FailoverBlockReason.ApproverNotAuthorized) => "aprovador sem perfil",
         "TargetAgentOffline" => "o agente do alvo está fora do ar",
         "PrimaryOffline" => "troca planejada exige o primário no ar",
+        nameof(FailoverBlockReason.AutomaticFailoverDisabled) => "failover automático desligado no grupo",
+        "NoWitness" => "o automático exige ao menos uma testemunha",
+        "GroupPaused" => "o grupo está pausado",
+        "PrimaryInMaintenance" => "o servidor primário está em manutenção",
+        "Cooldown" => "houve failover há pouco (intervalo mínimo)",
+        "NoEligibleReplica" => "nenhuma réplica íntegra, com agente no ar e dentro da perda máxima aceita",
         _ => reason
     };
 
@@ -494,7 +510,8 @@ public sealed class FailoverService(
             op.Status.ToString(), op.BaseGeneration, op.RequestedByName, op.RequestedAt, op.FencingMethod?.ToString(), op.FencingEvidence, op.ShippingPath,
             op.ApprovedByName, op.ApprovedAt, op.ApprovalExpiresAt, op.StartedAt, op.FinishedAt, op.RecoveryPoint, op.ObservedRpoSeconds,
             op.ObservedRto is { } rto ? (int)rto.TotalSeconds : null, op.NextStep?.ToString(),
-            op.Steps.Select(s => new FailoverStepDto(s.Type.ToString(), s.Status.ToString(), s.Attempts, s.StartedAt, s.FinishedAt, s.Detail, s.Error)).ToList());
+            op.Steps.Select(s => new FailoverStepDto(s.Type.ToString(), s.Status.ToString(), s.Attempts, s.StartedAt, s.FinishedAt, s.Detail, s.Error)).ToList(),
+            op.IsAutomatic);
     }
 
     private async Task<ReplicationGroup> GroupAsync(Guid id, CancellationToken ct)

@@ -104,7 +104,9 @@ public static class GrpcMapping
     public static SyncAssignmentMessage ToMessage(this Sync.SyncAssignment a)
     {
         var m = new SyncAssignmentMessage { GroupId = a.GroupId.ToString(), GroupName = a.GroupName, Role = a.Role, IsPaused = a.IsPaused,
-            SynchronizationIntervalSeconds = a.SynchronizationIntervalSeconds, Generation = a.Generation, PrimaryEndpoint = a.PrimaryEndpoint ?? "" };
+            SynchronizationIntervalSeconds = a.SynchronizationIntervalSeconds, Generation = a.Generation, PrimaryEndpoint = a.PrimaryEndpoint ?? "",
+            Automatic = a.Automatic, FenceRequested = a.FenceRequested };
+        m.PeerEndpoints.AddRange(a.PeerEndpoints ?? []);
         m.Databases.AddRange(a.Databases);
         m.Destinations.AddRange(a.Destinations);
         return m;
@@ -112,7 +114,7 @@ public static class GrpcMapping
 
     public static Sync.SyncAssignment ToAssignment(this SyncAssignmentMessage m) => new(
         ParseGuid(m.GroupId) ?? Guid.Empty, m.GroupName, m.Role, m.Databases.ToList(), m.Destinations.ToList(), m.IsPaused, m.SynchronizationIntervalSeconds,
-        m.Generation, Empty(m.PrimaryEndpoint));
+        m.Generation, Empty(m.PrimaryEndpoint), m.Automatic, m.FenceRequested, m.PeerEndpoints.ToList());
 
     public static BackupPolicyMessage ToMessage(this Databases.AgentBackupPolicy p) => new()
     {
@@ -130,6 +132,7 @@ public static class GrpcMapping
     {
         var m = new SyncStatusMessage { GroupId = r.GroupId.ToString() };
         if (r.SqlReachable is { } reachable) m.SqlReachable = reachable;
+        if (r.SelfFenced is { } fencedNow) m.SelfFenced = fencedNow;
         if (r.Probe is { } p)
             m.Probe = new PrimaryProbeMessage { PrimaryUnavailable = p.PrimaryUnavailable, ConsecutiveFailures = p.ConsecutiveFailures, ObservedAt = Timestamp.FromDateTimeOffset(p.ObservedAt) };
         m.Replicas.AddRange(r.Replicas.Select(x => new ReplicaStatusMessage
@@ -154,7 +157,8 @@ public static class GrpcMapping
         m.Operations.Select(o => new Sync.SyncOperationReport(o.DatabaseName, o.Type, o.FileName, ParseGuid(o.BackupSetUuid),
             OptionalLsn(o.FirstLsn), OptionalLsn(o.LastLsn), o.Succeeded, Empty(o.Message), o.OccurredAt?.ToDateTimeOffset() ?? default)).ToList(),
         m.HasSqlReachable ? m.SqlReachable : null,
-        m.Probe is { } p ? new Sync.PrimaryProbeReport(p.PrimaryUnavailable, p.ConsecutiveFailures, p.ObservedAt?.ToDateTimeOffset() ?? default) : null);
+        m.Probe is { } p ? new Sync.PrimaryProbeReport(p.PrimaryUnavailable, p.ConsecutiveFailures, p.ObservedAt?.ToDateTimeOffset() ?? default) : null,
+        m.HasSelfFenced ? m.SelfFenced : null);
 
     private static decimal? OptionalLsn(string v) => string.IsNullOrEmpty(v) ? null : ParseLsn(v);
 

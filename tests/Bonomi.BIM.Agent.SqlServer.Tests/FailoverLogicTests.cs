@@ -25,6 +25,12 @@ internal sealed class FakeFailoverSql : IFailoverSql
         Databases[database] = Databases[database] with { ReadOnly = true };
         return Task.CompletedTask;
     }
+    public Task SetReadWriteAsync(string database, CancellationToken ct)
+    {
+        Calls.Add($"readwrite:{database}");
+        Databases[database] = Databases[database] with { ReadOnly = false };
+        return Task.CompletedTask;
+    }
     public Task RecoverAsync(string database, CancellationToken ct)
     {
         Calls.Add($"recover:{database}");

@@ -78,6 +78,8 @@ public sealed class FailoverExecution
     public DateTimeOffset RequestedAt { get; private set; }
     public FencingMethod? FencingMethod { get; private set; }
     public string? FencingEvidence { get; private set; }
+    /// <summary>Disparada pela política de failover automático (SDD §22), sem aprovação humana.</summary>
+    public bool IsAutomatic { get; private set; }
     /// <summary>Pasta de entrada do servidor que vira secundário (troca planejada e reconstrução).</summary>
     public string? ShippingPath { get; private set; }
     public Guid? ApprovedBy { get; private set; }
@@ -139,6 +141,34 @@ public sealed class FailoverExecution
         e._steps.AddRange(flow.Select((t, i) => new FailoverStep(t, i)));
         return e;
     }
+
+    /// <summary>
+    /// Failover automático (SDD §22.4): a política ligada é a pré-aprovação; começa já em execução, com fencing
+    /// LeaseSelfFence e a evidência gerada pelo decisor.
+    /// </summary>
+    public static FailoverExecution StartAutomatic(Guid groupId, Guid targetMemberId, long baseGeneration, string evidence, DateTimeOffset now)
+    {
+        var e = new FailoverExecution
+        {
+            Id = Guid.CreateVersion7(now),
+            Kind = FailoverKind.Failover,
+            ReplicationGroupId = groupId,
+            TargetMemberId = targetMemberId,
+            BaseGeneration = baseGeneration,
+            RequestedBy = Guid.Empty,
+            RequestedByName = AutomaticActor,
+            RequestedAt = now,
+            FencingMethod = Failover.FencingMethod.LeaseSelfFence,
+            FencingEvidence = Clip(string.IsNullOrWhiteSpace(evidence) ? "decisão automática" : evidence.Trim(), 1000),
+            IsAutomatic = true,
+            Status = FailoverExecutionStatus.Running,
+            StartedAt = now
+        };
+        e._steps.AddRange(SwitchFlow.Select((t, i) => new FailoverStep(t, i)));
+        return e;
+    }
+
+    public const string AutomaticActor = "bim/automatico";
 
     /// <summary>Quatro olhos: aprovador de perfil Approver ou SuperAdmin, diferente de quem pediu (RF103).</summary>
     public void Approve(Guid approverId, string approverName, AccessRole role, DateTimeOffset now)

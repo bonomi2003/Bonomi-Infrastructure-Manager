@@ -76,6 +76,82 @@ public sealed class ReplicationGroup
     public string? RemovalReason { get; private set; }
     public bool IsRemoved => RemovedAt is not null;
 
+    // ---- Failover automático (SDD §22) ----
+    public int? AutoDetectionSeconds { get; private set; }
+    public int? AutoMaxDataLossSeconds { get; private set; }
+    public int? AutoCooldownMinutes { get; private set; }
+    public Guid? AutoPreferredTargetMemberId { get; private set; }
+    public string? AutomaticEnabledBy { get; private set; }
+    public DateTimeOffset? AutomaticEnabledAt { get; private set; }
+    /// <summary>Desde quando todos os votantes dizem que o primário caiu (unanimidade contínua).</summary>
+    public DateTimeOffset? SuspectedSince { get; private set; }
+
+    public AutomaticFailoverPolicy? AutomaticPolicy => AutoDetectionSeconds is { } d && AutoMaxDataLossSeconds is { } l && AutoCooldownMinutes is { } c
+        ? new AutomaticFailoverPolicy(d, l, c, AutoPreferredTargetMemberId) : null;
+
+    /// <summary>Liga o automático: é uma pré-aprovação (§22.2). Exige testemunha e endpoints SQL de todos os membros ativos.</summary>
+    public void EnableAutomaticFailover(AutomaticFailoverPolicy policy, string enabledBy, DateTimeOffset now)
+    {
+        if (IsRemoved) throw new DomainException("Grupo excluído.");
+        policy.Validate();
+        if (WitnessServerIds.Count == 0) throw new DomainException("O failover automático exige ao menos uma testemunha.");
+        if (_members.Where(m => m.Role is MemberRole.Primary or MemberRole.Secondary).Any(m => string.IsNullOrWhiteSpace(m.SqlEndpoint)))
+            throw new DomainException("Configure o endpoint SQL do primário e de cada secundário antes de ligar o automático.");
+        if (!_members.Any(m => m.Role == MemberRole.Secondary)) throw new DomainException("O grupo não tem secundário para promover.");
+        if (policy.PreferredTargetMemberId is { } t && !IsSecondary(t)) throw new DomainException("O alvo preferido precisa ser um secundário do grupo.");
+        FailoverMode = FailoverMode.Automatic;
+        AutoDetectionSeconds = policy.DetectionSeconds;
+        AutoMaxDataLossSeconds = policy.MaxDataLossSeconds;
+        AutoCooldownMinutes = policy.CooldownMinutes;
+        AutoPreferredTargetMemberId = policy.PreferredTargetMemberId;
+        AutomaticEnabledBy = string.IsNullOrWhiteSpace(enabledBy) ? "?" : enabledBy.Trim();
+        AutomaticEnabledAt = now;
+        UpdatedAt = now;
+    }
+
+    public void DisableAutomaticFailover(DateTimeOffset now)
+    {
+        FailoverMode = FailoverMode.Manual;
+        ClearSuspect();
+        AutomaticLastState = null;
+        UpdatedAt = now;
+    }
+
+    /// <summary>Último estado do decisor, para auditar só as mudanças (SDD §22.3).</summary>
+    public string? AutomaticLastState { get; private set; }
+
+    public bool SetAutomaticState(string state)
+    {
+        if (AutomaticLastState == state) return false;
+        AutomaticLastState = state;
+        return true;
+    }
+
+    /// <summary>Marca o início da suspeita (mantém o primeiro instante). Devolve true se começou agora.</summary>
+    public bool MarkSuspect(DateTimeOffset now)
+    {
+        if (SuspectedSince is not null) return false;
+        SuspectedSince = now;
+        return true;
+    }
+
+    public bool ClearSuspect()
+    {
+        PrimarySelfFencedAt = null;
+        if (SuspectedSince is null) return false;
+        SuspectedSince = null;
+        return true;
+    }
+
+    /// <summary>Quando o agente do primário confirmou o auto-isolamento (SDD §22.1, barreira 3).</summary>
+    public DateTimeOffset? PrimarySelfFencedAt { get; private set; }
+
+    public void RecordPrimarySelfFence(bool fenced, DateTimeOffset now)
+    {
+        if (!fenced) PrimarySelfFencedAt = null;
+        else PrimarySelfFencedAt ??= now;
+    }
+
     public static ReplicationGroup Create(ReplicationGroupDefinition d, DateTimeOffset now)
     {
         if (string.IsNullOrWhiteSpace(d.Name)) throw new DomainException("Nome do grupo é obrigatório.");

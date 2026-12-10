@@ -38,7 +38,8 @@ public sealed record SyncOperationDto(
 /// <summary>O que o agente deve fazer em um grupo (SDD §15.4). Primário: envia para Destinations. Secundário: restaura.</summary>
 public sealed record SyncAssignment(
     Guid GroupId, string GroupName, string Role, IReadOnlyList<string> Databases, IReadOnlyList<string> Destinations, bool IsPaused,
-    int SynchronizationIntervalSeconds, long Generation = 1, string? PrimaryEndpoint = null);
+    int SynchronizationIntervalSeconds, long Generation = 1, string? PrimaryEndpoint = null,
+    bool Automatic = false, bool FenceRequested = false, IReadOnlyList<string>? PeerEndpoints = null);
 
 public sealed record ReplicaStatusReport(
     string DatabaseName, string SqlState, decimal? RestoredLsn, DateTimeOffset? LastRestoredBackupFinishedAt, int PendingFiles,
@@ -52,4 +53,4 @@ public sealed record SyncOperationReport(
 public sealed record PrimaryProbeReport(bool PrimaryUnavailable, int ConsecutiveFailures, DateTimeOffset ObservedAt);
 
 public sealed record SyncStatusReport(Guid GroupId, IReadOnlyList<ReplicaStatusReport> Replicas, IReadOnlyList<SyncOperationReport> Operations,
-    bool? SqlReachable = null, PrimaryProbeReport? Probe = null);
+    bool? SqlReachable = null, PrimaryProbeReport? Probe = null, bool? SelfFenced = null);

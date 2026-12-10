@@ -1,4 +1,5 @@
 import type {
+  AutomaticFailover, AutomaticFailoverSettings,
   Backup, Container, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
@@ -118,6 +119,10 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     resumeSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/resume`),
     saveFailoverSettings: (groupId: string, body: FailoverSettings) =>
       request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/failover-settings`, body),
+    getAutomaticFailover: (groupId: string) =>
+      request<AutomaticFailover>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/automatic-failover`),
+    saveAutomaticFailover: (groupId: string, body: AutomaticFailoverSettings) =>
+      request<AutomaticFailover>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/automatic-failover`, body),
     getQuorum: (groupId: string) => request<Quorum>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/quorum`),
     validateFailover: (groupId: string, targetServerId: string, planned: boolean) =>
       request<FailoverValidation>('POST', '/api/v1/failovers/validate', { groupId, targetServerId, planned }),

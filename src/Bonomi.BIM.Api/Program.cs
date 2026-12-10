@@ -58,7 +58,10 @@ builder.Services.AddSignalR();
 builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
 builder.Services.AddHostedService<Bonomi.BIM.Api.Endpoints.FailoverOrchestrator>();
 if (builder.Configuration.GetValue("Monitoring:WorkersEnabled", true))
+{
     builder.Services.AddHostedService<Bonomi.BIM.Api.Endpoints.MonitoringWorker>();
+    builder.Services.AddHostedService<Bonomi.BIM.Api.Endpoints.AutomaticFailoverMonitor>();
+}
 
 var app = builder.Build();
 

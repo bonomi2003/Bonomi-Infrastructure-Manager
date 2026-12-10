@@ -52,7 +52,8 @@ export const fencingMethods: { value: string; label: string }[] = [
 ];
 
 export const fencingMethodLabel = (value: string | null): string =>
-  value === 'TailLogBackupNoRecovery' ? 'Tail-log com NORECOVERY' : fencingMethods.find((m) => m.value === value)?.label ?? value ?? '—';
+  value === 'TailLogBackupNoRecovery' ? 'Tail-log com NORECOVERY'
+    : value === 'LeaseSelfFence' ? 'Auto-isolamento do primário (arrendamento)' : fencingMethods.find((m) => m.value === value)?.label ?? value ?? '—';
 
 /** Aprovação por outra pessoa (RF102); o servidor também confere. */
 export const canApprove = (op: Failover, userEmail: string, hasPermission: boolean): boolean =>

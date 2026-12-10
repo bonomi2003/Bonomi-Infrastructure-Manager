@@ -27,7 +27,18 @@ public sealed record FailoverDto(
     Guid Id, string Kind, Guid GroupId, string GroupName, Guid TargetServerId, string TargetServerName, string Status, long BaseGeneration,
     string RequestedBy, DateTimeOffset RequestedAt, string? FencingMethod, string? FencingEvidence, string? ShippingPath,
     string? ApprovedBy, DateTimeOffset? ApprovedAt, DateTimeOffset? ApprovalExpiresAt, DateTimeOffset? StartedAt, DateTimeOffset? FinishedAt,
-    DateTimeOffset? RecoveryPoint, int? ObservedRpoSeconds, int? ObservedRtoSeconds, string? NextStep, IReadOnlyList<FailoverStepDto> Steps);
+    DateTimeOffset? RecoveryPoint, int? ObservedRpoSeconds, int? ObservedRtoSeconds, string? NextStep, IReadOnlyList<FailoverStepDto> Steps,
+    bool IsAutomatic = false);
+
+/// <summary>Liga/desliga e ajusta o failover automático de um grupo (SDD §22.2).</summary>
+public sealed record AutomaticFailoverRequest(bool Enabled, int DetectionSeconds = 90, int MaxDataLossSeconds = 300, int CooldownMinutes = 60,
+    Guid? PreferredTargetServerId = null);
+
+/// <summary>Política e estado ao vivo do automático (SDD §22.3).</summary>
+public sealed record AutomaticFailoverDto(
+    Guid GroupId, bool Enabled, int DetectionSeconds, int MaxDataLossSeconds, int CooldownMinutes, Guid? PreferredTargetServerId,
+    string? EnabledBy, DateTimeOffset? EnabledAt, string State, IReadOnlyList<string> Reasons, int? SecondsRemaining,
+    DateTimeOffset? SuspectedSince, string? TargetServerName, bool PrimarySelfFenced);
 
 // ---- Comandos de agente (payload e resultado em JSON) ----
 

@@ -1321,3 +1321,121 @@ Unitários (domínio, serviços de servidor, sincronização e Docker), agente (
 caminho relativo, remoção sem force), API (editar/remover servidor, editar pasta e excluir grupo, ida e volta do
 `BrowseFolders` com resultado grande, permissões de DevOps) e web (Servidores, FolderPicker, Sincronização,
 Containers).
+
+---
+
+## 22. Sprint 12 — Failover automático (RF102)
+
+Escolhido pelo responsável em 10/12/2026. Fecha a decisão D10: o failover não planejado passa a poder acontecer sem
+pessoa no meio, **por grupo e desligado por padrão**. A regra de ouro continua (seção 4.5): na dúvida, não promove.
+
+### 22.1 O problema que o modo manual resolvia com uma pessoa
+
+No modo manual o operador declara o isolamento do antigo primário (D7). Sem pessoa, o BIM precisa de outra prova de
+que o antigo primário **não aceita mais gravações**. Heartbeat, DNS ou lock sozinhos não servem (seção 8.4). A prova
+automática combina três barreiras:
+
+1. **Unanimidade, não maioria:** todos os votantes configurados (BIM, cada secundário, cada testemunha) dizem que o
+   primário está indisponível, com votos recentes, durante o tempo de detecção inteiro. Um único voto "disponível"
+   (por exemplo, o secundário ainda alcança o SQL do primário) impede o automático. No manual, maioria continua bastando.
+2. **Auto-isolamento do primário (fencing por arrendamento):** o agente do primário de um grupo automático põe os bancos
+   em `READ_ONLY WITH ROLLBACK IMMEDIATE` quando (a) o BIM pede (`FenceRequested`, enviado assim que há suspeita) ou
+   (b) ficou mais de 30 s sem falar com o BIM **e** não alcança o SQL de nenhum secundário (está isolado). O BIM fora do
+   ar sozinho não isola ninguém: o primário ainda alcança os secundários.
+3. **Espera do arrendamento:** o BIM só promove quando sabe que a barreira 2 valeu: ou o agente do primário confirmou o
+   isolamento (`SelfFenced` no relatório), ou está calado há mais de 120 s (30 s de arrendamento + 90 s de margem para
+   o ciclo do agente isolado; ver §22.8). Método registrado: `LeaseSelfFence`, aceito **só** em operação automática.
+
+Risco residual, documentado: o processo do agente morto (o servidor e o SQL vivos), o SQL inalcançável para todos os
+votantes, mas ainda alcançável pela aplicação. Mitigações: testemunha em outro datacenter, roteamento pelo endpoint de
+escrita do BIM (D8) e, no futuro, desligamento pela API do provedor (D7).
+
+### 22.2 Política por grupo
+
+| Campo | Padrão | Limites | Para quê |
+| --- | --- | --- | --- |
+| Ligado | não | | só grupos com ao menos 1 testemunha e endpoints SQL configurados |
+| Tempo de detecção | 90 s | 30–900 s | unanimidade contínua antes de agir (evita queda curta de rede) |
+| Perda máxima aceita | 300 s | 0–3600 s | não promove réplica mais atrasada que isso |
+| Alvo preferido | nenhum | secundário do grupo | sem preferência, a réplica mais adiantada |
+| Intervalo mínimo | 60 min | 10–1440 min | não repete failover automático no mesmo grupo |
+
+Ligar o automático é uma **pré-aprovação**: exige `sync.manage` **e** `failover.approve`, é auditado
+(`failover.automatic.enable/disable`) e guarda quem ligou. Depois de um failover automático o grupo **volta para
+manual** (sem pingue-pongue); religar é decisão humana, normalmente após a reconstrução do antigo primário.
+
+### 22.3 Decisão (`AutomaticFailoverDecider`, domínio puro)
+
+A cada 5 s, para cada grupo automático, o monitor calcula um estado:
+
+| Estado | Quando |
+| --- | --- |
+| `Monitoring` | primário saudável ou votos divergentes, sem bloqueio conhecido; limpa a suspeita |
+| `Suspect` | unanimidade agora; grava `SuspectedSince` e pede o auto-isolamento ao primário |
+| `Blocked` | alguma condição impediria o automático, com ou sem suspeita (o operador vê antes de precisar): réplica atrasada além do limite ou com cadeia quebrada, agente do alvo fora, servidor primário em manutenção, grupo pausado, operação em andamento, intervalo mínimo, sem testemunha |
+| `Triggered` | unanimidade por todo o tempo de detecção + barreira 3 + nenhum bloqueio: cria a operação |
+
+O resultado (estado, motivo, segundos que faltam) aparece na tela e na API. Bloqueio gera alerta crítico
+`failover.automatic.blocked` (o operador decide o manual); disparo gera `failover.automatic.started` e o resultado.
+
+### 22.4 Execução
+
+Mesma operação do §16.4, com `Automatic = true`: requisitante `bim/automatico`, sem aprovação humana (a pré-aprovação
+é a política), fencing `LeaseSelfFence` com evidência gerada (quem votou, há quanto tempo, como o primário se isolou).
+Mesmas etapas, mesmas chaves idempotentes, mesma retomada. Se uma etapa falhar, a operação fica `Blocked` e o operador
+segue pelo manual.
+
+### 22.5 Agente
+
+- Atribuição do primário ganha `Automatic`, `FenceRequested` e `PeerEndpoints` (SQL dos secundários).
+- Auto-isolamento: os bancos entram no conjunto isolado (sem envio e sem backup), ficam `READ_ONLY` assim que o SQL
+  responder, e o agente relata `SelfFenced = true`. Se a suspeita cair (falso alarme) e o papel continuar `Primary`,
+  ele volta os bancos para `READ_WRITE` e relata o retorno; a auditoria registra os dois lados.
+- O arrendamento é contado no relógio do próprio agente (tempo desde a última atribuição recebida), sem depender de
+  relógios sincronizados.
+
+### 22.6 API e tela
+
+| Método | Endpoint | Permissão |
+| --- | --- | --- |
+| GET | `/api/v1/sync-groups/{id}/automatic-failover` (política + estado atual) | `servers.read` |
+| PUT | `/api/v1/sync-groups/{id}/automatic-failover` | `sync.manage` + `failover.approve` |
+
+Tela Failover: cartão "Failover automático" por grupo, com o liga/desliga, os campos da política, o estado ao vivo
+("Monitorando", "Primário sem resposta há 40 s, promove em 50 s", "Bloqueado: réplica 12 min atrasada") e o histórico
+marcando as operações automáticas.
+
+### 22.7 Testes
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | decisor: unanimidade (um voto contra bloqueia), tempo de detecção, espera do arrendamento, confirmação do agente encurta a espera, perda máxima, intervalo mínimo, manutenção, pausa, alvo preferido e réplica mais adiantada; política com limites; validador aceita `LeaseSelfFence` só no automático |
+| Aplicação | suspeita pede isolamento; disparo cria e executa a operação sem aprovação e volta o grupo para manual; bloqueio audita e alerta uma vez; ligar exige testemunha |
+| Agente | isola ao receber `FenceRequested`; isola sozinho sem BIM e sem secundários; BIM fora com secundário alcançável não isola; falso alarme volta a `READ_WRITE` |
+| API | GET/PUT da política e 403 sem `failover.approve` |
+| Laboratório | `deploy/lab/auto_failover_e2e.py`: parar SQL-01 e agent01 juntos → SQL-02 promovido sozinho; parar só a rede do SQL-01 → isolado e promovido; queda de 20 s do SQL-01 → nada acontece |
+
+### 22.8 Resultados no laboratório e ajustes
+
+Detecção configurada em 60 s, intervalo mínimo 10 min, alvo preferido SQL-02.
+
+| Cenário | Resultado |
+| --- | --- |
+| AUTO-BLIP: SQL-01 parado 20 s (2 rodadas) | nenhum failover; numa rodada a suspeita chegou a abrir (`Suspect`), o SQL-01 ficou `READ_ONLY` e voltou a `READ_WRITE` quando ela caiu |
+| AUTO-LOSS: SQL-01 e agent01 parados | disparo 109 s após a falha, sem aprovação; concluído e gravador escrevendo no SQL-02 em 139 s; RTO da operação 30 s; perda real 25 s (5 linhas); grupo volta a manual; failback ok |
+| AUTO-NET: SQL-01 e agent01 fora da rede (vivos, numa rede só deles) | SQL-01 em `READ_ONLY` sozinho 71 s após o corte; disparo 115 s; gravador no SQL-02 em 146 s; perda real 5 s (1 linha); ao voltar a rede o SQL-01 continua isolado; failback ok |
+
+Achados que mudaram o desenho:
+
+1. **Margem do arrendamento.** Com a rede cortada, cada relatório do ciclo esperava o timeout do gRPC e o ciclo passava
+   de um minuto; o arrendamento só é checado no início do ciclo, e o auto-isolamento saiu 102–105 s depois do corte.
+   O BIM esperava só 90 s de silêncio: com detecção curta, poderia promover antes de o antigo primário parar de gravar.
+   Correções: sem atribuição fresca o ciclo não tenta mais relatórios ao BIM; o arrendamento do agente caiu para 30 s;
+   o BIM espera 120 s de silêncio. Resultado: isolamento em 71 s, promoção em 115 s (44 s de folga). Um teste do
+   agente garante folga mínima de 60 s entre o arrendamento e a espera do BIM.
+2. **Bloqueio visível antes da falha.** Logo depois de um failover a tela dizia "Monitorando", mas o intervalo mínimo
+   impediria o automático. Os bloqueios conhecidos (intervalo mínimo, sem testemunha, pausa, manutenção, réplica
+   inelegível) agora aparecem como `Blocked` mesmo com o primário saudável; grupo ocupado pela própria operação não gera
+   alerta.
+3. **Topologia do teste de rede.** Isolar o agente junto com o SQL numa rede vazia também corta o agente do próprio SQL,
+   o que não acontece num servidor real (agente e SQL na mesma máquina). O cenário cria uma rede só dos dois.

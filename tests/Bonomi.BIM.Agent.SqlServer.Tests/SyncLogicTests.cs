@@ -107,8 +107,11 @@ internal sealed class FakeSyncGateway : ISyncGateway
     public Task<IReadOnlyList<SyncAssignment>> GetSyncAssignmentsAsync(CancellationToken ct)
         => Down ? throw new HttpRequestException("BIM fora do ar") : Task.FromResult<IReadOnlyList<SyncAssignment>>(Assignments.ToList());
 
+    public int ReportAttempts { get; private set; }
+
     public Task ReportSyncStatusAsync(SyncStatusReport report, CancellationToken ct)
     {
+        ReportAttempts++;
         if (Down) throw new HttpRequestException("BIM fora do ar");
         Reports.Add(report);
         return Task.CompletedTask;

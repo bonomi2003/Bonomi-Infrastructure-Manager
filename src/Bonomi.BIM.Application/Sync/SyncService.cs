@@ -208,7 +208,11 @@ public sealed class SyncService(
             {
                 MemberRole.Primary => new SyncAssignment(g.Id, g.Name, "Primary", g.Databases.ToList(),
                     g.Members.Where(m => m.Role == MemberRole.Secondary && m.ShippingPath is not null).Select(m => m.ShippingPath!).ToList(),
-                    g.IsPaused, g.SynchronizationIntervalSeconds, g.Generation, primaryEndpoint),
+                    g.IsPaused, g.SynchronizationIntervalSeconds, g.Generation, primaryEndpoint,
+                    // Failover automático (SDD §22.5): o primário se isola sozinho quando pedido ou quando fica isolado.
+                    Automatic: g.FailoverMode == FailoverMode.Automatic,
+                    FenceRequested: g.FailoverMode == FailoverMode.Automatic && g.SuspectedSince is not null,
+                    PeerEndpoints: g.Members.Where(m => m.Role == MemberRole.Secondary && m.SqlEndpoint is not null).Select(m => m.SqlEndpoint!).ToList()),
                 MemberRole.Secondary => new SyncAssignment(g.Id, g.Name, "Secondary", g.Databases.ToList(), [], g.IsPaused,
                     g.SynchronizationIntervalSeconds, g.Generation, primaryEndpoint),
                 // Antigo primário isolado (CT013): o agente põe os bancos em READ_ONLY e não envia nada.
@@ -232,6 +236,12 @@ public sealed class SyncService(
         // Votos de quórum (SDD §16.2): o primário diz se alcança o próprio SQL; secundários e testemunhas sondam o primário.
         if (member?.Role == MemberRole.Primary && report.SqlReachable is { } reachable)
             await RecordVoteAsync(g, server.Id, !reachable, reachable ? 0 : 1, now, ct);
+        if (member?.Role == MemberRole.Primary && report.SelfFenced is { } selfFenced && (g.PrimarySelfFencedAt is not null) != selfFenced)
+        {
+            g.RecordPrimarySelfFence(selfFenced, now);
+            await audit.RecordAsync(new AuditRecord($"agent/{agentId}", "mtls", selfFenced ? "failover.automatic.self-fenced" : "failover.automatic.self-unfenced",
+                $"sync-group/{g.Id}/server/{server.Id}", "Success", selfFenced ? "bancos do grupo em READ_ONLY" : "bancos do grupo de volta a READ_WRITE", now), ct);
+        }
         if (member?.Role != MemberRole.Primary && report.Probe is { } probe)
             await RecordVoteAsync(g, server.Id, probe.PrimaryUnavailable, probe.ConsecutiveFailures, now, ct);
 

@@ -255,6 +255,9 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Ignore(x => x.Lag);
             e.Ignore(x => x.VoterIds);
             e.Ignore(x => x.WriteEndpoint);
+            e.Ignore(x => x.AutomaticPolicy);
+            e.Property(x => x.AutomaticEnabledBy).HasMaxLength(200);
+            e.Property(x => x.AutomaticLastState).HasMaxLength(30);
             e.OwnsMany(x => x.Members, m =>
             {
                 m.ToTable("replication_members");

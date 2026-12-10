@@ -10,8 +10,15 @@ namespace Bonomi.BIM.Agent.SqlServer.Sync;
 /// READ_ONLY e não envia nada (CT013).
 /// </summary>
 public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper, IReplicaRestorer? restorer, string stateDirectory,
-    Action<string>? log = null, IPrimaryProbe? probe = null, IFailoverSql? sql = null, FencedDatabases? fenced = null)
+    Action<string>? log = null, IPrimaryProbe? probe = null, IFailoverSql? sql = null, FencedDatabases? fenced = null,
+    Func<DateTimeOffset>? clock = null)
 {
+    public const string SelfFenceFile = "self-fenced.json";
+    /// <summary>Sem atribuição fresca do BIM por este tempo, o primário isolado se põe em READ_ONLY (SDD §22.1).</summary>
+    public static readonly TimeSpan Lease = Bonomi.BIM.Domain.Failover.AutomaticFailoverDecider.Lease;
+    private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    private DateTimeOffset? _lastContact;
+    private HashSet<Guid>? _selfFenced;
     public const string CacheFile = "sync-assignments.json";
     public const int MaxPendingOperations = 500;
     /// <summary>Falhas seguidas antes de votar "primário indisponível" (RF100).</summary>
@@ -26,8 +33,13 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
 
     public async Task RunOnceAsync(ISyncGateway gateway, CancellationToken ct)
     {
-        var assignments = await AssignmentsAsync(gateway, ct);
-        fenced?.Set(assignments.Where(a => a.Role == "Fenced").SelectMany(a => a.Databases));
+        var (assignments, fresh) = await AssignmentsAsync(gateway, ct);
+        // Sem o BIM, os relatórios só esperariam o timeout do gRPC e atrasariam a checagem do arrendamento (§22.8).
+        _offline = !fresh;
+        var now = _clock();
+        if (fresh || _lastContact is null) _lastContact = now; // ao iniciar, o arrendamento conta a partir de agora
+        var selfFenced = await SelfFenceAsync(assignments, fresh, now, ct);
+        fenced?.Set(assignments.Where(a => a.Role == "Fenced" || selfFenced.Contains(a.GroupId)).SelectMany(a => a.Databases));
         foreach (var a in assignments)
         {
             switch (a.Role)
@@ -52,7 +64,8 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
     {
         // O voto vem primeiro: com o SQL fora do ar o envio abaixo falha, e o BIM precisa saber disso (SDD §16.2).
         var reachable = sql is null || await sql.IsReachableAsync(ct);
-        if (sql is not null) await TryReportAsync(gateway, new SyncStatusReport(a.GroupId, [], [], SqlReachable: reachable), ct);
+        if (sql is not null) await TryReportAsync(gateway, new SyncStatusReport(a.GroupId, [], [], SqlReachable: reachable,
+            SelfFenced: a.Automatic ? SelfFencedGroups.Contains(a.GroupId) : null), ct);
         if (source is null || !reachable) return;
         foreach (var db in a.Databases)
         {
@@ -92,6 +105,87 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
             pending.Clear(); // senão fica para o próximo ciclo; o histórico vem do msdb de novo
     }
 
+    private HashSet<Guid> SelfFencedGroups => _selfFenced ??= ReadSelfFenced();
+
+    /// <summary>
+    /// Auto-isolamento do primário de grupo automático (SDD §22.1, barreira 2): quando o BIM pede, ou quando passou o
+    /// arrendamento sem falar com o BIM e nenhum secundário responde. Só volta a READ_WRITE com o BIM confirmando o papel.
+    /// </summary>
+    private async Task<HashSet<Guid>> SelfFenceAsync(IReadOnlyList<SyncAssignment> assignments, bool fresh, DateTimeOffset now, CancellationToken ct)
+    {
+        var set = SelfFencedGroups;
+        var before = set.ToHashSet();
+        foreach (var gid in set.Where(g => assignments.FirstOrDefault(a => a.GroupId == g) is not { Role: "Primary" }).ToList())
+            set.Remove(gid); // papel mudou (Fenced/Secondary) ou grupo saiu: o fluxo normal assume
+        foreach (var a in assignments.Where(a => a.Role == "Primary"))
+        {
+            var want = a.Automatic && (a.FenceRequested
+                || now - _lastContact > Lease && !await AnyPeerReachableAsync(a.PeerEndpoints, ct));
+            if (want)
+            {
+                if (set.Add(a.GroupId))
+                    log?.Invoke($"Grupo {a.GroupName}: primário se isolando ({(a.FenceRequested ? "pedido do BIM" : "sem BIM e sem secundários")}); bancos em READ_ONLY.");
+                await ApplyAsync(a.Databases, readOnly: true, ct);
+            }
+            else if (set.Contains(a.GroupId) && fresh)
+            {
+                if (await ApplyAsync(a.Databases, readOnly: false, ct))
+                {
+                    set.Remove(a.GroupId);
+                    log?.Invoke($"Grupo {a.GroupName}: o BIM confirmou o papel de primário; bancos de volta a READ_WRITE.");
+                }
+            }
+        }
+        if (!set.SetEquals(before)) await WriteSelfFencedAsync(set, ct);
+        return set;
+    }
+
+    /// <summary>Aplica READ_ONLY/READ_WRITE onde preciso. Devolve false se o SQL não respondeu (tenta no próximo ciclo).</summary>
+    private async Task<bool> ApplyAsync(IReadOnlyList<string> databases, bool readOnly, CancellationToken ct)
+    {
+        if (sql is null) return true;
+        try
+        {
+            if (!await sql.IsReachableAsync(ct)) return false;
+            foreach (var db in databases)
+            {
+                var status = await sql.GetStatusAsync(db, ct);
+                if (status is not { State: "ONLINE" } || status.ReadOnly == readOnly) continue;
+                if (readOnly) await sql.SetReadOnlyAsync(db, ct);
+                else await sql.SetReadWriteAsync(db, ct);
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log?.Invoke($"Auto-isolamento: {ex.Message}");
+            return false;
+        }
+    }
+
+    private async Task<bool> AnyPeerReachableAsync(IReadOnlyList<string>? peers, CancellationToken ct)
+    {
+        if (probe is null || peers is null || peers.Count == 0) return false;
+        foreach (var p in peers)
+            if (await probe.CanConnectAsync(p, ct)) return true;
+        return false;
+    }
+
+    private HashSet<Guid> ReadSelfFenced()
+    {
+        var path = Path.Combine(stateDirectory, SelfFenceFile);
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<HashSet<Guid>>(File.ReadAllText(path), Json) ?? [] : []; }
+        catch (Exception ex) when (ex is JsonException or IOException) { return []; }
+    }
+
+    private async Task WriteSelfFencedAsync(HashSet<Guid> set, CancellationToken ct)
+    {
+        Directory.CreateDirectory(stateDirectory);
+        var path = Path.Combine(stateDirectory, SelfFenceFile);
+        await File.WriteAllTextAsync(path + ".tmp", JsonSerializer.Serialize(set, Json), ct);
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
     /// <summary>Antigo primário isolado: READ_ONLY WITH ROLLBACK IMMEDIATE em cada banco ainda gravável (CT013).</summary>
     private async Task FenceAsync(SyncAssignment a, CancellationToken ct)
     {
@@ -118,8 +212,11 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
         return new PrimaryProbeReport(failures >= FailuresForUnavailable, failures, DateTimeOffset.UtcNow);
     }
 
-    private static async Task<bool> TryReportAsync(ISyncGateway gateway, SyncStatusReport report, CancellationToken ct)
+    private bool _offline;
+
+    private async Task<bool> TryReportAsync(ISyncGateway gateway, SyncStatusReport report, CancellationToken ct)
     {
+        if (_offline) return false;
         try
         {
             await gateway.ReportSyncStatusAsync(report, ct);
@@ -129,7 +226,7 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
     }
 
     /// <summary>Atribuições frescas, ou a cópia em disco. Uma atribuição de geração menor que a já vista é ignorada.</summary>
-    private async Task<IReadOnlyList<SyncAssignment>> AssignmentsAsync(ISyncGateway gateway, CancellationToken ct)
+    private async Task<(IReadOnlyList<SyncAssignment> Assignments, bool Fresh)> AssignmentsAsync(ISyncGateway gateway, CancellationToken ct)
     {
         var path = Path.Combine(stateDirectory, CacheFile);
         var cached = await ReadCacheAsync(path, ct);
@@ -141,11 +238,11 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
             var tmp = path + ".tmp";
             await File.WriteAllTextAsync(tmp, JsonSerializer.Serialize(fresh, Json), ct);
             File.Move(tmp, path, overwrite: true);
-            return fresh;
+            return (fresh, true);
         }
         catch (Exception ex) when (Transient.IsTransport(ex))
         {
-            return cached;
+            return (cached, false);
         }
     }
 
