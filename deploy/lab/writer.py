@@ -4,6 +4,7 @@ Também publica health checks na porta 8090 (sprint 7, SDD §17.7):
   /health/live          200 enquanto o processo roda;
   /health/ready         200 se a última gravação no LabDb deu certo há menos de 20 s, senão 503;
   /health/dependencies  JSON com o endpoint de escrita atual e o resultado da última gravação.
+Sprint 8 (SDD §18.6): POST /fault?seconds=N força 503 no /health/ready por N segundos (mede a detecção de falha).
 
 Como uma aplicação real (decisão D8 do SDD), ela escreve no endpoint de escrita que o BIM publica para o grupo:
 depois de um failover o BIM troca o endpoint e a aplicação passa a gravar no novo primário.
@@ -17,19 +18,39 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 SQLCMD = "/opt/mssql-tools18/bin/sqlcmd"
 token, endpoint, checked = None, "sql01:1433", 0.0
 last_ok, last_error = 0.0, "ainda não gravou"
+fault_until = 0.0
 
 
 class Health(BaseHTTPRequestHandler):
+    def do_POST(self):
+        global fault_until
+        path, _, query = self.path.partition("?")
+        if path != "/fault":
+            return self.reply(404, {})
+        params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+        seconds = max(0, min(int(params.get("seconds", "60")), 3600))
+        fault_until = time.time() + seconds
+        print(f"falha simulada: /health/ready responde 503 por {seconds} s", flush=True)
+        self.reply(200, {"faultSeconds": seconds})
+
     def do_GET(self):
-        ready = time.time() - last_ok < 20
+        faulted = time.time() < fault_until
+        ready = time.time() - last_ok < 20 and not faulted
+        if faulted:
+            last_error_now = "falha simulada (POST /fault)"
+        else:
+            last_error_now = last_error
         if self.path == "/health/live":
             code, body = 200, {"status": "Healthy"}
         elif self.path == "/health/ready":
-            code, body = (200, {"status": "Healthy"}) if ready else (503, {"status": "Unhealthy", "error": last_error})
+            code, body = (200, {"status": "Healthy"}) if ready else (503, {"status": "Unhealthy", "error": last_error_now})
         elif self.path == "/health/dependencies":
-            code, body = 200, {"LabDb": {"endpoint": endpoint, "ready": ready, "lastError": None if ready else last_error}}
+            code, body = 200, {"LabDb": {"endpoint": endpoint, "ready": ready, "lastError": None if ready else last_error_now}}
         else:
             code, body = 404, {}
+        self.reply(code, body)
+
+    def reply(self, code, body):
         data = json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")

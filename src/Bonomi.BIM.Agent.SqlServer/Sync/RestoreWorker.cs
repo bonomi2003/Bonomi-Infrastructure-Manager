@@ -16,6 +16,7 @@ public interface IReplicaRestorer
 /// <summary>
 /// Restauração contínua no secundário (SDD §15.4): confere hash e cabeçalho, inicializa com NORECOVERY,
 /// aplica os logs na ordem do <see cref="RestorePlanner"/> e nunca restaura por cima de banco ONLINE.
+/// Com a cadeia quebrada, recomeça pelo completo mais novo que chegar (SDD §18.9).
 /// </summary>
 public sealed class RestoreWorker(IRestoreExecutor sql, string localInbox, string serverInbox) : IReplicaRestorer
 {
@@ -80,7 +81,8 @@ public sealed class RestoreWorker(IRestoreExecutor sql, string localInbox, strin
 
         var position = state is null || block is not null ? null : await sql.GetRestoredPositionAsync(targetDatabase, ct);
         var pending = position is null ? manifests.Count : 0;
-        if (position is not null)
+        // Segunda volta só quando a cadeia quebrou e há um completo mais novo na pasta: a réplica recomeça por ele.
+        for (var pass = 0; position is not null && pass < 2; pass++)
         {
             var logs = manifests.Where(m => !m.IsFull).Select(ToMetadata).ToList();
             var baseFull = new BackupFileMetadata(Guid.Empty, BackupType.Full, "", position.LastLsn, position.LastLsn,
@@ -104,6 +106,18 @@ public sealed class RestoreWorker(IRestoreExecutor sql, string localInbox, strin
             if (plan.BreakReason is { } reason && lastError is null && (paused || current == plan.ExpectedNextFirstLsn))
                 block = reason == ChainBreakReason.MissingLog ? ReplicaBlockReasons.MissingLog : ReplicaBlockReasons.RecoveryForkMismatch;
             pending = logs.Count(l => l.LastLsn > current);
+            position = await sql.GetRestoredPositionAsync(targetDatabase, ct);
+
+            if (block is null || paused || lastError is not null) break;
+            if (manifests.Where(m => m.IsFull && m.LastLsn > current).MaxBy(m => m.LastLsn) is not { } newer) break;
+            // O banco está em RESTORING (conferido acima, RF097): ele só tem o que veio do primário, recomeçar não perde nada.
+            lastError = await TryAsync(async () =>
+            {
+                await CheckHeaderAsync(newer, folder, ct);
+                await sql.RestoreFullAsync(targetDatabase, ServerPath(folder, newer.FileName), ct, replace: true);
+            });
+            if (lastError is not null) break;
+            block = null;
             position = await sql.GetRestoredPositionAsync(targetDatabase, ct);
         }
 

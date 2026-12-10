@@ -219,7 +219,7 @@ internal sealed class ConcurrencyProbeExecutor : IRestoreExecutor
     }
     public Task<RestoredPosition?> GetRestoredPositionAsync(string database, CancellationToken ct) => Task.FromResult<RestoredPosition?>(null);
     public Task<BackupHeader> ReadHeaderAsync(string serverPath, CancellationToken ct) => throw new NotSupportedException();
-    public Task RestoreFullAsync(string database, string serverPath, CancellationToken ct) => Task.CompletedTask;
+    public Task RestoreFullAsync(string database, string serverPath, CancellationToken ct, bool replace = false) => Task.CompletedTask;
     public Task RestoreLogAsync(string database, string serverPath, CancellationToken ct) => Task.CompletedTask;
     public Task<IReadOnlyList<RestoreHistoryEntry>> ListRecentRestoresAsync(string database, int take, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<RestoreHistoryEntry>>([]);

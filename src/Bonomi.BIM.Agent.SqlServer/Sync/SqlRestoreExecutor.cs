@@ -16,7 +16,8 @@ public interface IRestoreExecutor
     Task<string?> GetDatabaseStateAsync(string database, CancellationToken ct);
     Task<RestoredPosition?> GetRestoredPositionAsync(string database, CancellationToken ct);
     Task<BackupHeader> ReadHeaderAsync(string serverPath, CancellationToken ct);
-    Task RestoreFullAsync(string database, string serverPath, CancellationToken ct);
+    /// <param name="replace">Só para recomeçar uma réplica em RESTORING por um completo mais novo (quem chama confere o estado).</param>
+    Task RestoreFullAsync(string database, string serverPath, CancellationToken ct, bool replace = false);
     Task RestoreLogAsync(string database, string serverPath, CancellationToken ct);
     Task<IReadOnlyList<RestoreHistoryEntry>> ListRecentRestoresAsync(string database, int take, CancellationToken ct);
 }
@@ -73,7 +74,7 @@ public sealed class SqlRestoreExecutor(string connectionString) : IRestoreExecut
     /// RESTORE DATABASE ... WITH NORECOVERY, CHECKSUM, MOVE para os diretórios padrão da instância. Os nomes lógicos
     /// vêm de RESTORE FILELISTONLY (seção 7.3).
     /// </summary>
-    public async Task RestoreFullAsync(string database, string serverPath, CancellationToken ct)
+    public async Task RestoreFullAsync(string database, string serverPath, CancellationToken ct, bool replace = false)
     {
         await using var c = await OpenAsync(ct);
         string dataDir, logDir;
@@ -94,7 +95,7 @@ public sealed class SqlRestoreExecutor(string connectionString) : IRestoreExecut
         }
 
         var safe = SqlBackupExecutor.SafeName(database);
-        var sql = new StringBuilder($"RESTORE DATABASE {Quote(database)} FROM DISK = @p WITH NORECOVERY, CHECKSUM");
+        var sql = new StringBuilder($"RESTORE DATABASE {Quote(database)} FROM DISK = @p WITH NORECOVERY, CHECKSUM{(replace ? ", REPLACE" : "")}");
         await using var restore = new SqlCommand { Connection = c, CommandTimeout = (int)SqlBackupExecutor.CommandTimeout.TotalSeconds };
         restore.Parameters.AddWithValue("@p", serverPath);
         for (var i = 0; i < files.Count; i++)

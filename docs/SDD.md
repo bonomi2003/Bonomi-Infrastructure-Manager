@@ -1053,3 +1053,31 @@ aceite com as metas da 18.1. A execução depende do ambiente da Bonomi.
 | D15 | Auditoria não é apagada no MVP | a meta é guardar 365 dias; apagar quebraria a verificação da cadeia sem checkpoints assinados |
 | D16 | Teste de restauração no mesmo servidor, banco com nome próprio | não exige servidor extra; arquivos e nome separados isolam da produção |
 | D17 | Bloqueio de metadados de nuvem sempre ativo; rede privada permitida por padrão | evita o SSRF mais grave sem impedir o caso de uso principal |
+
+### 18.9 Resultado no laboratório (2026-12-10)
+
+`dr_suite.py` rodou dois ciclos completos seguidos no laboratório (laboratório recriado do zero, o segundo ciclo começa
+com o estado deixado pelo primeiro). Os dois aprovados; valores do segundo ciclo (o primeiro ficou na mesma faixa):
+
+| Meta | Medido | Meta | Aprovado |
+| --- | --- | --- | --- |
+| Frequência de backup de log (p95) | 30 s | ≤ 35 s | sim |
+| RPO em condições normais (atraso máximo em 3 min) | 34 s | ≤ 60 s | sim |
+| Detecção de falha de aplicação | 35,2 s (ciclo 1: 39,2 s) | ≤ 45 s | sim |
+| RTO após decisão de promoção | 31 s | ≤ 5 min | sim |
+| Perda real no failover não planejado | 25,2 s / 5 linhas (ciclo 1: 35,2 s / 7 linhas) | ≤ 60 s | sim |
+
+CT005, CT006/CT007, CT018, CT019, CT004/CT016/CT023 e CT017 aprovados nos dois ciclos. A disponibilidade de 24 h
+(81 %) só confere o cálculo: o laboratório tinha 23 minutos de vida e as falhas foram provocadas.
+
+Achados da suíte (corrigidos com teste):
+
+| Achado | Causa | Correção |
+| --- | --- | --- |
+| Reconstrução bloqueada (`MissingLog`) no segundo ciclo de failover | O novo primário envia a partir do penúltimo completo; um completo antigo chegou antes do completo da reconstrução e a réplica começou por ele, com uma lacuna que nunca seria preenchida | A réplica em `RESTORING` com a cadeia quebrada recomeça pelo completo mais novo que chegar (`RESTORE ... REPLACE`, nunca em banco `ONLINE`); a validação da reconstrução tolera a quebra por 2 min (`ChainBreakGrace`) |
+| Teste de restauração sem completo depois do failback | O agendador olhava o último completo de qualquer encarnação do banco no msdb; depois de reconstruído e promovido, não havia completo da encarnação atual e o próximo só sairia às 02:00 | `GetLastBackupsAsync` considera só o `database_guid` atual: o servidor promovido faz o próprio completo no primeiro ciclo |
+| Verificações frouxas na primeira versão da suíte | Alertas de disco que já existiam no host contavam como alerta novo | CT005 exige alerta novo de sincronização/agente; CT018 exige nível Crítico novo; a perda real é medida comparando as linhas do SQL-01 isolado com as do SQL-02 |
+
+Observação: o "RPO observado" da operação de failover (0 s nos dois ciclos) compara só os backups que o BIM conhecia.
+As gravações feitas depois do último backup de log do primário perdido não aparecem nele; a perda real medida pela
+suíte (25 a 35 s) é a que vale para a meta. A tela de validação já mostra a perda potencial antes da decisão.

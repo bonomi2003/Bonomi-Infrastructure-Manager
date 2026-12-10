@@ -21,6 +21,9 @@ jobs:
         run: |
           dotnet list package --vulnerable --include-transitive 2>&1 | tee vulnerable.txt
           ! grep -q "has the following vulnerable packages" vulnerable.txt
+      # Cálculo das metas da suíte de desastre do laboratório (SDD §18.6).
+      - name: Suíte de desastre (doctest)
+        run: python3 -m doctest deploy/lab/dr_suite.py
 
   frontend:
     runs-on: ubuntu-latest

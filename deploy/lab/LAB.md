@@ -96,6 +96,23 @@ docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock
 > Laboratório já criado antes do sprint 7: rode `docker compose -f deploy/lab/docker-compose.yml up -d --build`; o
 > bootstrap cadastra a aplicação e o webhook sem apagar o resto.
 
+### Testes de desastre e metas (sprint 8)
+
+17. **Restauração isolada (CT019).** Em Bancos, abra o `LabDb` do SQL-01 e clique em Testar restauração: o agente
+    restaura a cadeia em `LabDb__bim_restoretest`, roda o `DBCC CHECKDB`, conta as linhas e apaga o banco de teste.
+18. **Falha simulada.** `curl -X POST "http://localhost:8090/fault?seconds=90"` faz o `/health/ready` do gravador
+    responder 503 por 90 s: o incidente abre em menos de 45 s e encerra sozinho depois.
+19. **Suíte completa.** Roda em sequência a observação de 3 min (frequência de log e RPO), a detecção de falha,
+    CT005, CT006/CT007, CT018, CT019, a perda do datacenter primário (SQL-01 + agente, failover com quórum, RTO) e o
+    failback. Leva cerca de 30 minutos e grava `deploy/lab/dr-report.md` e `dr-report.json` com medido × meta:
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock -v ./deploy/lab/dr_suite.py:/dr.py:ro -v ./deploy/lab:/report bootstrap python /dr.py
+```
+
+Para rodar só alguns cenários, acrescente os nomes ao final: `baseline detection ct005 ct006 ct018 ct019 ct004 ct017`
+(`ct017` depende do `ct004`).
+
 ## Desligar
 
 - Parar mantendo os dados: `docker compose -f deploy/lab/docker-compose.yml stop`

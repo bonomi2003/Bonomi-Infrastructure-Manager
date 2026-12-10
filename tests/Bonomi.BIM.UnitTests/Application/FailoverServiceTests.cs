@@ -394,8 +394,7 @@ public class FailoverServiceTests
         Assert.Contains(_audit.Entries, e => e.Action == "failback.request");
     }
 
-    [Fact, Trait("Req", "RF110")]
-    public async Task Rebuild_blocks_at_once_when_the_new_replica_chain_is_broken()
+    private async Task<Guid> RebuildUntilValidationAsync()
     {
         await Authorized_failover_promotes_the_secondary_step_by_step();
         Heartbeat(_sql01, _sql02, _witness);
@@ -407,14 +406,48 @@ public class FailoverServiceTests
         await _sut.AdvanceAsync(op.Id, default);
         Finish(_commands.Commands.Single(c => c.CommandType == AgentCommandType.BackupFull && c.Target!.StartsWith("failover/")));
         await _sut.AdvanceAsync(op.Id, default);
+        return op.Id;
+    }
+
+    private async Task ReportReplicaAsync(decimal lsn, string? block)
+    {
+        await _syncService.ReportStatusAsync(_sql01.AgentId, _sql01.Thumb, new SyncStatusReport(_group.Id,
+            [new ReplicaStatusReport("LabDb", "RESTORING", lsn, _clock.UtcNow.AddSeconds(-5), 3, block, null)], []), default);
+    }
+
+    [Fact, Trait("Req", "RF110")]
+    public async Task Rebuild_blocks_when_the_new_replica_chain_stays_broken()
+    {
+        var id = await RebuildUntilValidationAsync();
 
         _clock.UtcNow = _clock.UtcNow.AddSeconds(20);
-        await _syncService.ReportStatusAsync(_sql01.AgentId, _sql01.Thumb, new SyncStatusReport(_group.Id,
-            [new ReplicaStatusReport("LabDb", "RESTORING", 900m, _clock.UtcNow.AddSeconds(-5), 3, "MissingLog", null)], []), default);
-        await _sut.AdvanceAsync(op.Id, default);
+        await ReportReplicaAsync(900m, "MissingLog");
+        await _sut.AdvanceAsync(id, default);
+        Assert.Equal("Running", (await _sut.GetAsync(id, default))!.Status); // o agente ainda pode receber o completo novo
 
-        var result = (await _sut.GetAsync(op.Id, default))!;
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(3);
+        await ReportReplicaAsync(900m, "MissingLog");
+        await _sut.AdvanceAsync(id, default);
+
+        var result = (await _sut.GetAsync(id, default))!;
         Assert.Equal("Blocked", result.Status);
         Assert.Contains("MissingLog", result.Steps.Single(s => s.Type == "ValidateSynchronization").Error);
+    }
+
+    [Fact, Trait("Req", "RF110"), Trait("CT", "CT017")]
+    public async Task Rebuild_waits_while_the_replica_heals_from_the_new_full_backup()
+    {
+        // Sprint 8 (suíte de desastre): a réplica começou por um completo antigo que chegou antes do novo e ficou
+        // MissingLog por alguns segundos; quando o completo da reconstrução chega, o agente reinicializa por ele.
+        var id = await RebuildUntilValidationAsync();
+
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(5);
+        await ReportReplicaAsync(900m, "MissingLog");
+        await _sut.AdvanceAsync(id, default);
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(15);
+        await ReportReplicaAsync(1500m, null);
+        await _sut.AdvanceAsync(id, default);
+
+        Assert.Equal("Succeeded", (await _sut.GetAsync(id, default))!.Status);
     }
 }
