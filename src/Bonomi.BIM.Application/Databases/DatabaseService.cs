@@ -44,7 +44,8 @@ public sealed partial class DatabaseService(
         var server = await servers.AuthenticateCertificateAsync(agentId, thumbprint, now, ct);
         var change = DatabaseInventory.Reconcile(server.Id, await databases.ListAsync(server.Id, ct),
             reported.Select(r => new DatabaseSnapshot(r.InstanceName, r.Version, r.Edition, r.EngineEdition, r.Name, r.State, r.RecoveryModel,
-                r.DataSizeBytes, r.LogSizeBytes, r.LogUsedBytes, r.ActiveConnections)).ToList(), now);
+                r.DataSizeBytes, r.LogSizeBytes, r.LogUsedBytes, r.ActiveConnections,
+                new DatabaseOptions(r.AutoClose, r.AutoShrink, r.PageVerify, r.BlockedSessions, r.LongestBlockSeconds))).ToList(), now);
         await databases.AddRangeAsync(change.Added, ct);
         databases.RemoveRange(change.Removed);
         await servers.SaveChangesAsync(ct);
@@ -406,7 +407,73 @@ public sealed partial class DatabaseService(
         return new DatabaseDto(d.Id, d.ServerId, serverName, d.InstanceName, d.Name, d.Version, d.Edition, d.IsExpress, d.State,
             d.RecoveryModel.ToString(), d.DataSizeBytes, d.LogSizeBytes, d.LogUsedBytes, d.ActiveConnections, limit.Status.ToString(), limit.UsagePercent,
             new BackupChainDto(chain.State.ToString(), chain.RecoveryPoint, chain.BrokenAfterLsn is { } b ? Lsn(b) : null, chain.LogsSinceFull,
-                chain.LastFullAt, chain.LastLogAt), d.ReportedAt);
+                chain.LastFullAt, chain.LastLogAt), d.ReportedAt,
+            d.AutoClose, d.AutoShrink, d.PageVerify, d.OptionWarnings, d.BlockedSessions, d.LongestBlockSeconds);
+    }
+
+    // ---------- Sprint 15 (SDD §25) ----------
+
+    private static readonly string[] DiagnosticKinds = ["queries", "blocking", "deadlocks"];
+    private static readonly string[] QueryOrders = ["cpu", "duration", "reads"];
+    public static readonly TimeSpan ToolCommandTtl = TimeSpan.FromMinutes(5);
+
+    /// <summary>Consultas pesadas, bloqueios ou deadlocks, lidos na hora pelo agente (D29/D30).</summary>
+    public async Task<OperationAcceptedDto> RequestDiagnosticsAsync(Guid serverId, SqlDiagnosticsRequest req, Actor actor, CancellationToken ct)
+    {
+        var kind = (req.Kind ?? "").Trim().ToLowerInvariant();
+        if (!DiagnosticKinds.Contains(kind)) throw new DomainException("Diagnóstico deve ser queries, blocking ou deadlocks.");
+        var order = kind == "queries" ? (req.OrderBy ?? "cpu").Trim().ToLowerInvariant() : null;
+        if (order is not null && !QueryOrders.Contains(order)) throw new DomainException("Ordenação deve ser cpu, duration ou reads.");
+        var (server, agent) = await AgentForAsync(serverId, ct);
+        return await QueueAsync(server, agent, AgentCommandType.SqlDiagnostics, new { kind, orderBy = order }, "sql/diagnostics",
+            "database.diagnostics", $"server/{server.Id}/sql", $"tipo={kind}{(order is null ? "" : $" ordem={order}")}", actor, ct);
+    }
+
+    /// <summary>Desliga AUTO_CLOSE/AUTO_SHRINK e liga PAGE_VERIFY CHECKSUM (D27). Só o que melhora o banco.</summary>
+    public async Task<OperationAcceptedDto> RequestFixOptionsAsync(Guid databaseId, Actor actor, CancellationToken ct)
+    {
+        var db = await databases.GetAsync(databaseId, ct) ?? throw new NotFoundException("Banco não encontrado.");
+        if (!db.NeedsOptionFix) throw new ConflictException($"O banco {db.Name} não tem opções a corrigir.");
+        var (server, agent) = await AgentForAsync(db.ServerId, ct);
+        return await QueueAsync(server, agent, AgentCommandType.SetDatabaseOption,
+            new { database = db.Name, instance = db.InstanceName, autoClose = false, autoShrink = false, pageVerify = "CHECKSUM" },
+            $"database/{db.Name}", "database.options.fix", $"server/{server.Id}/database/{db.Name}",
+            $"antes: {string.Join(", ", db.OptionWarnings)}", actor, ct);
+    }
+
+    /// <summary>Banco novo (D31). A collation é conferida de novo pelo agente na lista do servidor.</summary>
+    public async Task<OperationAcceptedDto> RequestCreateDatabaseAsync(Guid serverId, CreateDatabaseRequest req, Actor actor, CancellationToken ct)
+    {
+        var (server, agent) = await AgentForAsync(serverId, ct);
+        var current = await databases.ListAsync(serverId, ct);
+        var spec = NewDatabaseSpec.Create(req.Name, req.RecoveryModel, req.Collation, [], current.Select(d => d.Name));
+        var instance = current.FirstOrDefault()?.InstanceName;
+        return await QueueAsync(server, agent, AgentCommandType.CreateDatabase,
+            new { name = spec.Name, recoveryModel = spec.RecoveryModel, collation = spec.Collation, instance },
+            $"database/{spec.Name}", "database.create", $"server/{server.Id}/database/{spec.Name}",
+            $"recuperacao={spec.RecoveryModel}{(spec.Collation is null ? "" : $" collation={spec.Collation}")}", actor, ct);
+    }
+
+    private async Task<(Domain.Servers.Server Server, Domain.Servers.ServerAgent Agent)> AgentForAsync(Guid serverId, CancellationToken ct)
+    {
+        var server = await servers.GetAsync(serverId, ct) ?? throw new NotFoundException("Servidor não encontrado.");
+        if (server.Agent is not { IsRevoked: false, CertificateThumbprint: not null } agent)
+            throw new ConflictException("O agente deste servidor não está apto a receber comandos.");
+        return (server, agent);
+    }
+
+    private async Task<OperationAcceptedDto> QueueAsync(Domain.Servers.Server server, Domain.Servers.ServerAgent agent, AgentCommandType type, object payload,
+        string target, string auditAction, string auditTarget, string detail, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var command = AgentCommand.Create(agent.Id, type, JsonSerializer.Serialize(payload, PayloadJson), Guid.CreateVersion7(now).ToString(),
+            Guid.CreateVersion7(now), now, ToolCommandTtl, requestedByName: actor.Name, target: target);
+        await commands.AddAsync(command, ct);
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, auditAction, auditTarget, "Requested", $"{detail} operation={command.Id}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.OperationChangedAsync(new OperationDto(command.Id, server.Id, command.CommandType.ToString(), command.Status.ToString(),
+            command.Target, command.RequestedByName, command.CreatedAt, command.FinishedAt, command.Result, command.ErrorMessage), ct);
+        return new(command.Id, command.Status.ToString(), command.CommandType.ToString(), "Operação encaminhada para execução.");
     }
 
     private static string AuditAction(BackupType t) => t == BackupType.Full ? "database.backup.full" : "database.backup.log";

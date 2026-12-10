@@ -1,6 +1,7 @@
 namespace Bonomi.BIM.Contracts.Failover;
 
-public sealed record MemberEndpointRequest(Guid ServerId, string SqlEndpoint);
+/// <summary>Endpoints do membro: SQL (quórum/roteamento) e, opcional, o receptor do agente (envio direto, SDD §23; nulo = mantém).</summary>
+public sealed record MemberEndpointRequest(Guid ServerId, string SqlEndpoint, string? AgentEndpoint = null);
 
 /// <summary>Testemunhas e endpoints SQL dos membros (SDD §16.2).</summary>
 public sealed record FailoverSettingsRequest(IReadOnlyList<MemberEndpointRequest> Endpoints, IReadOnlyList<Guid> WitnessServerIds);
@@ -43,7 +44,9 @@ public sealed record AutomaticFailoverDto(
 // ---- Comandos de agente (payload e resultado em JSON) ----
 
 /// <summary>FenceServer na troca planejada: tail-log NORECOVERY de cada banco e envio para Destination.</summary>
-public sealed record FenceCommandPayload(IReadOnlyList<string> Databases, string Destination);
+/// <summary>Troca planejada: tail-log e envio ao alvo pela pasta (<see cref="Destination"/>) ou direto ao agente (<see cref="Target"/>, SDD §23).</summary>
+public sealed record FenceCommandPayload(IReadOnlyList<string> Databases, string Destination,
+    Bonomi.BIM.Contracts.Sync.ShippingTarget? Target = null, Guid GroupId = default, long Generation = 0);
 
 /// <summary>RestoreLog: aplicar tudo o que está na pasta de entrada, ignorando pausa. RequiredLsns: mínimo exigido (troca planejada).</summary>
 public sealed record ApplyLogsPayload(IReadOnlyList<string> Databases, IReadOnlyDictionary<string, string>? RequiredLsns);
@@ -52,3 +55,13 @@ public sealed record ReplicaPoint(string? Lsn, DateTimeOffset? RecoveryPoint);
 
 /// <summary>PromoteReplica, ValidatePrimary e RebuildReplica.</summary>
 public sealed record DatabasesPayload(IReadOnlyList<string> Databases);
+
+/// <summary>Ensaio guiado de failover (RF113, SDD §26): não muda nada.</summary>
+public sealed record RehearsalRequest(Guid GroupId, Guid TargetServerId, bool Planned = true);
+
+public sealed record RehearsalStepDto(string Type, string Status, string Title, string Explanation);
+
+public sealed record RehearsalDto(
+    Guid Id, Guid GroupId, string GroupName, Guid TargetServerId, string TargetServerName, bool Planned, bool Ready,
+    IReadOnlyList<RehearsalStepDto> Steps, int EstimatedRtoSeconds, string RtoBasis, int? EstimatedLossSeconds, IReadOnlyList<string> Blockers,
+    QuorumDto Quorum, string RequestedBy, DateTimeOffset At);

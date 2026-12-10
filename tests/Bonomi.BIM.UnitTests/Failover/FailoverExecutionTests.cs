@@ -165,4 +165,12 @@ public class FailoverExecutionTests
         Assert.Null(e.NextStep);
         Assert.False(e.IsActive);
     }
+
+    [Fact, Trait("Req", "RF085")]
+    public void Direct_shipping_switchover_and_rebuild_need_no_folder()
+    {
+        Assert.Null(FailoverExecution.Request(FailoverKind.PlannedSwitchover, Guid.NewGuid(), Guid.NewGuid(), 1, Requester, "ana", Now, null, null, directShipping: true).ShippingPath);
+        Assert.Null(FailoverExecution.Request(FailoverKind.Rebuild, Guid.NewGuid(), Guid.NewGuid(), 1, Requester, "ana", Now, null, " ", directShipping: true).ShippingPath);
+        Assert.Throws<DomainException>(() => FailoverExecution.Request(FailoverKind.Rebuild, Guid.NewGuid(), Guid.NewGuid(), 1, Requester, "ana", Now, null, " "));
+    }
 }

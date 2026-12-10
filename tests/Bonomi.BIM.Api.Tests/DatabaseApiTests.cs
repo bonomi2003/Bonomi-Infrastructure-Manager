@@ -221,4 +221,43 @@ public sealed class DatabaseApiTests : IClassFixture<KestrelBimFactory>, IDispos
         var devops = await _f.RestClientAsync("devops-pit@bim.test", password);
         Assert.Equal(HttpStatusCode.Forbidden, (await devops.PostAsJsonAsync($"api/v1/databases/{db.Id}/point-in-time", req)).StatusCode);
     }
+
+    [Fact, Trait("Req", "RF052"), Trait("Req", "RF056")]
+    public async Task Options_diagnostics_and_new_database_over_the_api()
+    {
+        var (serverId, _, store) = await _f.EnrollMtlsAgentAsync("SQL-15", _dir);
+        using var gateway = new GrpcAgentGatewayClient(_f.GatewayUrl, store);
+        await gateway.ReportDatabasesAsync([Db("LabDb") with { AutoClose = true, AutoShrink = false, PageVerify = "CHECKSUM", BlockedSessions = 1, LongestBlockSeconds = 35 }], default);
+        var admin = await _f.RestClientAsync();
+        var lab = (await admin.GetFromJsonAsync<List<DatabaseDto>>($"api/v1/databases?serverId={serverId}"))!.Single();
+        Assert.Equal(["AUTO_CLOSE ligado"], lab.OptionWarnings);
+        Assert.Equal(35, lab.LongestBlockSeconds);
+
+        Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsync($"api/v1/databases/{lab.Id}/fix-options", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsJsonAsync($"api/v1/databases/servers/{serverId}/diagnostics", new SqlDiagnosticsRequest("blocking"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"api/v1/databases/servers/{serverId}/diagnostics", new SqlDiagnosticsRequest("tudo"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsJsonAsync($"api/v1/databases/servers/{serverId}", new CreateDatabaseRequest("Relatorios"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"api/v1/databases/servers/{serverId}", new CreateDatabaseRequest("x]; drop"))).StatusCode);
+
+        var types = (await gateway.PullCommandsAsync(10, default)).Select(c => c.Type).ToList();
+        Assert.Equal(["SetDatabaseOption", "SqlDiagnostics", "CreateDatabase"], types);
+    }
+
+    [Fact, Trait("Req", "RNF005")]
+    public async Task Diagnose_and_manage_need_their_permissions()
+    {
+        var (serverId, gateway, db) = await AgentWithDatabasesAsync("SQL-16");
+        using var _ = gateway;
+        var admin = await _f.RestClientAsync();
+        const string password = "Operador!Senha-Forte1";
+        (await admin.PostAsJsonAsync("api/v1/users", new CreateUserRequest("op-sql@bim.test", password, ["Operator"]))).EnsureSuccessStatusCode();
+        (await admin.PostAsJsonAsync("api/v1/users", new CreateUserRequest("viewer-sql@bim.test", password, ["Viewer"]))).EnsureSuccessStatusCode();
+        var op = await _f.RestClientAsync("op-sql@bim.test", password);
+        var viewer = await _f.RestClientAsync("viewer-sql@bim.test", password);
+
+        Assert.Equal(HttpStatusCode.Accepted, (await op.PostAsJsonAsync($"api/v1/databases/servers/{serverId}/diagnostics", new SqlDiagnosticsRequest("queries", "cpu"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await op.PostAsJsonAsync($"api/v1/databases/servers/{serverId}", new CreateDatabaseRequest("Novo"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync($"api/v1/databases/servers/{serverId}/diagnostics", new SqlDiagnosticsRequest("queries"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await op.PostAsync($"api/v1/databases/{db.Id}/fix-options", null)).StatusCode);
+    }
 }

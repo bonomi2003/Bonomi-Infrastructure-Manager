@@ -1,3 +1,4 @@
+using Bonomi.BIM.Contracts.Docker;
 using Bonomi.BIM.Api.Security;
 using Bonomi.BIM.Application.Docker;
 using Bonomi.BIM.Application.Security;
@@ -27,6 +28,34 @@ internal static class DockerEndpoints
             var accepted = await svc.RequestActionAsync(id, parsed, key, http.ToActor(), ct);
             return Results.Accepted($"/api/v1/docker/operations/{accepted.OperationId}", accepted);
         }).RequireAuthorization(Permissions.DockerOperate);
+
+        // Sprint 14 (SDD §24).
+        g.MapPost("/containers/{id:guid}/logs", async (Guid id, ContainerLogsRequest req, DockerService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var accepted = await svc.RequestLogsAsync(id, req, http.ToActor(), ct);
+            return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
+        }).RequireAuthorization(Permissions.DockerLogs);
+
+        g.MapPut("/containers/{id:guid}/settings", async (Guid id, ContainerSettingsRequest req, DockerService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var accepted = await svc.RequestSettingsAsync(id, req, http.ToActor(), ct);
+            return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
+        }).RequireAuthorization(Permissions.DockerOperate);
+
+        g.MapPost("/servers/{serverId:guid}/resources", async (Guid serverId, DockerService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var accepted = await svc.RequestResourcesAsync(serverId, http.ToActor(), ct);
+            return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
+        }).RequireAuthorization(Permissions.ServersRead);
+
+        g.MapGet("/stacks", async (Guid? serverId, DockerService svc, CancellationToken ct)
+            => Results.Ok(await svc.ListStacksAsync(serverId, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+
+        g.MapPost("/stacks/{serverId:guid}/{project}/{action:regex(^(start|stop|restart)$)}",
+            async (Guid serverId, string project, string action, DockerService svc, HttpContext http, CancellationToken ct) =>
+            Results.Accepted(null, await svc.RequestStackActionAsync(serverId, project, Enum.Parse<ContainerAction>(action, ignoreCase: true), http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.DockerOperate);
 
         g.MapGet("/operations", async (Guid? serverId, int? take, DockerService svc, CancellationToken ct)
             => Results.Ok(await svc.ListOperationsAsync(serverId, take ?? 50, ct)))

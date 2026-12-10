@@ -9,12 +9,15 @@ public sealed class RetentionOptions
     public int DetailedMetricsDays { get; set; } = 30;
     public int ConsolidatedMetricsDays { get; set; } = 365;
     public int OperationsDays { get; set; } = 90;
+    /// <summary>Resultados brutos dos health checks (SDD §26, D35).</summary>
+    public int HealthCheckDays { get; set; } = 7;
 
     public void Validate()
     {
         if (DetailedMetricsDays < 30) throw new ArgumentException("Retention:DetailedMetricsDays deve ser pelo menos 30 (seção 23).");
         if (ConsolidatedMetricsDays < 365) throw new ArgumentException("Retention:ConsolidatedMetricsDays deve ser pelo menos 365 (seção 23).");
         if (OperationsDays < 1) throw new ArgumentException("Retention:OperationsDays deve ser positivo.");
+        if (HealthCheckDays is < 1 or > 90) throw new ArgumentException("Retention:HealthCheckDays deve ficar entre 1 e 90.");
     }
 }
 

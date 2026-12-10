@@ -122,6 +122,34 @@ public sealed class SyncApiTests : IClassFixture<KestrelBimFactory>, IDisposable
         Assert.False(resumed!.IsPaused);
     }
 
+    [Fact, Trait("Req", "RF085")]
+    public async Task Direct_shipping_pins_each_agent_certificate_in_the_assignments_over_mtls()
+    {
+        var (_, secondaryId, p, s, group) = await GroupAsync("13");
+        using var _p = p; using var _s = s;
+        var admin = await _f.RestClientAsync();
+        var member = group.Members!.Single(m => m.Role == "Secondary");
+
+        var resp = await admin.PutAsJsonAsync($"api/v1/sync-groups/{group.Id}/members/{member.MemberId}/shipping-path",
+            new ChangeShippingPathRequest("", "sql-s13:8444"));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Equal("sql-s13:8444", (await resp.Content.ReadFromJsonAsync<SyncGroupDto>())!.Members!.Single(m => m.MemberId == member.MemberId).AgentEndpoint);
+
+        var primary = Assert.Single(await p.GetSyncAssignmentsAsync(default));
+        Assert.Empty(primary.Destinations);
+        var target = Assert.Single(primary.Targets!);
+        Assert.Equal(secondaryId, target.ServerId);
+        Assert.Equal("sql-s13:8444", target.AgentEndpoint);
+        Assert.NotNull(target.PeerAgentId);
+        Assert.Equal(64, target.PeerThumbprint!.Length);
+        var secondary = Assert.Single(await s.GetSyncAssignmentsAsync(default));
+        Assert.Equal(64, Assert.Single(secondary.AllowedSenders!).Thumbprint.Length);
+
+        // De volta para a pasta: o endereço some e o envio volta a ser por arquivo.
+        await admin.PutAsJsonAsync($"api/v1/sync-groups/{group.Id}/members/{member.MemberId}/shipping-path", new ChangeShippingPathRequest("/ship/s13"));
+        Assert.Equal(["/ship/s13"], Assert.Single(await p.GetSyncAssignmentsAsync(default)).Destinations);
+    }
+
     [Fact]
     public async Task Shipping_path_is_editable_and_group_can_be_removed()
     {

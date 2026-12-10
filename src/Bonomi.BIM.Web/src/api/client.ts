@@ -1,6 +1,6 @@
 import type {
   AutomaticFailover, AutomaticFailoverSettings,
-  Backup, Container, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
+  ApplicationSettings, AuditVerification, Rehearsal, Backup, Container, ContainerAction, ContainerSettings, DockerStack, CreateDatabase, DiagnosticsKind, QueryOrder, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
   NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore, ServerDetail, CreateServer, RegisterServerResult, MetricSample,
@@ -72,11 +72,25 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     deleteEnvironment: (id: string) => request<void>('DELETE', `/api/v1/environments/${encodeURIComponent(id)}`),
     listContainers: (serverId?: string) =>
       request<Container[]>('GET', `/api/v1/docker/containers${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
+    requestLogs: (id: string, body: { tail: number; sinceMinutes: number | null }) =>
+      request<OperationAccepted>('POST', `/api/v1/docker/containers/${encodeURIComponent(id)}/logs`, body),
+    saveSettings: (id: string, body: ContainerSettings) =>
+      request<OperationAccepted>('PUT', `/api/v1/docker/containers/${encodeURIComponent(id)}/settings`, body),
+    requestResources: (serverId: string) =>
+      request<OperationAccepted>('POST', `/api/v1/docker/servers/${encodeURIComponent(serverId)}/resources`),
+    listStacks: () => request<DockerStack[]>('GET', '/api/v1/docker/stacks'),
+    stackAction: (serverId: string, project: string, action: string) =>
+      request<OperationAccepted[]>('POST', `/api/v1/docker/stacks/${encodeURIComponent(serverId)}/${encodeURIComponent(project)}/${action}`),
     containerAction: (id: string, action: ContainerAction, idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/docker/containers/${encodeURIComponent(id)}/${action}`, undefined,
         { 'Idempotency-Key': idempotencyKey }),
     listDatabases: (serverId?: string) =>
       request<Database[]>('GET', `/api/v1/databases${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
+    diagnose: (serverId: string, kind: DiagnosticsKind, orderBy?: QueryOrder) =>
+      request<OperationAccepted>('POST', `/api/v1/databases/servers/${encodeURIComponent(serverId)}/diagnostics`, { kind, orderBy: orderBy ?? null }),
+    fixOptions: (databaseId: string) => request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/fix-options`),
+    createDatabase: (serverId: string, body: CreateDatabase) =>
+      request<OperationAccepted>('POST', `/api/v1/databases/servers/${encodeURIComponent(serverId)}`, body),
     listBackups: (databaseId: string) => request<Backup[]>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups?take=50`),
     requestBackup: (databaseId: string, type: 'Full' | 'Log', idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups`, { type },
@@ -108,8 +122,8 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
       request<SyncOperation[]>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/operations?take=100`),
     createSyncGroup: (body: CreateSyncGroup) => request<SyncGroup>('POST', '/api/v1/sync-groups', body),
     pauseSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/pause`),
-    changeShippingPath: (groupId: string, memberId: string, shippingPath: string) =>
-      request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/shipping-path`, { shippingPath }),
+    changeShippingPath: (groupId: string, memberId: string, shippingPath: string, agentEndpoint: string | null = null) =>
+      request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/shipping-path`, { shippingPath, agentEndpoint }),
     removeSyncGroup: (groupId: string, reason: string) =>
       request<void>('DELETE', `/api/v1/sync-groups/${encodeURIComponent(groupId)}?reason=${encodeURIComponent(reason)}`),
     browseFolders: (serverId: string) => request<OperationAccepted>('POST', `/api/v1/servers/${encodeURIComponent(serverId)}/shipping-folders/browse`),
@@ -124,6 +138,9 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     saveAutomaticFailover: (groupId: string, body: AutomaticFailoverSettings) =>
       request<AutomaticFailover>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/automatic-failover`, body),
     getQuorum: (groupId: string) => request<Quorum>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/quorum`),
+    rehearseFailover: (groupId: string, targetServerId: string, planned: boolean) =>
+      request<Rehearsal>('POST', '/api/v1/failovers/rehearsals', { groupId, targetServerId, planned }),
+    listRehearsals: (groupId: string) => request<Rehearsal[]>('GET', `/api/v1/failovers/rehearsals?groupId=${encodeURIComponent(groupId)}`),
     validateFailover: (groupId: string, targetServerId: string, planned: boolean) =>
       request<FailoverValidation>('POST', '/api/v1/failovers/validate', { groupId, targetServerId, planned }),
     requestFailover: (body: CreateFailover) => request<Failover>('POST', '/api/v1/failovers', body),
@@ -136,6 +153,7 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     listOperations: (serverId?: string) =>
       request<Operation[]>('GET', `/api/v1/docker/operations${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
     // ---- Sprint 7 (SDD §17.6) ----
+    getApplicationSettings: () => request<ApplicationSettings>('GET', '/api/v1/applications/settings'),
     listApplications: () => request<MonitoredApplication[]>('GET', '/api/v1/applications'),
     createApplication: (body: SaveApplication) => request<MonitoredApplication>('POST', '/api/v1/applications', body),
     updateApplication: (appId: string, body: SaveApplication) => request<MonitoredApplication>('PUT', `/api/v1/applications/${id(appId)}`, body),
@@ -165,6 +183,8 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     testChannel: (kind: string) => request<{ ok: boolean; error: string | null }>('POST', `/api/v1/notification-channels/${id(kind.toLowerCase())}/test`),
     listDeliveries: () => request<NotificationDelivery[]>('GET', '/api/v1/notification-deliveries?take=100'),
     listAudit: (filter: AuditFilter) => request<AuditPage>('GET', `/api/v1/audit${auditQuery(filter)}`),
+    verifyAudit: () => request<AuditVerification>('GET', '/api/v1/audit/verify'),
+    exportCheckpoints: async () => new Blob([JSON.stringify(await request<unknown>('GET', '/api/v1/audit/checkpoints'), null, 2)], { type: 'application/json' }),
     exportAudit: (filter: AuditFilter) => download(`/api/v1/audit/export${auditQuery({ ...filter, before: undefined, take: undefined })}`),
     getSharedKey: async () => (await request<{ sharedKey: string }>('POST', '/api/v1/auth/manage/2fa', {})).sharedKey,
     enableTwoFactor: (code: string) =>

@@ -1,9 +1,10 @@
 namespace Bonomi.BIM.Contracts.Sync;
 
-public sealed record SyncSecondaryRequest(Guid ServerId, string ShippingPath);
+/// <summary>Secundário do grupo: pasta compartilhada, ou envio direto ao agente em <paramref name="AgentEndpoint"/> (SDD §23).</summary>
+public sealed record SyncSecondaryRequest(Guid ServerId, string ShippingPath, string? AgentEndpoint = null);
 
 /// <summary>Nova pasta de entrega de um secundário (SDD §21.4).</summary>
-public sealed record ChangeShippingPathRequest(string ShippingPath);
+public sealed record ChangeShippingPathRequest(string ShippingPath, string? AgentEndpoint = null);
 
 /// <summary>Pasta a testar pelo agente do servidor (SDD §21.5).</summary>
 public sealed record ShippingPathTestRequest(string Path);
@@ -25,7 +26,8 @@ public sealed record SyncGroupDto(
     IReadOnlyList<SyncMemberDto>? Members = null, IReadOnlyList<SyncWitnessDto>? Witnesses = null);
 
 /// <summary>Membro do grupo com papel atual (Primary, Secondary, Fenced) e endpoint SQL (SDD §16).</summary>
-public sealed record SyncMemberDto(Guid MemberId, Guid ServerId, string ServerName, string Role, string? SqlEndpoint, string? ShippingPath);
+public sealed record SyncMemberDto(Guid MemberId, Guid ServerId, string ServerName, string Role, string? SqlEndpoint, string? ShippingPath,
+    string? AgentEndpoint = null);
 
 public sealed record SyncWitnessDto(Guid ServerId, string ServerName);
 
@@ -39,7 +41,14 @@ public sealed record SyncOperationDto(
 public sealed record SyncAssignment(
     Guid GroupId, string GroupName, string Role, IReadOnlyList<string> Databases, IReadOnlyList<string> Destinations, bool IsPaused,
     int SynchronizationIntervalSeconds, long Generation = 1, string? PrimaryEndpoint = null,
-    bool Automatic = false, bool FenceRequested = false, IReadOnlyList<string>? PeerEndpoints = null);
+    bool Automatic = false, bool FenceRequested = false, IReadOnlyList<string>? PeerEndpoints = null,
+    IReadOnlyList<ShippingTarget>? Targets = null, IReadOnlyList<PeerSender>? AllowedSenders = null);
+
+/// <summary>Destino de envio do primário (SDD §23): com <see cref="AgentEndpoint"/>, direto ao agente por mTLS; sem, pela pasta.</summary>
+public sealed record ShippingTarget(Guid ServerId, string? ShippingPath, string? AgentEndpoint, Guid? PeerAgentId, string? PeerThumbprint);
+
+/// <summary>Agente que o receptor do secundário aceita (o primário da geração atual), identificado pelo certificado vigente.</summary>
+public sealed record PeerSender(Guid AgentId, string Thumbprint);
 
 public sealed record ReplicaStatusReport(
     string DatabaseName, string SqlState, decimal? RestoredLsn, DateTimeOffset? LastRestoredBackupFinishedAt, int PendingFiles,

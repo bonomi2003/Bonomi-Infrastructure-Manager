@@ -68,3 +68,6 @@ public sealed record NotificationDeliveryDto(Guid Id, string Channel, string Eve
 
 public sealed record AuditQuery(string? Actor, string? Action, string? Target, DateTimeOffset? From, DateTimeOffset? To, long? Before, int Take = 100);
 public sealed record ChannelTestResult(bool Ok, string? Error);
+
+/// <summary>Configuração em uso dos health checks (SDD §26, D35).</summary>
+public sealed record ApplicationSettingsDto(int HealthCheckRetentionDays);

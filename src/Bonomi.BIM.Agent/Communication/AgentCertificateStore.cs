@@ -46,13 +46,23 @@ public sealed class AgentCertificateStore(string directory)
         return X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), null);
     }
 
+    /// <summary>Quando o certificado foi gravado pela última vez (o receptor relê depois de uma renovação).</summary>
+    public DateTime CertificateWrittenAt => File.GetLastWriteTimeUtc(CertPath);
+
     public X509Certificate2 LoadCaCertificate() => X509Certificate2.CreateFromPem(File.ReadAllText(CaPath));
 
     public bool NeedsRenewal(DateTimeOffset now)
     {
         using var cert = X509Certificate2.CreateFromPem(File.ReadAllText(CertPath));
-        return new DateTimeOffset(cert.NotAfter.ToUniversalTime()) - now < RenewalWindow;
+        return new DateTimeOffset(cert.NotAfter.ToUniversalTime()) - now < RenewalWindow || !AllowsServerAuth(cert);
     }
+
+    public const string ServerAuthOid = "1.3.6.1.5.5.7.3.1";
+
+    /// <summary>Sem EKU vale para tudo; com EKU, precisa de serverAuth para o receptor do envio direto (SDD §23, D18).</summary>
+    public static bool AllowsServerAuth(X509Certificate2 cert)
+        => cert.Extensions.OfType<X509EnhancedKeyUsageExtension>().FirstOrDefault() is not { } eku
+           || eku.EnhancedKeyUsages.Cast<System.Security.Cryptography.Oid>().Any(o => o.Value == ServerAuthOid);
 
     /// <summary>O servidor só é aceito se o certificado dele foi emitido pela CA recebida no registro.</summary>
     public static bool IsIssuedBy(X509Certificate2 certificate, X509Certificate2 ca)

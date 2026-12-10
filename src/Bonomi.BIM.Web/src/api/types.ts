@@ -53,6 +53,38 @@ export interface Container {
   cpuPercent?: number | null;
   memoryBytes?: number | null;
   reportedAt: string;
+  restartCount?: number | null;
+  restartsInWindow?: number;
+  restartLoop?: boolean;
+  restartPolicy?: string | null;
+  composeProject?: string | null;
+  composeService?: string | null;
+  ports?: string | null;
+  networks?: string | null;
+  mounts?: string | null;
+  cpuLimit?: number | null;
+  memoryLimitBytes?: number | null;
+}
+
+/** Stack do Compose (SDD §24, D25). */
+export interface DockerStack {
+  serverId: string;
+  serverName: string;
+  project: string;
+  state: 'Running' | 'Partial' | 'Stopped' | string;
+  containers: Container[];
+}
+
+/** Volumes e redes lidos na hora pelo agente (SDD §24, D24). */
+export interface DockerResources {
+  volumes: { name: string; driver?: string | null; mountpoint?: string | null; usedBy: string[] }[];
+  networks: { name: string; driver?: string | null; scope?: string | null; subnet?: string | null; containers: string[] }[];
+}
+
+export interface ContainerSettings {
+  cpus: number | null;
+  memoryMb: number | null;
+  restartPolicy: string | null;
 }
 
 export type ContainerAction = 'start' | 'stop' | 'restart' | 'remove';
@@ -105,7 +137,28 @@ export interface Database {
   expressUsagePercent: number;
   backupChain: BackupChain;
   reportedAt: string;
+  /** Opções e bloqueios (SDD §25). */
+  autoClose?: boolean | null;
+  autoShrink?: boolean | null;
+  pageVerify?: string | null;
+  optionWarnings?: string[];
+  blockedSessions?: number | null;
+  longestBlockSeconds?: number | null;
 }
+
+export type DiagnosticsKind = 'queries' | 'blocking' | 'deadlocks';
+export type QueryOrder = 'cpu' | 'duration' | 'reads';
+export interface QueryStat {
+  text: string; database: string | null; executions: number; totalCpuMs: number; totalDurationMs: number; totalLogicalReads: number;
+  avgCpuMs: number; avgDurationMs: number; avgLogicalReads: number; lastExecution: string | null;
+}
+export interface BlockingSession {
+  sessionId: number; blockedBy: number; isHeadBlocker: boolean; login: string | null; host: string | null; program: string | null;
+  database: string | null; waitType: string | null; waitSeconds: number; status: string | null; text: string | null;
+}
+export interface DeadlockProcess { id: string; victim: boolean; database: string | null; login: string | null; host: string | null; text: string | null }
+export interface DeadlockReport { at: string; processes: DeadlockProcess[] }
+export interface CreateDatabase { name: string; recoveryModel: string; collation: string | null }
 
 export interface Backup {
   id: string;
@@ -171,6 +224,8 @@ export interface SyncMember {
   role: 'Primary' | 'Secondary' | 'Fenced' | 'Rebuilding' | string;
   sqlEndpoint: string | null;
   shippingPath: string | null;
+  /** Envio direto entre agentes (SDD §23): host:porta do recebedor mTLS do agente deste membro. */
+  agentEndpoint?: string | null;
 }
 
 export interface QuorumVoter {
@@ -274,7 +329,7 @@ export interface CreateFailover {
 }
 
 export interface FailoverSettings {
-  endpoints: { serverId: string; sqlEndpoint: string }[];
+  endpoints: { serverId: string; sqlEndpoint: string; agentEndpoint?: string | null }[];
   witnessServerIds: string[];
 }
 
@@ -296,7 +351,7 @@ export interface CreateSyncGroup {
   name: string;
   primaryServerId: string;
   databases: string[];
-  secondaries: { serverId: string; shippingPath: string }[];
+  secondaries: { serverId: string; shippingPath: string; agentEndpoint?: string | null }[];
   synchronizationIntervalSeconds?: number;
   warningLagSeconds?: number;
   criticalLagSeconds?: number;
@@ -640,3 +695,19 @@ export interface CreateServer {
 }
 export interface RegisterServerResult { server: ServerDetail; enrollmentToken: string; enrollmentTokenExpiresAt: string }
 export interface MetricSample { cpuPercent: number; memoryPercent: number; diskPercent: number; collectedAt: string }
+
+/** Ensaio guiado de failover (RF113, SDD §26). */
+export interface RehearsalStep { type: string; status: 'Ok' | 'Warning' | 'Blocked' | string; title: string; explanation: string }
+export interface Rehearsal {
+  id: string; groupId: string; groupName: string; targetServerId: string; targetServerName: string; planned: boolean; ready: boolean;
+  steps: RehearsalStep[]; estimatedRtoSeconds: number; rtoBasis: string; estimatedLossSeconds: number | null; blockers: string[];
+  quorum: Quorum; requestedBy: string; at: string;
+}
+
+/** Checkpoint assinado da auditoria (SDD §26, D36–D37). */
+export interface AuditCheckpoint { sequence: number; entryHash: string; entryAt: string; createdAt: string; keyId: string; signature: string; payload: string }
+export interface AuditVerification {
+  chainValid: boolean; checkpointsValid: boolean; entries: number; checkpoints: number; lastCheckpoint: AuditCheckpoint | null;
+  keyId: string; problem: string | null; checkedAt: string;
+}
+export interface ApplicationSettings { healthCheckRetentionDays: number }

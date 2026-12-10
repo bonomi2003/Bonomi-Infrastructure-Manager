@@ -140,13 +140,23 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
     {
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(ct);
+        // Com AUTO_CLOSE (padrão do Express), enquanto o banco fecha logo depois de um backup, sys.database_recovery_status
+        // devolve database_guid NULL por alguns milissegundos e a consulta perdia o completo (achado no CI do sprint 15).
+        // Banco ONLINE: tenta de novo a cada 200 ms, por até 5 s.
         await using var cmd = new SqlCommand("""
+            DECLARE @g uniqueidentifier, @i int = 0;
+            WHILE 1 = 1
+            BEGIN
+                SET @g = (SELECT database_guid FROM sys.database_recovery_status WHERE database_id = DB_ID(@n));
+                IF @g IS NOT NULL OR @i >= 25 OR NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = @n AND state = 0) BREAK;
+                SET @i += 1;
+                WAITFOR DELAY '00:00:00.200';
+            END
             SELECT type, is_copy_only, MAX(DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), backup_finish_date))
             FROM msdb.dbo.backupset
-            WHERE database_name = @n AND type IN ('D', 'I', 'L')
-              AND database_guid = (SELECT database_guid FROM sys.database_recovery_status WHERE database_id = DB_ID(@n))
+            WHERE database_name = @n AND type IN ('D', 'I', 'L') AND database_guid = @g
             GROUP BY type, is_copy_only
-            """, conn);
+            """, conn) { CommandTimeout = 60 };
         cmd.Parameters.AddWithValue("@n", database);
         DateTimeOffset? full = null, log = null, diff = null, monthly = null;
         await using var r = await cmd.ExecuteReaderAsync(ct);

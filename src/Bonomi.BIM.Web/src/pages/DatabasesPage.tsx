@@ -28,10 +28,16 @@ import PolicyIcon from '@mui/icons-material/EventRepeatOutlined';
 import { BackupPolicyDialog } from '../components/BackupPolicyDialog';
 import { PointInTimeDialog, type PointInTimeApi } from '../components/PointInTimeDialog';
 import PointInTimeIcon from '@mui/icons-material/HistoryToggleOffOutlined';
-import type { Backup, BackupPolicy, Database, Operation, OperationAccepted, RestoreTest, SaveBackupPolicy } from '../api/types';
+import FixIcon from '@mui/icons-material/BuildCircleOutlined';
+import DiagnosticsIcon from '@mui/icons-material/QueryStatsOutlined';
+import AddIcon from '@mui/icons-material/Add';
+import Stack from '@mui/material/Stack';
+import { SqlDiagnosticsDialog, type SqlDiagnosticsApi } from '../components/SqlDiagnosticsDialog';
+import { NewDatabaseDialog } from '../components/NewDatabaseDialog';
+import type { Backup, BackupPolicy, CreateDatabase, Database, Operation, OperationAccepted, RestoreTest, SaveBackupPolicy } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatBytes } from '../lib/docker';
-import { chainLabel, isReplica, chainTone, formatDateTime, formatDuration } from '../lib/databases';
+import { blockingLabel, chainLabel, isReplica, chainTone, formatDateTime, formatDuration, optionFixes } from '../lib/databases';
 
 type BackupKind = 'Full' | 'Log';
 
@@ -50,6 +56,15 @@ interface Props {
   /** Restauração a ponto no tempo (SDD §20). */
   pointInTime?: PointInTimeApi;
   canRestore?: boolean;
+  /** Diagnóstico, correção de opções e banco novo (SDD §25). */
+  sqlTools?: SqlToolsApi;
+  canDiagnose?: boolean;
+  canManageDatabases?: boolean;
+}
+
+export interface SqlToolsApi extends SqlDiagnosticsApi {
+  fixOptions: (databaseId: string) => Promise<OperationAccepted>;
+  createDatabase: (serverId: string, body: CreateDatabase) => Promise<OperationAccepted>;
 }
 
 const backupTypeLabel: Record<string, string> = { Full: 'Completo', TransactionLog: 'Log', Differential: 'Diferencial', Monthly: 'Mensal' };
@@ -63,7 +78,10 @@ const kindLabel: Record<BackupKind, string> = { Full: 'Backup completo', Log: 'B
 const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
 export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRunBackups, realtime, loadRestoreTests, requestRestoreTest,
-  loadBackupPolicy, saveBackupPolicy, pointInTime, canRestore = false }: Props) {
+  loadBackupPolicy, saveBackupPolicy, pointInTime, canRestore = false, sqlTools, canDiagnose = false, canManageDatabases = false }: Props) {
+  const [diagnoseFor, setDiagnoseFor] = useState<{ id: string; name: string } | null>(null);
+  const [fixFor, setFixFor] = useState<Database | null>(null);
+  const [creating, setCreating] = useState(false);
   const [policyFor, setPolicyFor] = useState<Database | null>(null);
   const [pitFor, setPitFor] = useState<Database | null>(null);
   const [pitRefresh, setPitRefresh] = useState(0);
@@ -135,6 +153,12 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
           setRestoreTests((cur) => { if (cur) void openRestoreTests(cur.db); return cur; });
           return;
         }
+        if (op.operationType === 'CreateDatabase' || op.operationType === 'SetDatabaseOption') {
+          const what = op.operationType === 'CreateDatabase' ? 'criação do banco' : 'correção de opções';
+          if (op.status === 'Succeeded') { setNotice({ text: `${op.target ?? 'Banco'}: ${what} concluída.`, severity: 'success' }); void refresh(); }
+          if (op.status === 'Failed' || op.status === 'Expired') setNotice({ text: `${op.target ?? 'Banco'}: ${what} falhou${op.error ? ` (${op.error})` : ''}.`, severity: 'error' });
+          return;
+        }
         if (!op.operationType.startsWith('Backup')) return;
         if (op.status === 'Succeeded') setNotice({ text: `${op.target ?? 'Backup'}: backup concluído e verificado.`, severity: 'success' });
         if (op.status === 'Expired') setNotice({ text: `${op.target ?? 'Backup'}: o agente não executou a tempo.`, severity: 'error' });
@@ -142,6 +166,21 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
     ];
     return () => offs.forEach((off) => off());
   }, [realtime, refresh, openRestoreTests]);
+
+  const servers = [...new Map((databases ?? []).map((d) => [d.serverId, { id: d.serverId, name: d.serverName }])).values()]
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const confirmFix = async () => {
+    if (!fixFor || !sqlTools) return;
+    const db = fixFor;
+    setFixFor(null);
+    try {
+      await sqlTools.fixOptions(db.id);
+      setNotice({ text: `Correção de ${db.name} pedida (${optionFixes(db).join(', ')}). Aguardando o agente.`, severity: 'info' });
+    } catch (e) {
+      setNotice({ text: `Não foi possível corrigir ${db.name}: ${e instanceof Error ? e.message : e}`, severity: 'error' });
+    }
+  };
 
   const confirm = async () => {
     if (!pending) return;
@@ -157,8 +196,21 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
 
   return (
     <Box>
-      <Typography variant="h5" sx={{ fontWeight: 700 }}>Bancos</Typography>
-      <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>SQL Server monitorado pelos agentes, com a cadeia de backups</Typography>
+      <Stack direction="row" sx={{ alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+        <Box>
+          <Typography variant="h5" sx={{ fontWeight: 700 }}>Bancos</Typography>
+          <Typography variant="body1" color="text.secondary" sx={{ mb: 2 }}>SQL Server monitorado pelos agentes, com a cadeia de backups</Typography>
+        </Box>
+        <Stack direction="row" spacing={1}>
+          {sqlTools && canDiagnose && servers.map((s) => (
+            <Button key={s.id} size="small" variant="outlined" startIcon={<DiagnosticsIcon />} aria-label={`Diagnóstico de ${s.name}`}
+              onClick={() => setDiagnoseFor(s)}>{`Diagnóstico ${s.name}`}</Button>
+          ))}
+          {sqlTools && canManageDatabases && servers.length > 0 && (
+            <Button size="small" variant="contained" startIcon={<AddIcon />} onClick={() => setCreating(true)}>Novo banco</Button>
+          )}
+        </Stack>
+      </Stack>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>Não foi possível carregar os bancos ({error}).</Alert>}
 
@@ -186,6 +238,16 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
                 <TableCell>
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>{d.name}</Typography>
                   <Typography variant="caption" color="text.secondary">{d.instanceName} · {d.state}</Typography>
+                  {(!!d.optionWarnings?.length || blockingLabel(d)) && (
+                    <Stack direction="row" spacing={0.5} sx={{ mt: 0.5, flexWrap: 'wrap', gap: 0.5 }}>
+                      {d.optionWarnings?.map((w) => <Chip key={w} size="small" color="warning" variant="outlined" label={w} />)}
+                      {blockingLabel(d) && (
+                        <Tooltip title="Sessões esperando por um bloqueio agora e a maior espera">
+                          <Chip size="small" color={(d.longestBlockSeconds ?? 0) >= 120 ? 'error' : 'warning'} label={blockingLabel(d)} />
+                        </Tooltip>
+                      )}
+                    </Stack>
+                  )}
                 </TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>{d.serverName}</TableCell>
                 <TableCell>
@@ -229,6 +291,13 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
                   )}
                 </TableCell>
                 <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                  {sqlTools && canManageDatabases && optionFixes(d).length > 0 && (
+                    <Tooltip title="Corrigir opções">
+                      <IconButton size="small" color="warning" aria-label={`Corrigir opções de ${d.name}`} onClick={() => setFixFor(d)}>
+                        <FixIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  )}
                   <Tooltip title="Histórico de backups">
                     <IconButton size="small" aria-label={`Histórico de ${d.name}`} onClick={() => void openHistory(d)}><HistoryIcon fontSize="small" /></IconButton>
                   </Tooltip>
@@ -275,6 +344,31 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
           </TableBody>
         </Table>
       </TableContainer>
+
+      <Dialog open={fixFor !== null} onClose={() => setFixFor(null)}>
+        <DialogTitle>{fixFor ? `Corrigir opções de ${fixFor.name}?` : ''}</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            O agente desliga AUTO_CLOSE e AUTO_SHRINK e liga PAGE_VERIFY CHECKSUM, só no que estiver diferente. As conexões continuam.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setFixFor(null)}>Cancelar</Button>
+          <Button variant="contained" onClick={() => void confirmFix()}>Corrigir</Button>
+        </DialogActions>
+      </Dialog>
+
+      {diagnoseFor && sqlTools && (
+        <SqlDiagnosticsDialog serverId={diagnoseFor.id} serverName={diagnoseFor.name} api={sqlTools} onClose={() => setDiagnoseFor(null)} />
+      )}
+
+      {creating && sqlTools && (
+        <NewDatabaseDialog servers={servers} create={sqlTools.createDatabase} onClose={() => setCreating(false)}
+          onCreated={(name, serverName) => {
+            setCreating(false);
+            setNotice({ text: `Banco ${name} pedido em ${serverName}. Ele aparece na lista quando o agente terminar.`, severity: 'info' });
+          }} />
+      )}
 
       <Dialog open={pending !== null} onClose={() => setPending(null)}>
         <DialogTitle>{pending ? `${kindLabel[pending.kind]} de ${pending.db.name}?` : ''}</DialogTitle>

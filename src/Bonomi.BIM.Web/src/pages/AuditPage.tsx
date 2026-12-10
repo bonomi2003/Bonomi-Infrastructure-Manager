@@ -13,12 +13,15 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import DownloadIcon from '@mui/icons-material/FileDownloadOutlined';
-import type { AuditEntry, AuditFilter, AuditPage as AuditPageDto } from '../api/types';
+import type { AuditEntry, AuditFilter, AuditPage as AuditPageDto, AuditVerification } from '../api/types';
 import { formatDateTime } from '../lib/databases';
 
 export interface AuditApi {
   listAudit: (filter: AuditFilter) => Promise<AuditPageDto>;
   exportAudit: (filter: AuditFilter) => Promise<Blob>;
+  /** Checkpoint assinado (SDD §26, D37). */
+  verifyAudit?: () => Promise<AuditVerification>;
+  exportCheckpoints?: () => Promise<Blob>;
 }
 
 interface Props {
@@ -48,6 +51,20 @@ export function AuditPage({ api, saveBlob = defaultSaveBlob }: Props) {
   const [next, setNext] = useState<number | null>(null);
   const [chainValid, setChainValid] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [verification, setVerification] = useState<AuditVerification | null>(null);
+  const [verifying, setVerifying] = useState(false);
+
+  const verify = async () => {
+    if (!api.verifyAudit) return;
+    setVerifying(true);
+    try { setVerification(await api.verifyAudit()); } catch (e) { setError(errorText(e)); } finally { setVerifying(false); }
+  };
+
+  const downloadCheckpoints = async () => {
+    if (!api.exportCheckpoints) return;
+    try { saveBlob(`checkpoints-auditoria-${new Date().toISOString().slice(0, 10)}.json`, await api.exportCheckpoints()); }
+    catch (e) { setError(errorText(e)); }
+  };
 
   const load = useCallback(async (filter: AuditFilter, append: boolean, before?: number) => {
     try {
@@ -95,6 +112,30 @@ export function AuditPage({ api, saveBlob = defaultSaveBlob }: Props) {
             label={chainValid ? 'Cadeia íntegra' : 'Cadeia violada'} />
         )}
       </Stack>
+
+      {api.verifyAudit && (
+        <Paper sx={{ p: 2, mb: 2 }}>
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: { md: 'center' } }}>
+            <Box sx={{ flexGrow: 1 }}>
+              <Typography variant="subtitle2">Integridade com checkpoints assinados</Typography>
+              <Typography variant="body2" color="text.secondary">
+                De hora em hora o BIM assina o último registro com uma chave guardada fora do banco. Quem reescrever a auditoria direto no banco não consegue refazer essas assinaturas.
+              </Typography>
+            </Box>
+            <Button variant="outlined" disabled={verifying} onClick={() => void verify()}>Verificar integridade</Button>
+            {api.exportCheckpoints && <Button startIcon={<DownloadIcon />} onClick={() => void downloadCheckpoints()}>Baixar checkpoints</Button>}
+          </Stack>
+          {verification && (
+            <Alert data-testid="verification" sx={{ mt: 2 }} severity={verification.chainValid && verification.checkpointsValid ? 'success' : 'error'}>
+              {verification.chainValid && verification.checkpointsValid
+                ? `${verification.entries} registros e ${verification.checkpoints} checkpoints assinados conferidos.`
+                : verification.problem ?? 'A verificação encontrou um problema.'}
+              {verification.lastCheckpoint && ` Último checkpoint na sequência ${verification.lastCheckpoint.sequence}, ${formatDateTime(verification.lastCheckpoint.createdAt)}.`}
+              {` Chave ${verification.keyId}.`}
+            </Alert>
+          )}
+        </Paper>
+      )}
 
       <Paper sx={{ p: 2, mb: 2 }}>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: { md: 'center' } }}>

@@ -111,6 +111,23 @@ public sealed class SqlServerAgentTests(SqlServerFixture sql)
         Assert.Null(last.Log);
     }
 
+    [Fact]
+    public async Task Last_backups_are_found_even_while_auto_close_has_the_database_closed()
+    {
+        // Express cria bancos com AUTO_CLOSE ligado: fechado, sys.database_recovery_status devolve database_guid NULL
+        // e a consulta perdia o completo (falha intermitente no CI do PR #18).
+        var db = await sql.CreateDatabaseAsync(Unique("Fechado"));
+        await sql.ExecAsync("master", $"ALTER DATABASE [{db}] SET AUTO_CLOSE ON");
+        for (var i = 0; i < 10; i++)
+        {
+            // Logo depois do backup o SQL Server está fechando o banco: é a janela em que o guid some.
+            Assert.True((await Executor().BackupAsync(db, i == 0 ? SqlBackupKind.Full : SqlBackupKind.Log, default)).Succeeded);
+            Microsoft.Data.SqlClient.SqlConnection.ClearAllPools();
+            var last = await Executor().GetLastBackupsAsync(db, default);
+            Assert.True(last.Full is not null, $"tentativa {i + 1}: completo não encontrado");
+        }
+    }
+
     [Fact, Trait("CT", "CT019")]
     public async Task Last_backups_ignore_an_earlier_incarnation_so_a_promoted_replica_takes_its_own_full()
     {

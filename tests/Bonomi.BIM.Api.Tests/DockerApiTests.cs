@@ -126,6 +126,53 @@ public sealed class DockerApiTests : IClassFixture<KestrelBimFactory>, IDisposab
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.SendAsync(Action(api.Id, "restart"))).StatusCode);
     }
 
+    [Fact, Trait("Req", "RF038")]
+    public async Task Logs_details_stacks_and_settings_over_the_api()
+    {
+        var (serverId, _, store) = await _f.EnrollMtlsAgentAsync("DOCKER-14", _dir);
+        using var gateway = new GrpcAgentGatewayClient(_f.GatewayUrl, store);
+        var details = new ContainerReportDetails(2, "always", "fiado", "api", "0.0.0.0:8080->80/tcp", "fiado_default", "volume:dados->/data", 1.5, 512L * 1024 * 1024);
+        await gateway.ReportInventoryAsync([Report(ApiId, "fiado-api-1", "running") with { Details = details }], default);
+        var admin = await _f.RestClientAsync();
+
+        var api = (await admin.GetFromJsonAsync<List<ContainerDto>>($"api/v1/docker/containers?serverId={serverId}"))!.Single();
+        Assert.Equal("fiado", api.ComposeProject);
+        Assert.Equal(1.5, api.CpuLimit);
+        Assert.Equal("0.0.0.0:8080->80/tcp", api.Ports);
+
+        var stacks = await admin.GetFromJsonAsync<List<DockerStackDto>>($"api/v1/docker/stacks?serverId={serverId}");
+        Assert.Equal("fiado", Assert.Single(stacks!).Project);
+
+        var logs = await admin.PostAsJsonAsync($"api/v1/docker/containers/{api.Id}/logs", new ContainerLogsRequest(100, 15));
+        Assert.Equal(HttpStatusCode.Accepted, logs.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync($"api/v1/docker/containers/{api.Id}/logs", new ContainerLogsRequest(5000, null))).StatusCode);
+
+        var settings = await admin.PutAsJsonAsync($"api/v1/docker/containers/{api.Id}/settings", new ContainerSettingsRequest(2, 1024, "unless-stopped"));
+        Assert.Equal(HttpStatusCode.Accepted, settings.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsync($"api/v1/docker/servers/{serverId}/resources", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsync($"api/v1/docker/stacks/{serverId}/fiado/restart", null)).StatusCode);
+
+        var types = (await gateway.PullCommandsAsync(10, default)).Select(c => c.Type).ToList();
+        Assert.Equal(["ContainerLogs", "UpdateContainer", "ListDockerResources", "RestartContainer"], types);
+    }
+
+    [Fact, Trait("Req", "RNF005")]
+    public async Task Logs_need_docker_logs_permission()
+    {
+        var (_, gateway, api) = await AgentWithInventoryAsync("DOCKER-15");
+        using var _ = gateway;
+        var admin = await _f.RestClientAsync();
+        const string password = "Viewer!Senha-Forte1";
+        (await admin.PostAsJsonAsync("api/v1/users", new CreateUserRequest("viewer-logs@bim.test", password, ["Viewer"]))).EnsureSuccessStatusCode();
+        (await admin.PostAsJsonAsync("api/v1/users", new CreateUserRequest("operator-logs@bim.test", password, ["Operator"]))).EnsureSuccessStatusCode();
+        var viewer = await _f.RestClientAsync("viewer-logs@bim.test", password);
+        var op = await _f.RestClientAsync("operator-logs@bim.test", password);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync($"api/v1/docker/containers/{api.Id}/logs", new ContainerLogsRequest())).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await op.PostAsJsonAsync($"api/v1/docker/containers/{api.Id}/logs", new ContainerLogsRequest())).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await op.PutAsJsonAsync($"api/v1/docker/containers/{api.Id}/settings", new ContainerSettingsRequest(1, null, null))).StatusCode);
+    }
+
     [Fact]
     public async Task Anonymous_cannot_list_containers()
     {
