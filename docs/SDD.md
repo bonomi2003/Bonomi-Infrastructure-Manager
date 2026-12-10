@@ -941,3 +941,15 @@ Permissões novas: `apps.manage` (SuperAdmin, InfrastructureAdmin, DevOps), `ale
 | D12 | Incidentes agrupados por recurso raiz | atende RF132 sem correlação complexa; uma queda de servidor não vira dez incidentes |
 | D13 | WhatsApp fora do sprint 7 | exige conta Business e aprovação de modelos de mensagem; o webhook cobre a integração com um provedor escolhido |
 | D14 | Caixa de saída de notificações no banco | envio confiável com novas tentativas, sem perder alerta se a API reiniciar |
+
+### 17.9 Status do sprint 7
+
+| Item | Situação |
+| --- | --- |
+| Testes de domínio e aplicação | 368 verdes (estado do endpoint, disponibilidade, indisponibilidades, regras com escala invertida, incidente agrupado/escalado/encerrado, MTTA/MTTR, avaliador por fonte, manutenção suprime alertas, caixa de saída com novas tentativas) |
+| Testes de infraestrutura e API | 79 verdes: checagem HTTP real contra Kestrel (200, 503, timeout, cabeçalho de autenticação, conexão recusada, certificado não confiável com validade lida), webhook com HMAC e Telegram contra servidor local, segredo cifrado com Data Protection, mapeamento EF no PostgreSQL real, REST com permissões, segredo nunca devolvido, auditoria filtrada/paginada e CSV |
+| Testes do frontend | 128 verdes (telas Aplicações, Incidentes, Alertas e Auditoria) |
+| Ponta a ponta (laboratório) | `deploy/lab/monitoring_e2e.py`: SQL-01 parado, o `/health/ready` do gravador cai e o incidente da aplicação abre em 50 s com webhook `opened` assinado; assumido e anotado; SQL-01 religado, a aplicação volta e o incidente encerra sozinho 15 s depois com webhook `resolved`; manutenção e auditoria conferidas |
+| Correção achada nos testes de API | `EnsureRulesAsync` chamado duas vezes no mesmo escopo tentava inserir as regras padrão de novo: agora grava assim que cria |
+| Observação | disco do host acima de 75 % abre incidente de disco para cada servidor do laboratório (comportamento esperado) |
+| Pendências | WhatsApp (D13), cadastro de ambientes (a tela usa `VITE_ENVIRONMENT_ID`), validação HTTP da aplicação depois de failover (o incidente da aplicação já mostra a queda e a volta), retenção configurável dos resultados (fixa em 7 dias) |
