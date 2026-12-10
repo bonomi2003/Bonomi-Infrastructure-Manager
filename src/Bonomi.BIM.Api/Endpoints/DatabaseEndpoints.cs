@@ -30,6 +30,14 @@ internal static class DatabaseEndpoints
             return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
         }).RequireAuthorization(Permissions.BackupsRun);
 
+        // Política de backup por banco (SDD §19.2) e agenda do teste de restauração (§19.3).
+        g.MapGet("/{id:guid}/backup-policy", async (Guid id, DatabaseService svc, CancellationToken ct)
+            => Results.Ok(await svc.GetBackupPolicyAsync(id, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        g.MapPut("/{id:guid}/backup-policy", async (Guid id, SaveBackupPolicyRequest req, DatabaseService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.SaveBackupPolicyAsync(id, req, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.BackupsRun);
+
         // CT019: teste de restauração em banco isolado (SDD §18.4).
         g.MapGet("/{id:guid}/restore-tests", async (Guid id, int? take, DatabaseService svc, CancellationToken ct)
             => Results.Ok(await svc.ListRestoreTestsAsync(id, take ?? 20, ct)))

@@ -17,10 +17,11 @@ public static class Permissions
     public const string AppsManage = "apps.manage";
     public const string AlertsManage = "alerts.manage";
     public const string IncidentsManage = "incidents.manage";
+    public const string EnvironmentsManage = "environments.manage";
 
     public static readonly IReadOnlyList<string> All =
         [ServersRead, ServersWrite, AgentsRevoke, UsersManage, AuditRead, DockerOperate, BackupsRun, SyncManage, FailoverRequest, FailoverApprove,
-         AppsManage, AlertsManage, IncidentsManage];
+         AppsManage, AlertsManage, IncidentsManage, EnvironmentsManage];
 }
 
 /// <summary>Mapa perfil → permissões (seção 17, SDD §12.2).</summary>
@@ -30,7 +31,7 @@ public static class RolePermissions
     {
         [AccessRole.SuperAdmin] = [.. Permissions.All],
         [AccessRole.InfrastructureAdmin] = [Permissions.ServersRead, Permissions.ServersWrite, Permissions.AgentsRevoke, Permissions.DockerOperate, Permissions.BackupsRun, Permissions.SyncManage, Permissions.FailoverRequest,
-            Permissions.AppsManage, Permissions.AlertsManage, Permissions.IncidentsManage],
+            Permissions.AppsManage, Permissions.AlertsManage, Permissions.IncidentsManage, Permissions.EnvironmentsManage],
         [AccessRole.DatabaseAdmin] = [Permissions.ServersRead, Permissions.BackupsRun, Permissions.SyncManage, Permissions.FailoverRequest, Permissions.IncidentsManage],
         [AccessRole.DevOps] = [Permissions.ServersRead, Permissions.DockerOperate, Permissions.AppsManage, Permissions.IncidentsManage],
         [AccessRole.Operator] = [Permissions.ServersRead, Permissions.IncidentsManage],

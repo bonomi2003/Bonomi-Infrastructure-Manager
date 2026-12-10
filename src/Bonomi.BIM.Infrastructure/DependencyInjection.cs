@@ -33,11 +33,15 @@ public static class DependencyInjection
         services.AddScoped<Bonomi.BIM.Application.Sync.ISyncRepository, SyncRepository>();
         services.AddScoped<Bonomi.BIM.Application.Failover.IFailoverRepository, FailoverRepository>();
         services.AddSingleton<IClock, SystemClock>();
+        services.AddScoped<Bonomi.BIM.Application.Environments.IEnvironmentRepository, EnvironmentRepository>();
+        services.AddScoped(sp => new Bonomi.BIM.Application.Environments.EnvironmentService(
+            sp.GetRequiredService<Bonomi.BIM.Application.Environments.IEnvironmentRepository>(), sp.GetRequiredService<IAuditLog>(),
+            sp.GetRequiredService<IClock>()));
         services.AddScoped(sp => new ServerService(
             sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<IClock>(),
             sp.GetService<Bonomi.BIM.Application.Agents.IAgentCertificateAuthority>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(),
-            sp.GetService<IRealtimeNotifier>()));
+            sp.GetService<IRealtimeNotifier>(), sp.GetRequiredService<Bonomi.BIM.Application.Environments.EnvironmentService>()));
         services.AddScoped(sp => new Bonomi.BIM.Application.Docker.DockerService(
             sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Docker.IDockerRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(), sp.GetRequiredService<IAuditLog>(),
@@ -75,7 +79,8 @@ public static class DependencyInjection
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.INotificationSender, Monitoring.SmtpSender>();
         services.AddScoped(sp => new Bonomi.BIM.Application.Monitoring.ApplicationService(
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.IApplicationRepository>(), sp.GetRequiredService<IAuditLog>(),
-            sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
+            sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Environments.EnvironmentService>()));
         services.AddScoped(sp => new Bonomi.BIM.Application.Monitoring.AlertService(
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.IAlertRepository>(), sp.GetRequiredService<IServerRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Databases.IDatabaseRepository>(),
@@ -84,7 +89,8 @@ public static class DependencyInjection
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.ApplicationService>(),
             sp.GetServices<Bonomi.BIM.Application.Monitoring.INotificationSender>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Monitoring.ISecretProtector>(), sp.GetRequiredService<IAuditLog>(),
-            sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
+            sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>(),
+            sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>()));
         return services;
     }
 }

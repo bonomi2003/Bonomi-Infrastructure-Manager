@@ -34,7 +34,8 @@ public interface IHealthProbe
 }
 
 /// <summary>Aplicações e health checks (MOD-09, SDD §17.1).</summary>
-public sealed class ApplicationService(IApplicationRepository apps, IAuditLog audit, IClock clock, IRealtimeNotifier? notifier = null)
+public sealed class ApplicationService(IApplicationRepository apps, IAuditLog audit, IClock clock, IRealtimeNotifier? notifier = null,
+    Environments.IEnvironmentDirectory? environments = null)
 {
     /// <summary>Resultados usados para o estado atual de cada endpoint.</summary>
     public const int StatusWindow = 10;
@@ -53,6 +54,7 @@ public sealed class ApplicationService(IApplicationRepository apps, IAuditLog au
 
     public async Task<ApplicationDto> CreateAsync(SaveApplicationRequest req, Actor actor, CancellationToken ct)
     {
+        if (environments is not null) await environments.EnsureExistsAsync(req.EnvironmentId, ct);
         var now = clock.UtcNow;
         var app = MonitoredApplication.Create(req.Name, req.EnvironmentId, req.Description, req.SyncGroupId, req.Dependencies ?? [], now);
         app.SetEndpoints(Specs(req), now);
@@ -66,6 +68,7 @@ public sealed class ApplicationService(IApplicationRepository apps, IAuditLog au
     {
         var now = clock.UtcNow;
         var app = await apps.GetAsync(id, ct) ?? throw new NotFoundException("Aplicação não encontrada.");
+        if (environments is not null && req.EnvironmentId != app.EnvironmentId) await environments.EnsureExistsAsync(req.EnvironmentId, ct);
         app.Update(req.Name, req.EnvironmentId, req.Description, req.SyncGroupId, req.Dependencies ?? [], now);
         app.SetEndpoints(Specs(req), now);
         await Audit(actor, "application.update", app, $"endpoints={app.Endpoints.Count}", now, ct);

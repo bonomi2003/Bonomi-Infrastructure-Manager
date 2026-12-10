@@ -26,6 +26,8 @@ service AgentGateway {
   rpc GetSyncAssignments (SyncAssignmentsRequest) returns (SyncAssignmentsResponse);
   // Estado das réplicas e histórico recente de um secundário (SDD §15.4). Idempotente.
   rpc ReportSyncStatus (SyncStatusMessage) returns (SyncStatusAck);
+  // Política de backup de cada banco deste agente (SDD §19.2). O agente guarda a última resposta em disco.
+  rpc GetBackupPolicies (BackupPoliciesRequest) returns (BackupPoliciesResponse);
 }
 
 message MetricsMessage {
@@ -205,3 +207,25 @@ message SyncStatusMessage {
 }
 
 message SyncStatusAck {}
+
+message BackupPoliciesRequest {}
+
+message BackupPolicyMessage {
+  string instance_name = 1;
+  string database_name = 2;
+  string full_at_utc = 3;
+  bool full_enabled = 4;
+  int32 log_interval_seconds = 5;
+  int32 differential_interval_hours = 6;
+  int32 monthly_day = 7;
+  string monthly_at_utc = 8;
+  int32 full_retention_days = 9;
+  int32 differential_retention_days = 10;
+  int32 log_retention_days = 11;
+  int32 monthly_retention_months = 12;
+  bool retention_enabled = 13;
+}
+
+message BackupPoliciesResponse {
+  repeated BackupPolicyMessage policies = 1;
+}

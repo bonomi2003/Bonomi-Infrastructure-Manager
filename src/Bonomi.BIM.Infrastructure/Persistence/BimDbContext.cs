@@ -20,6 +20,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     : IdentityDbContext<BimUser, IdentityRole<Guid>, Guid>(options)
 {
     public DbSet<Server> Servers => Set<Server>();
+    public DbSet<Bonomi.BIM.Domain.Environments.Project> Projects => Set<Bonomi.BIM.Domain.Environments.Project>();
+    public DbSet<Bonomi.BIM.Domain.Environments.ProjectEnvironment> Environments => Set<Bonomi.BIM.Domain.Environments.ProjectEnvironment>();
     public DbSet<ServerMetricSample> ServerMetrics => Set<ServerMetricSample>();
     public DbSet<ServerMetricHourly> ServerMetricsHourly => Set<ServerMetricHourly>();
     public DbSet<AuditEntry> AuditLogs => Set<AuditEntry>();
@@ -27,6 +29,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<AgentCommand> AgentCommands => Set<AgentCommand>();
     public DbSet<SqlDatabase> SqlDatabases => Set<SqlDatabase>();
     public DbSet<BackupRecord> BackupFiles => Set<BackupRecord>();
+    public DbSet<BackupPolicySettings> BackupPolicies => Set<BackupPolicySettings>();
     public DbSet<ReplicationGroup> ReplicationGroups => Set<ReplicationGroup>();
     public DbSet<ReplicaState> ReplicaStates => Set<ReplicaState>();
     public DbSet<ReplicationOperation> ReplicationOperations => Set<ReplicationOperation>();
@@ -121,6 +124,39 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.HasIndex(x => x.CollectedAt);
         });
 
+        // Projetos e ambientes (SDD §19.1). O ambiente padrão mantém o id que o painel já usava.
+        var seededAt = new DateTimeOffset(2026, 12, 10, 0, 0, 0, TimeSpan.Zero);
+        b.Entity<Bonomi.BIM.Domain.Environments.Project>(e =>
+        {
+            e.ToTable("projects");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Company).HasMaxLength(120);
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.HasIndex(x => x.Name).IsUnique();
+            e.HasData(new
+            {
+                Id = Bonomi.BIM.Domain.Environments.DefaultEnvironment.ProjectId, Name = Bonomi.BIM.Domain.Environments.DefaultEnvironment.ProjectName,
+                Company = "Bonomi Sistemas", Description = (string?)null, CreatedAt = seededAt
+            });
+        });
+        b.Entity<Bonomi.BIM.Domain.Environments.ProjectEnvironment>(e =>
+        {
+            e.ToTable("environments");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Description).HasMaxLength(500);
+            e.HasIndex(x => new { x.ProjectId, x.Name }).IsUnique();
+            e.HasOne<Bonomi.BIM.Domain.Environments.Project>().WithMany().HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            e.HasData(new
+            {
+                Id = Bonomi.BIM.Domain.Environments.DefaultEnvironment.EnvironmentId, ProjectId = Bonomi.BIM.Domain.Environments.DefaultEnvironment.ProjectId,
+                Name = Bonomi.BIM.Domain.Environments.DefaultEnvironment.EnvironmentName, Kind = Bonomi.BIM.Domain.Environments.EnvironmentKind.Production,
+                Description = (string?)null, CreatedAt = seededAt
+            });
+        });
+
         b.Entity<ServerMetricHourly>(e =>
         {
             e.ToTable("server_metrics_hourly");
@@ -171,6 +207,18 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.RecoveryModel).HasConversion<string>().HasMaxLength(20);
             e.Ignore(x => x.ExpressLimit);
             e.HasIndex(x => new { x.ServerId, x.InstanceName, x.Name }).IsUnique();
+        });
+
+        b.Entity<BackupPolicySettings>(e =>
+        {
+            e.ToTable("backup_policies");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.InstanceName).HasMaxLength(128).IsRequired();
+            e.Property(x => x.DatabaseName).HasMaxLength(SqlDatabase.MaxNameLength).IsRequired();
+            e.Property(x => x.RestoreTestDay).HasConversion<string>().HasMaxLength(10);
+            e.Property(x => x.UpdatedBy).HasMaxLength(200);
+            e.Ignore(x => x.Values);
+            e.HasIndex(x => new { x.ServerId, x.InstanceName, x.DatabaseName }).IsUnique();
         });
 
         b.Entity<BackupRecord>(e =>

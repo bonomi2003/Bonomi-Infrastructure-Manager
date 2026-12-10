@@ -51,7 +51,7 @@ public sealed class KestrelBimFactory : BimApiFactory
     {
         var admin = await RestClientAsync();
         var reg = await (await admin.PostAsJsonAsync("api/v1/servers",
-            new CreateServerRequest(name, null, "10.8.0.21", null, Guid.NewGuid(), null, null, null))).Content.ReadFromJsonAsync<RegisterServerResponse>();
+            new CreateServerRequest(name, null, "10.8.0.21", null, Bonomi.BIM.Domain.Environments.DefaultEnvironment.EnvironmentId, null, null, null))).Content.ReadFromJsonAsync<RegisterServerResponse>();
 
         var store = new AgentCertificateStore(Path.Combine(dir, name));
         var csr = store.CreatePendingCsr(name);

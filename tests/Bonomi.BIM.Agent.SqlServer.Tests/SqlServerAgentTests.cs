@@ -128,4 +128,55 @@ public sealed class SqlServerAgentTests(SqlServerFixture sql)
         Assert.Null(last.Full);
         Assert.Equal([SqlBackupKind.Full], BackupScheduler.Due(new BackupPolicy(new TimeOnly(2, 0), 30), "FULL", last, DateTimeOffset.UtcNow));
     }
+
+    [Fact, Trait("Req", "RF065")]
+    public async Task Differential_and_monthly_copy_only_backups_are_recorded_apart_from_the_chain()
+    {
+        var db = await sql.CreateDatabaseAsync(Unique("Dif"));
+        var exec = Executor();
+        var full = await exec.BackupAsync(db, SqlBackupKind.Full, default);
+        Assert.True(full.Succeeded, full.Error);
+        await sql.ExecAsync(db, "CREATE TABLE t (id int); INSERT t VALUES (1);");
+        await Task.Delay(1100); // o msdb guarda segundos
+
+        var diff = await exec.BackupAsync(db, SqlBackupKind.Differential, default);
+        var monthly = await exec.BackupAsync(db, SqlBackupKind.Monthly, default);
+
+        Assert.True(diff.Succeeded, diff.Error);
+        Assert.Equal("Differential", diff.BackupType);
+        Assert.Contains("_DIFF_", diff.FileName);
+        Assert.True(monthly.Succeeded, monthly.Error);
+        Assert.Equal("Monthly", monthly.BackupType);
+        Assert.Contains("_MONTHLY_", monthly.FileName);
+        var last = await exec.GetLastBackupsAsync(db, default);
+        Assert.NotNull(last.Differential);
+        Assert.NotNull(last.Monthly);
+        Assert.Equal(full.FinishedAt, last.Full); // o COPY_ONLY não conta como completo da cadeia
+        var shippable = await exec.ListShippableAsync(db, default);
+        Assert.DoesNotContain(shippable, b => b.Manifest.FileName == monthly.FileName || b.Manifest.FileName == diff.FileName);
+    }
+
+    [Fact, Trait("Req", "RF072")]
+    public async Task Retention_deletes_only_what_the_planner_allows()
+    {
+        var db = await sql.CreateDatabaseAsync(Unique("Ret"));
+        var exec = Executor();
+        var oldFull = await exec.BackupAsync(db, SqlBackupKind.Full, default);
+        var oldLog = await exec.BackupAsync(db, SqlBackupKind.Log, default);
+        await Task.Delay(1100); // o msdb guarda segundos
+        var newFull = await exec.BackupAsync(db, SqlBackupKind.Full, default);
+        var newLog = await exec.BackupAsync(db, SqlBackupKind.Log, default);
+
+        var files = await exec.ListLocalBackupsAsync(db, default);
+        Assert.Equal(4, files.Count);
+        // "agora" daqui a 2 dias, retenção de logs de 1 dia e de completos de 1 dia: âncora = completo novo
+        var policy = new BackupPolicy(new TimeOnly(2, 0), 30) { LogRetentionDays = 1, FullRetentionDays = 1 };
+        var deleted = await exec.ApplyRetentionAsync(db, policy, DateTimeOffset.UtcNow.AddDays(2), default);
+
+        Assert.Equal(new[] { oldFull.FileName, oldLog.FileName }.Order(), deleted.Select(Path.GetFileName).Order());
+        Assert.False(File.Exists(exec.LocalPathOf(oldFull)));
+        Assert.False(File.Exists(exec.LocalPathOf(oldLog)));
+        Assert.True(File.Exists(exec.LocalPathOf(newFull)));
+        Assert.True(File.Exists(exec.LocalPathOf(newLog)));
+    }
 }

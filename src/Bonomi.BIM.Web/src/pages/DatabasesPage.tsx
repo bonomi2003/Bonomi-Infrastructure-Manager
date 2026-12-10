@@ -24,7 +24,9 @@ import BackupIcon from '@mui/icons-material/BackupOutlined';
 import ReceiptIcon from '@mui/icons-material/ReceiptLongOutlined';
 import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import RestoreIcon from '@mui/icons-material/SettingsBackupRestoreOutlined';
-import type { Backup, Database, Operation, OperationAccepted, RestoreTest } from '../api/types';
+import PolicyIcon from '@mui/icons-material/EventRepeatOutlined';
+import { BackupPolicyDialog } from '../components/BackupPolicyDialog';
+import type { Backup, BackupPolicy, Database, Operation, OperationAccepted, RestoreTest, SaveBackupPolicy } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatBytes } from '../lib/docker';
 import { chainLabel, chainTone, formatDateTime, formatDuration } from '../lib/databases';
@@ -40,7 +42,12 @@ interface Props {
   /** CT019: teste de restauração em banco isolado. */
   loadRestoreTests?: (databaseId: string) => Promise<RestoreTest[]>;
   requestRestoreTest?: (databaseId: string, idempotencyKey: string) => Promise<OperationAccepted>;
+  /** Política de backup por banco (SDD §19.2). */
+  loadBackupPolicy?: (databaseId: string) => Promise<BackupPolicy>;
+  saveBackupPolicy?: (databaseId: string, body: SaveBackupPolicy) => Promise<BackupPolicy>;
 }
+
+const backupTypeLabel: Record<string, string> = { Full: 'Completo', TransactionLog: 'Log', Differential: 'Diferencial', Monthly: 'Mensal' };
 
 const restoreStatus: Record<string, { label: string; color: 'success' | 'error' | 'info' | 'warning' }> = {
   Succeeded: { label: 'Aprovado', color: 'success' }, Failed: { label: 'Falhou', color: 'error' }, Expired: { label: 'Expirado', color: 'warning' },
@@ -50,7 +57,9 @@ const restoreStatus: Record<string, { label: string; color: 'success' | 'error' 
 const kindLabel: Record<BackupKind, string> = { Full: 'Backup completo', Log: 'Backup de log' };
 const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
-export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRunBackups, realtime, loadRestoreTests, requestRestoreTest }: Props) {
+export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRunBackups, realtime, loadRestoreTests, requestRestoreTest,
+  loadBackupPolicy, saveBackupPolicy }: Props) {
+  const [policyFor, setPolicyFor] = useState<Database | null>(null);
   const [restoreTests, setRestoreTests] = useState<{ db: Database; items: RestoreTest[] | null } | null>(null);
   const [databases, setDatabases] = useState<Database[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -104,7 +113,7 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
       realtime.subscribe('backupRecorded', (payload) => {
         const b = payload as Backup;
         if (b.status !== 'Verified')
-          setNotice({ text: `Backup ${b.backupType} de ${b.databaseName} falhou: ${b.error ?? b.status}`, severity: 'error' });
+          setNotice({ text: `Backup ${(backupTypeLabel[b.backupType] ?? b.backupType).toLowerCase()} de ${b.databaseName} falhou: ${b.error ?? b.status}`, severity: 'error' });
         setHistory((h) => (h && h.db.id === b.databaseId ? { ...h, items: [b, ...(h.items ?? []).filter((x) => x.id !== b.id)] } : h));
       }),
       realtime.subscribe('operationChanged', (payload) => {
@@ -207,6 +216,13 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
                       </IconButton>
                     </Tooltip>
                   )}
+                  {loadBackupPolicy && saveBackupPolicy && (
+                    <Tooltip title="Política de backup">
+                      <IconButton size="small" aria-label={`Política de backup de ${d.name}`} onClick={() => setPolicyFor(d)}>
+                        <PolicyIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  )}
                   {canRunBackups && (
                     <>
                       <Tooltip title={kindLabel.Full}>
@@ -265,7 +281,7 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
                 {history.items.map((b) => (
                   <TableRow key={b.id}>
                     <TableCell>{formatDateTime(b.finishedAt)}</TableCell>
-                    <TableCell>{b.backupType === 'Full' ? 'Completo' : 'Log'}</TableCell>
+                    <TableCell>{backupTypeLabel[b.backupType] ?? b.backupType}</TableCell>
                     <TableCell>
                       <Chip size="small" variant="outlined" label={b.status === 'Verified' ? 'Verificado' : b.status === 'Failed' ? 'Falhou' : 'Falha na cópia'}
                         color={b.status === 'Verified' ? 'success' : 'error'} />
@@ -339,6 +355,12 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
           <Button onClick={() => setRestoreTests(null)}>Fechar</Button>
         </DialogActions>
       </Dialog>
+
+      {policyFor && loadBackupPolicy && saveBackupPolicy && (
+        <BackupPolicyDialog database={policyFor} load={loadBackupPolicy} save={saveBackupPolicy} canEdit={canRunBackups}
+          onClose={() => setPolicyFor(null)}
+          onSaved={() => setNotice({ text: `Política de ${policyFor.name} salva. O agente aplica em até 1 minuto.`, severity: 'success' })} />
+      )}
 
       <Snackbar open={notice !== null} autoHideDuration={6000} onClose={() => setNotice(null)}>
         {notice ? <Alert severity={notice.severity} onClose={() => setNotice(null)} sx={{ width: '100%' }}>{notice.text}</Alert> : undefined}

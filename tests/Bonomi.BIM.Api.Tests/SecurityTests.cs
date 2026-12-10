@@ -59,6 +59,17 @@ public sealed class SecurityTests(BimApiFactory f) : IClassFixture<BimApiFactory
         Assert.Contains("default-src 'none'", r.Headers.GetValues("Content-Security-Policy").Single());
     }
 
+    [Fact, Trait("Req", "RNF003")]
+    public async Task Hsts_is_sent_only_when_enabled()
+    {
+        var off = await f.CreateClient().GetAsync("/api/v1/users/me");
+        Assert.False(off.Headers.Contains("Strict-Transport-Security"));
+
+        using var withHsts = f.WithWebHostBuilder(b => b.UseSetting("Security:Hsts", "true"));
+        var on = await withHsts.CreateClient().GetAsync("/api/v1/users/me");
+        Assert.Equal("max-age=31536000", on.Headers.GetValues("Strict-Transport-Security").Single());
+    }
+
     [Fact]
     public async Task OpenApi_document_requires_login()
     {

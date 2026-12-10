@@ -114,6 +114,18 @@ public static class GrpcMapping
         ParseGuid(m.GroupId) ?? Guid.Empty, m.GroupName, m.Role, m.Databases.ToList(), m.Destinations.ToList(), m.IsPaused, m.SynchronizationIntervalSeconds,
         m.Generation, Empty(m.PrimaryEndpoint));
 
+    public static BackupPolicyMessage ToMessage(this Databases.AgentBackupPolicy p) => new()
+    {
+        InstanceName = p.InstanceName, DatabaseName = p.DatabaseName, FullAtUtc = p.FullAtUtc, FullEnabled = p.FullEnabled,
+        LogIntervalSeconds = p.LogIntervalSeconds, DifferentialIntervalHours = p.DifferentialIntervalHours, MonthlyDay = p.MonthlyDay,
+        MonthlyAtUtc = p.MonthlyAtUtc, FullRetentionDays = p.FullRetentionDays, DifferentialRetentionDays = p.DifferentialRetentionDays,
+        LogRetentionDays = p.LogRetentionDays, MonthlyRetentionMonths = p.MonthlyRetentionMonths, RetentionEnabled = p.RetentionEnabled
+    };
+
+    public static Databases.AgentBackupPolicy ToPolicy(this BackupPolicyMessage m) => new(
+        m.InstanceName, m.DatabaseName, m.FullAtUtc, m.FullEnabled, m.LogIntervalSeconds, m.DifferentialIntervalHours, m.MonthlyDay, m.MonthlyAtUtc,
+        m.FullRetentionDays, m.DifferentialRetentionDays, m.LogRetentionDays, m.MonthlyRetentionMonths, m.RetentionEnabled);
+
     public static SyncStatusMessage ToMessage(this Sync.SyncStatusReport r)
     {
         var m = new SyncStatusMessage { GroupId = r.GroupId.ToString() };

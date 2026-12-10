@@ -84,6 +84,16 @@ public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IAgentGateway,
         => (await _client.GetSyncAssignmentsAsync(new SyncAssignmentsRequest(), deadline: DateTime.UtcNow.AddSeconds(15), cancellationToken: ct))
             .Assignments.Select(a => a.ToAssignment()).ToList();
 
+    public async Task<IReadOnlyList<Bonomi.BIM.Contracts.Databases.AgentBackupPolicy>?> GetBackupPoliciesAsync(CancellationToken ct)
+    {
+        try
+        {
+            return (await _client.GetBackupPoliciesAsync(new BackupPoliciesRequest(), deadline: DateTime.UtcNow.AddSeconds(15), cancellationToken: ct))
+                .Policies.Select(p => p.ToPolicy()).ToList();
+        }
+        catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.Unimplemented) { return null; } // BIM antigo
+    }
+
     public async Task ReportSyncStatusAsync(Bonomi.BIM.Contracts.Sync.SyncStatusReport report, CancellationToken ct)
         => await _client.ReportSyncStatusAsync(report.ToMessage(), deadline: DateTime.UtcNow.AddSeconds(30), cancellationToken: ct);
 

@@ -11,7 +11,8 @@ namespace Bonomi.BIM.Application.Servers;
 /// <summary>Casos de uso de servidores e agentes (MOD-02, MOD-03, US001, US002).</summary>
 public sealed class ServerService(
     IServerRepository repository, IAuditLog audit, IClock clock, IAgentCertificateAuthority? certificateAuthority = null,
-    IAgentCommandRepository? commands = null, IRealtimeNotifier? notifier = null)
+    IAgentCommandRepository? commands = null, IRealtimeNotifier? notifier = null,
+    Environments.IEnvironmentDirectory? environments = null)
 {
     private readonly IRealtimeNotifier _notifier = notifier ?? NullRealtimeNotifier.Instance;
 
@@ -20,6 +21,7 @@ public sealed class ServerService(
 
     public async Task<RegisterServerResponse> RegisterAsync(CreateServerRequest r, Actor actor, CancellationToken ct)
     {
+        if (environments is not null && r.EnvironmentId != Guid.Empty) await environments.EnsureExistsAsync(r.EnvironmentId, ct);
         var now = clock.UtcNow;
         var (server, token) = Server.Register(new ServerRegistration(
             r.Name, r.Hostname ?? "", r.PrivateIp, r.PublicIp, r.EnvironmentId, r.Provider, r.Datacenter, r.Purpose), now);

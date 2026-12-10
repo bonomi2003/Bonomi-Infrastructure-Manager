@@ -1081,3 +1081,92 @@ Achados da suíte (corrigidos com teste):
 Observação: o "RPO observado" da operação de failover (0 s nos dois ciclos) compara só os backups que o BIM conhecia.
 As gravações feitas depois do último backup de log do primário perdido não aparecem nele; a perda real medida pela
 suíte (25 a 35 s) é a que vale para a meta. A tela de validação já mostra a perda potencial antes da decisão.
+
+---
+
+## 19. Sprint 9 — Fechamento do MVP
+
+Os sprints 1 a 8 cobriram o plano. Ficaram lacunas do escopo do MVP (seção 24) e da política do Fiado Digital que a
+homologação vai cobrar. Este sprint fecha essas lacunas antes da Fase 2.
+
+### 19.1 Projetos e ambientes (EP03, RF009, RF015, RNF013, item 1 do MVP)
+
+| Entidade | Campos | Regras |
+| --- | --- | --- |
+| `Project` (`projects`) | nome, empresa, descrição | nome único |
+| `Environment` (`environments`) | projeto, nome, tipo (`Production`, `Staging`, `Development`), descrição | nome único dentro do projeto |
+
+- O ambiente que o painel usava fixo (`VITE_ENVIRONMENT_ID`) vira o registro semeado **Fiado Digital / Produção**,
+  com o mesmo id, então servidores e aplicações já cadastrados continuam válidos (migração de dados).
+- Cadastrar servidor ou aplicação com um ambiente que não existe devolve 400.
+- Ambiente com servidores ou aplicações não pode ser excluído (409).
+- API: `GET/POST /projects`, `GET/POST/PUT/DELETE /environments` (permissão nova `environments.manage`, só SuperAdmin e
+  InfrastructureAdmin; leitura com `servers.read`). Auditado.
+- Painel: seletor de ambiente na barra superior (lembrado no navegador); o dashboard e Aplicações filtram pelo ambiente
+  escolhido (RF009); tela Configurações → Projetos e ambientes. Incidentes, Bancos e Sincronização continuam mostrando
+  tudo (os grupos de sincronização ainda não têm ambiente; fica para a Fase 2 junto com o multiempresa).
+- Ambientes antigos: a migração cria um ambiente "Importado …" no projeto padrão para cada id já usado por servidores
+  ou aplicações, para nenhum cadastro ficar órfão.
+
+### 19.2 Política de backup por banco (RF063, RF065, RF067, RF072)
+
+A política sai do arquivo do agente e passa a ser do BIM, por banco, com padrão do Fiado Digital (seção 6.6):
+
+| Tipo | Agenda padrão | Retenção padrão |
+| --- | --- | --- |
+| Completo | diário às 02:00 UTC | 30 dias |
+| Diferencial | a cada 6 h | 7 dias |
+| Log | a cada 30 s | 7 dias |
+| Mensal | dia 1 às 03:00 UTC, `COPY_ONLY` (não mexe na cadeia) | 12 meses |
+
+- `BackupPolicy` (`backup_policies`): banco, horários e intervalos, retenções, liga/desliga por tipo. Sem registro, vale o padrão.
+- O agente recebe a política junto com as atribuições do SQL Server (canal mTLS) e guarda a última recebida: com o BIM
+  fora do ar, continua com ela. As opções locais (`FullBackupAtUtc`, `LogIntervalSeconds`) passam a ser só o padrão
+  enquanto nenhuma política chegou.
+- `BackupScheduler.Due` (função pura) ganha diferencial e mensal. O diferencial só é feito se existe completo da
+  encarnação atual (§18.9).
+- **Retenção que preserva a cadeia (RF072):** o agente apaga um arquivo só se ele passou da retenção **e** não é
+  necessário para nenhum ponto de recuperação ainda coberto: o completo mais antigo dentro da retenção de logs, os
+  diferenciais e logs depois dele ficam. A decisão é uma função pura (`RetentionPlanner`), testada antes da limpeza real.
+- Tela Bancos: aba Política (editar com `backups.run`), auditada.
+
+### 19.3 Teste de restauração periódico (RF077)
+
+- Na política: dia da semana e horário do teste (padrão: domingo 04:00 UTC).
+- O `MonitoringWorker` pede o `RestoreTest` (§18.4) quando vence, uma vez por semana por banco.
+- Regra de alerta nova `restore.test.failed` (crítico na primeira falha) e incidente pelo fluxo do sprint 7.
+- Histórico de testes guardado 90 dias (retenção de operações já cobre os comandos; o resultado fica no comando).
+
+### 19.4 Pendências do pentest
+
+- R4: `Security:Hsts` (padrão desligado; ligar quando o TLS termina no proxy) envia `Strict-Transport-Security`.
+- R3: compose de produção publica a 8443 só no endereço de `BIM_AGENT_BIND` (padrão `127.0.0.1`), documentado na homologação.
+
+### 19.5 Fora deste sprint
+
+S3 (RF071), recuperação para ponto no tempo pela tela (RF074), logs/volumes/redes Docker (RF038, RF041), WhatsApp
+(D13), criptografia de backups externos (R1) e checkpoint assinado da auditoria (R2).
+
+### 19.6 Testes (TDD)
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | ambiente único por projeto; `BackupScheduler` com diferencial/mensal/encarnação; `RetentionPlanner` (cadeia preservada, completo mensal fora da cadeia, nada apagado sem completo mais novo) |
+| Aplicação | servidor com ambiente inexistente recusado; exclusão bloqueada; política padrão; teste de restauração vencido gera comando uma vez |
+| API | rotas novas no teste de autorização; migração semeia o ambiente com o id antigo |
+| Agente SQL | diferencial e `COPY_ONLY` reais; limpeza apaga só o permitido |
+| Web | seletor de ambiente filtra listas; edição da política |
+
+### 19.7 Resultado e decisões de implementação
+
+- **Política no agente:** `BackupPolicySource` pede a política a cada minuto (`GetBackupPolicies`, mTLS) e grava a
+  última em `backup-policies.json` no diretório de estado. Um BIM antigo (sem a rpc) responde `Unimplemented` e o agente
+  segue com a política local. Os bancos sem política gravada recebem o padrão da seção 6.6.
+- **Limpeza (RF072):** liga por banco (`RetentionEnabled`, padrão desligado porque apagar é irreversível), roda de hora
+  em hora depois dos backups e passa pelo mesmo semáforo dos backups. Apaga com `xp_delete_file` e, se o SQL não puder,
+  pelo agente. Os registros dos backups apagados continuam no histórico do BIM (a limpeza dos registros fica para o
+  módulo de armazenamento externo).
+- **Teste semanal:** o `MonitoringWorker` confere a agenda a cada minuto; um teste por banco e por horário (chave de
+  idempotência com o horário). Réplicas `RESTORING` e bancos sem completo verificado ficam de fora.
+- **Alerta `restore.test.failed`:** alerta = crítico = 1 falha seguida; volta ao normal no próximo teste aprovado.
+- **R3/R4:** `BIM_AGENT_BIND` e `BIM_HSTS` no `.env`; validação no roteiro de homologação.

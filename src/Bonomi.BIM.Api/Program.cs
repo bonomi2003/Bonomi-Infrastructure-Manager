@@ -80,6 +80,7 @@ v1.MapAuthEndpoints();
 v1.MapUserEndpoints();
 v1.MapAuditEndpoints();
 v1.MapServerEndpoints();
+v1.MapEnvironmentEndpoints();
 v1.MapAgentEndpoints();
 v1.MapDashboardEndpoints();
 v1.MapDockerEndpoints();

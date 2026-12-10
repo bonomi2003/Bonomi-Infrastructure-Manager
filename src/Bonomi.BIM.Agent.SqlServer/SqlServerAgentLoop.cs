@@ -12,6 +12,9 @@ public interface IBackupExecutor
     Task<BackupReport> BackupAsync(string database, SqlBackupKind kind, CancellationToken ct, Guid? commandId = null);
     Task<LastBackups> GetLastBackupsAsync(string database, CancellationToken ct);
     string LocalPathOf(BackupReport report);
+    /// <summary>Apaga os arquivos vencidos que a cadeia não precisa (RF072). Devolve os apagados.</summary>
+    Task<IReadOnlyList<string>> ApplyRetentionAsync(string database, BackupPolicy policy, DateTimeOffset now, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<string>>([]);
 }
 
 /// <summary>Canal com o BIM central para o SQL Server (gRPC mTLS).</summary>
@@ -19,6 +22,9 @@ public interface ISqlGateway
 {
     Task ReportDatabasesAsync(IReadOnlyList<DatabaseReport> databases, CancellationToken ct);
     Task ReportBackupAsync(BackupReport backup, CancellationToken ct);
+    /// <summary>Política de backup por banco (SDD §19.2). Nulo: o BIM não envia política e vale a local.</summary>
+    Task<IReadOnlyList<Bonomi.BIM.Contracts.Databases.AgentBackupPolicy>?> GetBackupPoliciesAsync(CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Contracts.Databases.AgentBackupPolicy>?>(null);
 }
 
 /// <summary>
@@ -58,6 +64,14 @@ public sealed class SqlBackupCoordinator(IBackupExecutor executor, BackupTransfe
 
     public bool IsBlocked(string database) => _blockedUntil.TryGetValue(database, out var until) && clock() < until;
 
+    /// <summary>Limpeza de retenção, serializada com os backups para não apagar um arquivo em uso.</summary>
+    public async Task<IReadOnlyList<string>> ApplyRetentionAsync(string database, BackupPolicy policy, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try { return await executor.ApplyRetentionAsync(database, policy, clock(), ct); }
+        finally { _gate.Release(); }
+    }
+
     public async Task<BackupReport> RunAsync(ISqlGateway gateway, string database, SqlBackupKind kind, Guid? commandId, CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
@@ -67,7 +81,13 @@ public sealed class SqlBackupCoordinator(IBackupExecutor executor, BackupTransfe
             if (report.Succeeded)
             {
                 var last = _last.TryGetValue(database, out var l) ? l : new LastBackups(null, null);
-                _last[database] = kind == SqlBackupKind.Full ? last with { Full = report.FinishedAt } : last with { Log = report.FinishedAt };
+                _last[database] = kind switch
+                {
+                    SqlBackupKind.Full => last with { Full = report.FinishedAt },
+                    SqlBackupKind.Differential => last with { Differential = report.FinishedAt },
+                    SqlBackupKind.Monthly => last with { Monthly = report.FinishedAt },
+                    _ => last with { Log = report.FinishedAt },
+                };
                 _blockedUntil.Remove(database);
                 if (transfer is not null)
                 {
@@ -92,8 +112,12 @@ public sealed class SqlBackupCoordinator(IBackupExecutor executor, BackupTransfe
 /// <summary>Monitoramento periódico e backups agendados (SDD §14.2–14.3). Roda fora do ciclo de heartbeat.</summary>
 public sealed class SqlServerAgentLoop(
     IDatabaseMonitor monitor, SqlBackupCoordinator coordinator, BackupPolicy policy, bool automaticBackups,
-    IReadOnlyCollection<string> onlyDatabases, Func<DateTimeOffset> clock, TimeSpan monitorInterval, Sync.FencedDatabases? fenced = null)
+    IReadOnlyCollection<string> onlyDatabases, Func<DateTimeOffset> clock, TimeSpan monitorInterval, Sync.FencedDatabases? fenced = null,
+    BackupPolicySource? policies = null, Action<string, Exception>? onRetentionError = null)
 {
+    public static readonly TimeSpan RetentionInterval = TimeSpan.FromHours(1);
+    private readonly BackupPolicySource _policies = policies ?? new BackupPolicySource(policy, null, clock, TimeSpan.MaxValue);
+    private readonly Dictionary<string, DateTimeOffset> _lastRetention = new(StringComparer.OrdinalIgnoreCase);
     private DateTimeOffset? _lastMonitor;
     private IReadOnlyList<DatabaseReport> _databases = [];
     private bool _inventoryUnsent;
@@ -120,13 +144,21 @@ public sealed class SqlServerAgentLoop(
         await coordinator.FlushAsync(gateway, ct);
 
         if (!automaticBackups) return;
+        if (policies is not null) await policies.RefreshAsync(gateway, ct);
         foreach (var db in _databases.Where(d => d.State == "ONLINE" && fenced?.Contains(d.Name) != true
                      && (onlyDatabases.Count == 0 || onlyDatabases.Contains(d.Name, StringComparer.OrdinalIgnoreCase))))
         {
             if (coordinator.IsBlocked(db.Name)) continue;
+            var dbPolicy = _policies.For(db.Name);
             var last = await coordinator.GetLastAsync(db.Name, ct);
-            foreach (var kind in BackupScheduler.Due(policy, db.RecoveryModel, last, clock()))
+            foreach (var kind in BackupScheduler.Due(dbPolicy, db.RecoveryModel, last, clock()))
                 await coordinator.RunAsync(gateway, db.Name, kind, null, ct);
+
+            if (!dbPolicy.RetentionEnabled
+                || (_lastRetention.TryGetValue(db.Name, out var lastRun) && clock() - lastRun < RetentionInterval)) continue;
+            _lastRetention[db.Name] = clock();
+            try { await coordinator.ApplyRetentionAsync(db.Name, dbPolicy, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { onRetentionError?.Invoke(db.Name, ex); }
         }
     }
 }

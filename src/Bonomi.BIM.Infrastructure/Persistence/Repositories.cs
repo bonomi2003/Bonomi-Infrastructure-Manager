@@ -113,6 +113,11 @@ internal sealed class DatabaseRepository(BimDbContext db) : IDatabaseRepository
 
     public Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct)
         => db.BackupFiles.AnyAsync(b => b.DatabaseId == databaseId && b.BackupSetUuid == backupSetUuid, ct);
+
+    public async Task<IReadOnlyList<BackupPolicySettings>> ListPoliciesAsync(Guid? serverId, CancellationToken ct)
+        => await (serverId is null ? db.BackupPolicies : db.BackupPolicies.Where(p => p.ServerId == serverId)).ToListAsync(ct);
+
+    public async Task AddPolicyAsync(BackupPolicySettings policy, CancellationToken ct) => await db.BackupPolicies.AddAsync(policy, ct);
 }
 
 internal sealed class SyncRepository(BimDbContext db) : ISyncRepository
@@ -293,4 +298,25 @@ internal sealed class RetentionRepository(BimDbContext db) : Bonomi.BIM.Applicat
         await db.SaveChangesAsync(ct);
         return items.Count;
     }
+}
+
+internal sealed class EnvironmentRepository(BimDbContext db) : Bonomi.BIM.Application.Environments.IEnvironmentRepository
+{
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Environments.Project>> ListProjectsAsync(CancellationToken ct) => await db.Projects.ToListAsync(ct);
+    public Task<Bonomi.BIM.Domain.Environments.Project?> GetProjectAsync(Guid id, CancellationToken ct) => db.Projects.FirstOrDefaultAsync(p => p.Id == id, ct);
+    public async Task AddProjectAsync(Bonomi.BIM.Domain.Environments.Project project, CancellationToken ct) => await db.Projects.AddAsync(project, ct);
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Environments.ProjectEnvironment>> ListEnvironmentsAsync(CancellationToken ct) => await db.Environments.ToListAsync(ct);
+    public Task<Bonomi.BIM.Domain.Environments.ProjectEnvironment?> GetEnvironmentAsync(Guid id, CancellationToken ct) => db.Environments.FirstOrDefaultAsync(e => e.Id == id, ct);
+    public async Task AddEnvironmentAsync(Bonomi.BIM.Domain.Environments.ProjectEnvironment environment, CancellationToken ct) => await db.Environments.AddAsync(environment, ct);
+    public Task RemoveEnvironmentAsync(Bonomi.BIM.Domain.Environments.ProjectEnvironment environment, CancellationToken ct) { db.Environments.Remove(environment); return Task.CompletedTask; }
+
+    public async Task<IReadOnlyDictionary<Guid, (int Servers, int Applications)>> CountUsageAsync(CancellationToken ct)
+    {
+        var servers = await db.Servers.GroupBy(s => s.EnvironmentId).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
+        var apps = await db.Applications.GroupBy(a => a.EnvironmentId).Select(g => new { g.Key, Count = g.Count() }).ToListAsync(ct);
+        return servers.Select(x => x.Key).Union(apps.Select(x => x.Key)).ToDictionary(k => k,
+            k => (servers.FirstOrDefault(x => x.Key == k)?.Count ?? 0, apps.FirstOrDefault(x => x.Key == k)?.Count ?? 0));
+    }
+
+    public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
 }
