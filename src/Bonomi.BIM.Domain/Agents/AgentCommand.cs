@@ -19,7 +19,9 @@ public enum AgentCommandType
     RebuildReplica,
     RestartServer,
     DeleteDockerVolume,
-    UpdateAgent
+    UpdateAgent,
+    /// <summary>Confere que os bancos promovidos estão ONLINE e READ_WRITE (SDD §16.4).</summary>
+    ValidatePrimary
 }
 
 public static class AgentCommandTypeExtensions

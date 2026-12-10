@@ -8,7 +8,8 @@ public interface IClock
 }
 
 /// <summary>Quem executa a operação e de onde (auditoria, seção 17).</summary>
-public sealed record Actor(string Name, string Origin);
+/// <summary>Quem age. UserId e Roles vêm do token (aprovação com quatro olhos, SDD §16.5).</summary>
+public sealed record Actor(string Name, string Origin, Guid? UserId = null, IReadOnlyCollection<string>? Roles = null);
 
 public sealed record AuditRecord(string Actor, string Origin, string Action, string Target, string Result, string? Details, DateTimeOffset At);
 
@@ -36,6 +37,8 @@ public sealed class UnauthorizedAgentException() : Exception("Agente não autori
 /// <summary>Conflito com o estado atual do recurso (HTTP 409).</summary>
 public sealed class ConflictException(string message) : Exception(message);
 
+public sealed class ForbiddenException(string message) : Exception(message);
+
 /// <summary>Eventos em tempo real para o dashboard (RF010, SDD §13.5). Falhas de entrega não afetam o caso de uso.</summary>
 public interface IRealtimeNotifier
 {
@@ -45,6 +48,7 @@ public interface IRealtimeNotifier
     Task DatabasesChangedAsync(Guid serverId, CancellationToken ct);
     Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct);
     Task SyncChangedAsync(Guid groupId, CancellationToken ct);
+    Task FailoverChangedAsync(Guid failoverId, CancellationToken ct);
 }
 
 public sealed class NullRealtimeNotifier : IRealtimeNotifier
@@ -56,4 +60,5 @@ public sealed class NullRealtimeNotifier : IRealtimeNotifier
     public Task DatabasesChangedAsync(Guid serverId, CancellationToken ct) => Task.CompletedTask;
     public Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct) => Task.CompletedTask;
     public Task SyncChangedAsync(Guid groupId, CancellationToken ct) => Task.CompletedTask;
+    public Task FailoverChangedAsync(Guid failoverId, CancellationToken ct) => Task.CompletedTask;
 }

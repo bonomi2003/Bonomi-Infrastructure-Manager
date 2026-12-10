@@ -27,7 +27,8 @@ public sealed record FailoverRequest(
     FencingProof? Fencing,
     FailoverApproval? Approval,
     bool Automatic,
-    DateTimeOffset Now);
+    DateTimeOffset Now,
+    bool Planned = false);
 
 public sealed record FailoverValidationResult(
     bool IsAllowed,
@@ -55,13 +56,18 @@ public static class FailoverValidator
         if (!r.ReplicaChainIntact)
             reasons.Add(FailoverBlockReason.ReplicaChainBroken);
 
-        if (!r.Quorum.Reached || r.Quorum.SubjectMemberId != g.PrimaryMemberId)
-            reasons.Add(FailoverBlockReason.QuorumNotReached);
+        // Troca planejada (RF111): o primário está no ar e ele mesmo se isola com tail-log NORECOVERY numa etapa
+        // posterior; quórum de indisponibilidade e fencing declarado não se aplicam.
+        if (!r.Planned)
+        {
+            if (!r.Quorum.Reached || r.Quorum.SubjectMemberId != g.PrimaryMemberId)
+                reasons.Add(FailoverBlockReason.QuorumNotReached);
 
-        if (r.Fencing is not { Confirmed: true } f || f.MemberId != g.PrimaryMemberId || f.Generation != g.Generation)
-            reasons.Add(FailoverBlockReason.FencingNotConfirmed);
-        if (r.Fencing is not null && !FencingProof.IsAccepted(r.Fencing.Method))
-            reasons.Add(FailoverBlockReason.FencingMethodNotAccepted);
+            if (r.Fencing is not { Confirmed: true } f || f.MemberId != g.PrimaryMemberId || f.Generation != g.Generation)
+                reasons.Add(FailoverBlockReason.FencingNotConfirmed);
+            if (r.Fencing is not null && !FencingProof.IsAccepted(r.Fencing.Method))
+                reasons.Add(FailoverBlockReason.FencingMethodNotAccepted);
+        }
 
         if (r.Automatic)
         {

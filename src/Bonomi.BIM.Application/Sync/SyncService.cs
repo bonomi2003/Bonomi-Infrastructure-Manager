@@ -7,6 +7,7 @@ using Bonomi.BIM.Contracts.Sync;
 using Bonomi.BIM.Domain;
 using Bonomi.BIM.Domain.Agents;
 using Bonomi.BIM.Domain.Databases;
+using Bonomi.BIM.Domain.Failover;
 using Bonomi.BIM.Domain.Replication;
 
 namespace Bonomi.BIM.Application.Sync;
@@ -21,6 +22,8 @@ public interface ISyncRepository
     Task<bool> OperationExistsAsync(Guid memberId, string idempotencyKey, CancellationToken ct);
     Task AddOperationAsync(ReplicationOperation operation, CancellationToken ct);
     Task<IReadOnlyList<ReplicationOperation>> ListOperationsAsync(Guid groupId, int take, CancellationToken ct);
+    Task<IReadOnlyList<QuorumVoteRecord>> ListVotesAsync(Guid groupId, CancellationToken ct);
+    Task AddVoteAsync(QuorumVoteRecord vote, CancellationToken ct);
 }
 
 /// <summary>Grupos de sincronização (MOD-07, SDD §15). O BIM configura e observa; o caminho de dados é entre agentes.</summary>
@@ -135,13 +138,24 @@ public sealed class SyncService(
         var result = new List<SyncAssignment>();
         foreach (var g in await sync.ListGroupsAsync(ct))
         {
-            if (g.MemberFor(server.Id) is not { } member) continue;
-            if (member.Role == MemberRole.Primary)
-                result.Add(new SyncAssignment(g.Id, g.Name, "Primary", g.Databases.ToList(),
+            var primaryEndpoint = g.WriteEndpoint;
+            if (g.MemberFor(server.Id) is not { } member)
+            {
+                if (g.WitnessServerIds.Contains(server.Id))
+                    result.Add(new SyncAssignment(g.Id, g.Name, "Witness", [], [], g.IsPaused, g.SynchronizationIntervalSeconds, g.Generation, primaryEndpoint));
+                continue;
+            }
+            var assignment = member.Role switch
+            {
+                MemberRole.Primary => new SyncAssignment(g.Id, g.Name, "Primary", g.Databases.ToList(),
                     g.Members.Where(m => m.Role == MemberRole.Secondary && m.ShippingPath is not null).Select(m => m.ShippingPath!).ToList(),
-                    g.IsPaused, g.SynchronizationIntervalSeconds));
-            else if (member.Role == MemberRole.Secondary)
-                result.Add(new SyncAssignment(g.Id, g.Name, "Secondary", g.Databases.ToList(), [], g.IsPaused, g.SynchronizationIntervalSeconds));
+                    g.IsPaused, g.SynchronizationIntervalSeconds, g.Generation, primaryEndpoint),
+                MemberRole.Secondary => new SyncAssignment(g.Id, g.Name, "Secondary", g.Databases.ToList(), [], g.IsPaused,
+                    g.SynchronizationIntervalSeconds, g.Generation, primaryEndpoint),
+                // Antigo primário isolado (CT013): o agente põe os bancos em READ_ONLY e não envia nada.
+                _ => new SyncAssignment(g.Id, g.Name, "Fenced", g.Databases.ToList(), [], g.IsPaused, g.SynchronizationIntervalSeconds, g.Generation, null)
+            };
+            result.Add(assignment);
         }
         return result;
     }
@@ -152,8 +166,21 @@ public sealed class SyncService(
         var server = await servers.AuthenticateCertificateAsync(agentId, thumbprint, now, ct);
         var g = await sync.GetGroupAsync(report.GroupId, ct) ?? throw new NotFoundException("Grupo não encontrado.");
         var member = g.MemberFor(server.Id);
+        var isWitness = member is null && g.WitnessServerIds.Contains(server.Id);
+        if (member is not { Role: MemberRole.Secondary or MemberRole.Primary } && !isWitness)
+            throw new ConflictException("Este servidor não tem papel ativo no grupo.");
+
+        // Votos de quórum (SDD §16.2): o primário diz se alcança o próprio SQL; secundários e testemunhas sondam o primário.
+        if (member?.Role == MemberRole.Primary && report.SqlReachable is { } reachable)
+            await RecordVoteAsync(g, server.Id, !reachable, reachable ? 0 : 1, now, ct);
+        if (member?.Role != MemberRole.Primary && report.Probe is { } probe)
+            await RecordVoteAsync(g, server.Id, probe.PrimaryUnavailable, probe.ConsecutiveFailures, now, ct);
+
         if (member is not { Role: MemberRole.Secondary })
-            throw new ConflictException("Só um secundário do grupo reporta o estado das réplicas.");
+        {
+            await servers.SaveChangesAsync(ct);
+            return;
+        }
 
         bool InGroup(string db) => g.Databases.Contains(db, StringComparer.OrdinalIgnoreCase);
         string Canonical(string db) => g.Databases.First(d => string.Equals(d, db, StringComparison.OrdinalIgnoreCase));
@@ -191,6 +218,13 @@ public sealed class SyncService(
         await _notifier.SyncChangedAsync(g.Id, ct);
     }
 
+    private async Task RecordVoteAsync(ReplicationGroup g, Guid voterId, bool unavailable, int failures, DateTimeOffset now, CancellationToken ct)
+    {
+        var votes = await sync.ListVotesAsync(g.Id, ct);
+        if (votes.FirstOrDefault(v => v.VoterId == voterId) is { } existing) existing.Update(g.PrimaryMemberId, unavailable, failures, now);
+        else await sync.AddVoteAsync(QuorumVoteRecord.Create(g.Id, voterId, g.PrimaryMemberId, unavailable, failures, now), ct);
+    }
+
     // ---- Projeções ----
 
     private static IEnumerable<(ReplicationMember Member, string Database, ReplicaState? State)> Replicas(ReplicationGroup g, IReadOnlyList<ReplicaState> states)
@@ -220,7 +254,16 @@ public sealed class SyncService(
         return new SyncGroupDto(g.Id, g.Name, primary.ServerId, names.GetValueOrDefault(primary.ServerId, ""), g.Databases.ToList(),
             ReplicaHealth.Worst(replicas.Select(r => Enum.Parse<SynchronizationState>(r.State))).ToString(), g.IsPaused,
             g.SynchronizationIntervalSeconds, g.WarningLagSeconds, g.CriticalLagSeconds,
-            replicas.Max(r => r.LagSeconds), g.LastSuccessfulRestoreAt, replicas, g.CreatedAt);
+            replicas.Max(r => r.LagSeconds), g.LastSuccessfulRestoreAt, replicas, g.CreatedAt, g.Generation, g.WriteEndpoint,
+            g.Members.Select(m => new SyncMemberDto(m.Id, m.ServerId, names.GetValueOrDefault(m.ServerId, ""), m.Role.ToString(), m.SqlEndpoint, m.ShippingPath)).ToList(),
+            await WitnessesAsync(g, ct));
+    }
+
+    private async Task<IReadOnlyList<SyncWitnessDto>> WitnessesAsync(ReplicationGroup g, CancellationToken ct)
+    {
+        var list = new List<SyncWitnessDto>();
+        foreach (var id in g.WitnessServerIds) list.Add(new SyncWitnessDto(id, (await servers.GetAsync(id, ct))?.Name ?? ""));
+        return list;
     }
 
     private static Version? MaxVersion(IEnumerable<SqlDatabase> dbs)

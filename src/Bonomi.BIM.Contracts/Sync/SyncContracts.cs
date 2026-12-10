@@ -15,7 +15,13 @@ public sealed record ReplicaDto(
 public sealed record SyncGroupDto(
     Guid Id, string Name, Guid PrimaryServerId, string PrimaryServerName, IReadOnlyList<string> Databases, string State, bool IsPaused,
     int SynchronizationIntervalSeconds, int WarningLagSeconds, int CriticalLagSeconds, int? MaxLagSeconds, DateTimeOffset? LastSuccessfulRestoreAt,
-    IReadOnlyList<ReplicaDto> Replicas, DateTimeOffset CreatedAt);
+    IReadOnlyList<ReplicaDto> Replicas, DateTimeOffset CreatedAt, long Generation = 1, string? WriteEndpoint = null,
+    IReadOnlyList<SyncMemberDto>? Members = null, IReadOnlyList<SyncWitnessDto>? Witnesses = null);
+
+/// <summary>Membro do grupo com papel atual (Primary, Secondary, Fenced) e endpoint SQL (SDD §16).</summary>
+public sealed record SyncMemberDto(Guid MemberId, Guid ServerId, string ServerName, string Role, string? SqlEndpoint, string? ShippingPath);
+
+public sealed record SyncWitnessDto(Guid ServerId, string ServerName);
 
 public sealed record SyncOperationDto(
     Guid Id, Guid MemberId, string ServerName, string DatabaseName, string Type, string FileName, string? FirstLsn, string? LastLsn,
@@ -26,7 +32,7 @@ public sealed record SyncOperationDto(
 /// <summary>O que o agente deve fazer em um grupo (SDD §15.4). Primário: envia para Destinations. Secundário: restaura.</summary>
 public sealed record SyncAssignment(
     Guid GroupId, string GroupName, string Role, IReadOnlyList<string> Databases, IReadOnlyList<string> Destinations, bool IsPaused,
-    int SynchronizationIntervalSeconds);
+    int SynchronizationIntervalSeconds, long Generation = 1, string? PrimaryEndpoint = null);
 
 public sealed record ReplicaStatusReport(
     string DatabaseName, string SqlState, decimal? RestoredLsn, DateTimeOffset? LastRestoredBackupFinishedAt, int PendingFiles,
@@ -36,4 +42,8 @@ public sealed record SyncOperationReport(
     string DatabaseName, string Type, string FileName, Guid? BackupSetUuid, decimal? FirstLsn, decimal? LastLsn, bool Succeeded,
     string? Message, DateTimeOffset OccurredAt);
 
-public sealed record SyncStatusReport(Guid GroupId, IReadOnlyList<ReplicaStatusReport> Replicas, IReadOnlyList<SyncOperationReport> Operations);
+/// <summary>Sonda do primário feita por secundário ou testemunha (RF100: só "indisponível" após falhas seguidas).</summary>
+public sealed record PrimaryProbeReport(bool PrimaryUnavailable, int ConsecutiveFailures, DateTimeOffset ObservedAt);
+
+public sealed record SyncStatusReport(Guid GroupId, IReadOnlyList<ReplicaStatusReport> Replicas, IReadOnlyList<SyncOperationReport> Operations,
+    bool? SqlReachable = null, PrimaryProbeReport? Probe = null);

@@ -104,4 +104,19 @@ public class FailoverValidatorTests
         var reasons = FailoverValidator.Validate(req).Reasons;
         Assert.True(reasons.Count >= 3);
     }
+
+    [Fact, Trait("Req", "RF111")]
+    public void Planned_switchover_needs_no_quorum_nor_declared_fencing()
+    {
+        var r = FailoverValidator.Validate(_d.ValidRequest() with { Quorum = _d.Quorum(), Fencing = null, Planned = true });
+        Assert.True(r.IsAllowed, string.Join(",", r.Reasons));
+    }
+
+    [Fact, Trait("Req", "RF103")]
+    public void Planned_switchover_still_needs_approval_and_healthy_replica()
+    {
+        var r = FailoverValidator.Validate(_d.ValidRequest() with { Quorum = _d.Quorum(), Fencing = null, Planned = true, Approval = null, ReplicaChainIntact = false });
+        Assert.Contains(FailoverBlockReason.ApprovalMissing, r.Reasons);
+        Assert.Contains(FailoverBlockReason.ReplicaChainBroken, r.Reasons);
+    }
 }

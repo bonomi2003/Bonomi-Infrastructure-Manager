@@ -52,6 +52,20 @@ public class RolePermissionsTests
     public void Sync_groups_are_managed_by_database_and_infrastructure_admins(AccessRole role, bool allowed)
         => Assert.Equal(allowed, RolePermissions.For([role.ToString()]).Contains(Permissions.SyncManage));
 
+    [Theory, Trait("Req", "RF103")]
+    [InlineData(AccessRole.SuperAdmin, true, true)]
+    [InlineData(AccessRole.InfrastructureAdmin, true, false)]
+    [InlineData(AccessRole.DatabaseAdmin, true, false)]
+    [InlineData(AccessRole.Approver, false, true)]
+    [InlineData(AccessRole.DevOps, false, false)]
+    [InlineData(AccessRole.Operator, false, false)]
+    public void Failover_is_requested_by_admins_and_approved_by_approvers(AccessRole role, bool request, bool approve)
+    {
+        var p = RolePermissions.For([role.ToString()]);
+        Assert.Equal(request, p.Contains(Permissions.FailoverRequest));
+        Assert.Equal(approve, p.Contains(Permissions.FailoverApprove));
+    }
+
     [Fact]
     public void Only_super_admin_manages_users()
     {

@@ -79,6 +79,7 @@ internal sealed class RecordingNotifier : Bonomi.BIM.Application.Abstractions.IR
     public Task DatabasesChangedAsync(Guid serverId, CancellationToken ct) { Events.Add($"databases:{serverId}"); return Task.CompletedTask; }
     public Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct) { Events.Add($"backup:{backup.Status}"); return Task.CompletedTask; }
     public Task SyncChangedAsync(Guid groupId, CancellationToken ct) { Events.Add($"sync:{groupId}"); return Task.CompletedTask; }
+    public Task FailoverChangedAsync(Guid id, CancellationToken ct) { Events.Add($"failover:{id}"); return Task.CompletedTask; }
     public Task OperationChangedAsync(Bonomi.BIM.Contracts.Docker.OperationDto operation, CancellationToken ct)
     {
         Events.Add($"operation:{operation.Status}");
@@ -108,6 +109,10 @@ internal sealed class InMemorySyncRepository : Bonomi.BIM.Application.Sync.ISync
 {
     public List<Bonomi.BIM.Domain.Replication.ReplicationGroup> Groups { get; } = new();
     public List<Bonomi.BIM.Domain.Replication.ReplicaState> States { get; } = new();
+    public List<Bonomi.BIM.Domain.Failover.QuorumVoteRecord> Votes { get; } = new();
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Failover.QuorumVoteRecord>> ListVotesAsync(Guid groupId, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Failover.QuorumVoteRecord>>(Votes.Where(v => v.GroupId == groupId).ToList());
+    public Task AddVoteAsync(Bonomi.BIM.Domain.Failover.QuorumVoteRecord vote, CancellationToken ct) { Votes.Add(vote); return Task.CompletedTask; }
     public List<Bonomi.BIM.Domain.Replication.ReplicationOperation> Operations { get; } = new();
 
     public Task AddGroupAsync(Bonomi.BIM.Domain.Replication.ReplicationGroup group, CancellationToken ct) { Groups.Add(group); return Task.CompletedTask; }
@@ -123,4 +128,16 @@ internal sealed class InMemorySyncRepository : Bonomi.BIM.Application.Sync.ISync
     public Task<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationOperation>> ListOperationsAsync(Guid groupId, int take, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationOperation>>(
             Operations.Where(o => o.GroupId == groupId).OrderByDescending(o => o.OccurredAt).Take(take).ToList());
+}
+
+internal sealed class InMemoryFailoverRepository : Bonomi.BIM.Application.Failover.IFailoverRepository
+{
+    public List<Bonomi.BIM.Domain.Failover.FailoverExecution> Operations { get; } = new();
+    public Task AddAsync(Bonomi.BIM.Domain.Failover.FailoverExecution operation, CancellationToken ct) { Operations.Add(operation); return Task.CompletedTask; }
+    public Task<Bonomi.BIM.Domain.Failover.FailoverExecution?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult(Operations.FirstOrDefault(o => o.Id == id));
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverExecution>> ListAsync(Guid? groupId, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverExecution>>(Operations.Where(o => groupId is null || o.ReplicationGroupId == groupId).OrderByDescending(o => o.RequestedAt).Take(take).ToList());
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverExecution>> ListByStatusAsync(Bonomi.BIM.Domain.Failover.FailoverExecutionStatus status, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverExecution>>(Operations.Where(o => o.Status == status).ToList());
+    public Task<bool> HasActiveAsync(Guid groupId, CancellationToken ct) => Task.FromResult(Operations.Any(o => o.ReplicationGroupId == groupId && o.IsActive));
 }

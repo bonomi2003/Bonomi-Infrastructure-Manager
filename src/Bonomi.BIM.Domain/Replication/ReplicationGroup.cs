@@ -19,7 +19,9 @@ public sealed class ReplicationMember
     public Guid ServerId { get; private set; }
     public MemberRole Role { get; internal set; }
     /// <summary>Pasta de entrada do secundário, como o primário a enxerga (SDD §15.2).</summary>
-    public string? ShippingPath { get; private set; }
+    public string? ShippingPath { get; internal set; }
+    /// <summary>host:porta do SQL Server como os outros agentes o enxergam (sonda de quórum e roteamento, SDD §16.2).</summary>
+    public string? SqlEndpoint { get; internal set; }
 }
 
 public sealed record ReplicationGroupDefinition(
@@ -37,6 +39,9 @@ public sealed record ReplicationGroupDefinition(
 public sealed class ReplicationGroup
 {
     public static readonly TimeSpan DefaultLeaseDuration = TimeSpan.FromSeconds(60);
+    /// <summary>Identificador do voto do próprio BIM no quórum (SDD §16.2).</summary>
+    public static readonly Guid BimVoterId = new("00000000-0000-0000-0000-0000000b1b01");
+    public const int MaxWitnesses = 5;
 
     public const int MaxDatabases = 50;
     public const int MaxPathLength = 400;
@@ -63,6 +68,8 @@ public sealed class ReplicationGroup
     /// <summary>Bancos sincronizados pelo grupo (RF081).</summary>
     public List<string> Databases { get; private set; } = [];
     public bool IsPaused { get; private set; }
+    /// <summary>Servidores testemunha (D9): votam no quórum, não guardam dados.</summary>
+    public List<Guid> WitnessServerIds { get; private set; } = [];
     public LagThresholds Lag => new(WarningLagSeconds, CriticalLagSeconds);
 
     public static ReplicationGroup Create(ReplicationGroupDefinition d, DateTimeOffset now)
@@ -131,6 +138,51 @@ public sealed class ReplicationGroup
         UpdatedAt = now;
     }
 
+    /// <summary>Votantes do quórum: o BIM, cada secundário e cada testemunha (RF107).</summary>
+    public IReadOnlyCollection<Guid> VoterIds
+        => [BimVoterId, .. _members.Where(m => m.Role == MemberRole.Secondary).Select(m => m.ServerId), .. WitnessServerIds];
+
+    /// <summary>Endpoint de escrita publicado para as aplicações (RF108, D8).</summary>
+    public string? WriteEndpoint => _members.FirstOrDefault(m => m.Id == PrimaryMemberId)?.SqlEndpoint;
+
+    public void ConfigureFailover(IReadOnlyDictionary<Guid, string> sqlEndpoints, IReadOnlyCollection<Guid> witnessServerIds, DateTimeOffset now)
+    {
+        foreach (var (serverId, endpoint) in sqlEndpoints)
+        {
+            if (MemberFor(serverId) is null) throw new DomainException("Endpoint informado para um servidor fora do grupo.");
+            if (!IsValidEndpoint(endpoint)) throw new DomainException($"Endpoint SQL inválido: '{endpoint}'. Use host:porta.");
+        }
+        var witnesses = witnessServerIds.Distinct().ToList();
+        if (witnesses.Count > MaxWitnesses) throw new DomainException($"No máximo {MaxWitnesses} testemunhas.");
+        if (witnesses.Any(w => MemberFor(w) is not null)) throw new DomainException("Uma testemunha não pode ser membro do grupo.");
+
+        foreach (var (serverId, endpoint) in sqlEndpoints) MemberFor(serverId)!.SqlEndpoint = endpoint.Trim();
+        WitnessServerIds = witnesses;
+        UpdatedAt = now;
+    }
+
+    public static bool IsValidEndpoint(string? endpoint)
+    {
+        if (string.IsNullOrWhiteSpace(endpoint) || endpoint.Length > 255) return false;
+        var i = endpoint.LastIndexOf(':');
+        if (i <= 0) return false;
+        var host = endpoint[..i];
+        return int.TryParse(endpoint[(i + 1)..], out var port) && port is > 0 and <= 65535
+            && host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_');
+    }
+
+    /// <summary>Reconstrução (RF110): o membro isolado volta como secundário, recebendo do primário atual.</summary>
+    public void Rebuild(Guid memberId, string shippingPath, DateTimeOffset now)
+    {
+        var m = _members.SingleOrDefault(x => x.Id == memberId) ?? throw new DomainException("Membro não encontrado.");
+        if (m.Role == MemberRole.Secondary && m.ShippingPath == shippingPath.Trim()) return; // idempotente
+        if (m.Role != MemberRole.Fenced) throw new DomainException("Só um membro isolado (Fenced) é reconstruído.");
+        if (string.IsNullOrWhiteSpace(shippingPath) || shippingPath.Trim().Length > MaxPathLength) throw new DomainException("Pasta de entrega inválida.");
+        m.Role = MemberRole.Secondary;
+        m.ShippingPath = shippingPath.Trim();
+        UpdatedAt = now;
+    }
+
     public bool IsSecondary(Guid memberId) => _members.Any(m => m.Id == memberId && m.Role == MemberRole.Secondary);
 
     public void UpdateStatus(SynchronizationState state, DateTimeOffset now)
@@ -151,7 +203,8 @@ public sealed class ReplicationGroup
     /// Promove a réplica. Idempotente para a mesma geração base (CT024): repetir a chamada após a promoção
     /// devolve a autorização vigente sem nova promoção.
     /// </summary>
-    public AuthorityLease Promote(Guid targetMemberId, FailoverValidationResult validation, long expectedGeneration, DateTimeOffset now)
+    public AuthorityLease Promote(Guid targetMemberId, FailoverValidationResult validation, long expectedGeneration, DateTimeOffset now,
+        string? formerPrimaryShippingPath = null)
     {
         if (Generation == expectedGeneration + 1 && PrimaryMemberId == targetMemberId)
             return IssueLease(now);
@@ -165,7 +218,10 @@ public sealed class ReplicationGroup
         if (!IsSecondary(targetMemberId))
             throw new DomainException("O alvo não é um secundário do grupo.");
 
-        _members.Single(m => m.Id == PrimaryMemberId).Role = MemberRole.Fenced;
+        // Troca planejada: o antigo primário já está RESTORING (tail-log) e segue como secundário. Senão fica isolado (CT013).
+        var former = _members.Single(m => m.Id == PrimaryMemberId);
+        if (string.IsNullOrWhiteSpace(formerPrimaryShippingPath)) former.Role = MemberRole.Fenced;
+        else { former.Role = MemberRole.Secondary; former.ShippingPath = formerPrimaryShippingPath.Trim(); }
         _members.Single(m => m.Id == targetMemberId).Role = MemberRole.Primary;
         PrimaryMemberId = targetMemberId;
         Generation++;
