@@ -36,7 +36,8 @@ public sealed class RetentionPersistenceTests : IAsyncLifetime
     [Fact, Trait("Req", "RNF016")]
     public async Task Consolidates_and_deletes_by_age_keeping_audit()
     {
-        var now = DateTimeOffset.UtcNow;
+        // Meio da hora: as amostras "X" e "X + 1 min" ficam na mesma hora (rodar às hh:59 separava em duas e falhava).
+        var now = MetricRollup.HourOf(DateTimeOffset.UtcNow).AddMinutes(30);
         var server = Guid.NewGuid();
         await using (var scope = _sp.CreateAsyncScope())
         {
