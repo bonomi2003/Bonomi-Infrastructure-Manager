@@ -27,6 +27,12 @@ describe('agentInstall', () => {
     );
   });
 
+  it('adds -SqlServer for a Windows server with SQL Server (SDD §30, D59)', () => {
+    const { windows } = installCommands({ ...input, sqlServer: true });
+    expect(windows.endsWith("-Token 'abc''def' -SqlServer")).toBe(true);
+    expect(installCommands(input).windows).not.toContain('-SqlServer');
+  });
+
   it('builds the Linux command piping the installer to sudo sh', () => {
     const { linux } = installCommands(input);
     expect(linux).toBe(

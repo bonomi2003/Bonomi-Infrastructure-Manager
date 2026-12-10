@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockingLabel, newDatabaseNameError, optionFixes } from './databases';
+import { blockingLabel, newDatabaseNameError, optionFixes, isManaged } from './databases';
 import { chainLabel, chainTone, formatDuration } from './databases';
 
 describe('formatação de bancos', () => {
@@ -33,5 +33,15 @@ describe('opções, bloqueio e banco novo (SDD §25)', () => {
     expect(newDatabaseNameError('a b')).toMatch(/letras/);
     expect(newDatabaseNameError('x]; DROP')).toMatch(/letras/);
     expect(newDatabaseNameError('TempDB')).toBe('Nome de banco de sistema.');
+  });
+});
+
+describe('bancos gerenciados pelo BIM (SDD §30, D55)', () => {
+  const base = { state: 'ONLINE', automaticEnabled: false, backupChain: { lastFullAt: null } };
+  it('só aparecem por padrão os protegidos, os que já têm backup do BIM e as réplicas', () => {
+    expect(isManaged(base)).toBe(false);
+    expect(isManaged({ ...base, automaticEnabled: true })).toBe(true);
+    expect(isManaged({ ...base, backupChain: { lastFullAt: '2026-12-10T20:00:00Z' } })).toBe(true);
+    expect(isManaged({ ...base, state: 'RESTORING' })).toBe(true);
   });
 });

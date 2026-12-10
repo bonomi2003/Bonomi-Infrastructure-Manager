@@ -44,6 +44,7 @@ public sealed class BackupPolicySource(BackupPolicy fallback, string? stateFile,
             LogRetentionDays = p.LogRetentionDays,
             MonthlyRetentionMonths = p.MonthlyRetentionMonths,
             RetentionEnabled = p.RetentionEnabled,
+            AutomaticEnabled = p.AutomaticEnabled,
         };
 
     private static TimeOnly Time(string value) => TimeOnly.ParseExact(value, "HH:mm", CultureInfo.InvariantCulture);

@@ -261,6 +261,8 @@ message BackupPolicyMessage {
   int32 log_retention_days = 11;
   int32 monthly_retention_months = 12;
   bool retention_enabled = 13;
+  // Backup automático ligado no painel (SDD §30, D55).
+  bool automatic_enabled = 14;
 }
 
 message BackupPoliciesResponse {

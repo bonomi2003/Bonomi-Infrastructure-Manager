@@ -55,7 +55,11 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
             var serverDir = $"{serverBackupDirectory.TrimEnd('/', '\\')}{_serverSeparator}{folder}";
             var serverPath = $"{serverDir}{_serverSeparator}{fileName}";
 
-            await ExecAsync(conn, "EXEC master.sys.xp_create_subdir @d", ("@d", serverDir), ct);
+            await BackupFolder.EnsureAsync(async c =>
+            {
+                try { await ExecAsync(conn, "EXEC master.sys.xp_create_subdir @d", ("@d", serverDir), c); }
+                catch (SqlException e) when (BackupFolder.IsPermissionDenied(e.Number, e.Message)) { throw new BackupFolderDeniedException(e.Message); }
+            }, Path.Combine(_local, folder), ct);
             var quoted = "[" + canonical.Replace("]", "]]") + "]";
             var backupSql = kind switch
             {
@@ -152,12 +156,16 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
                 SET @i += 1;
                 WAITFOR DELAY '00:00:00.200';
             END
-            SELECT type, is_copy_only, MAX(DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), backup_finish_date))
-            FROM msdb.dbo.backupset
-            WHERE database_name = @n AND type IN ('D', 'I', 'L') AND database_guid = @g
-            GROUP BY type, is_copy_only
+            SELECT bs.type, bs.is_copy_only, MAX(DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), bs.backup_finish_date))
+            FROM msdb.dbo.backupset bs
+            WHERE bs.database_name = @n AND bs.type IN ('D', 'I', 'L') AND bs.database_guid = @g
+              AND EXISTS (SELECT 1 FROM msdb.dbo.backupmediafamily mf
+                          WHERE mf.media_set_id = bs.media_set_id AND mf.physical_device_name LIKE @dir ESCAPE '|')
+            GROUP BY bs.type, bs.is_copy_only
             """, conn) { CommandTimeout = 60 };
         cmd.Parameters.AddWithValue("@n", database);
+        // Só backups da pasta do agente (SDD §30, D56): completo do Acronis ou de um plano de manutenção não é base da cadeia.
+        cmd.Parameters.AddWithValue("@dir", OwnFolderPattern(database));
         DateTimeOffset? full = null, log = null, diff = null, monthly = null;
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
@@ -206,6 +214,12 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
             result.Add(new BackupFileInfo(serverPath, kind, Utc(r.GetDateTime(3))));
         }
         return result.DistinctBy(f => f.Path).ToList();
+    }
+
+    private string OwnFolderPattern(string database)
+    {
+        var prefix = $"{serverBackupDirectory.TrimEnd('/', '\\')}{_serverSeparator}{SafeName(database)}{_serverSeparator}";
+        return prefix.Replace("|", "||").Replace("%", "|%").Replace("_", "|_").Replace("[", "|[") + "%";
     }
 
     /// <summary>

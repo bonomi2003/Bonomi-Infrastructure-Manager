@@ -18,6 +18,8 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import Tab from '@mui/material/Tab';
 import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
@@ -180,6 +182,7 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
     }
   };
 
+  const [withSql, setWithSql] = useState(false);
   const envName = (id: string) => environmentLabel(environments.find((e) => e.id === id));
   const commands = registered
     ? installCommands({
@@ -187,6 +190,7 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
         grpcUrl: registered.agentGatewayUrl,
         serverId: registered.server.id,
         token: registered.enrollmentToken,
+        sqlServer: withSql,
       })
     : null;
   const shownCommand = commands ? commands[installTab] : '';
@@ -301,10 +305,16 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
             {installTab === 'env' && 'Para instalar à mão (container ou outro gerenciador de serviços), use estas variáveis de ambiente.'}
             {' '}O endereço do canal dos agentes deve ser o IP do BIM na rede privada (WireGuard).
           </DialogContentText>
+          {installTab === 'windows' && (
+            <FormControlLabel sx={{ mb: 1 }} label="Servidor com SQL Server"
+              control={<Checkbox size="small" checked={withSql} onChange={(e) => setWithSql(e.target.checked)} />} />
+          )}
           <Box component="pre" data-testid="install-command" sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1, fontSize: 13, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{shownCommand}</Box>
           {installTab !== 'env' && (
             <Typography variant="body2" color="text.secondary">
-              Servidor SQL: rode de novo acrescentando a conexão e as pastas (ex.: -SqlConnection, -BackupDirectory, -ShippingRoots). O que já estava configurado é mantido.
+              {installTab === 'windows'
+                ? 'Com SQL Server, o mesmo comando cria C:\\BIM\\Backups e C:\\BIM\\Inbox, libera o envio direto só para o túnel e dá ao agente o acesso ao SQL (sem senha e sem sysadmin). Depois escolha na tela Bancos quais bancos o BIM protege.'
+                : 'Servidor SQL: rode de novo acrescentando a conexão e as pastas (ex.: --sql-connection, --backup-dir, --shipping-root, --database). O que já estava configurado é mantido.'}
             </Typography>
           )}
         </DialogContent>

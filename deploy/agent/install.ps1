@@ -14,9 +14,16 @@
       -Grpc https://10.8.0.10:8443 -ServerId <id> -Token <token>
 
 .EXAMPLE
-  # Servidor SQL: acrescente a conexao e as pastas (pode ser numa segunda execucao; o resto fica como estava).
+  # Servidor com SQL Server, num comando so (SDD secao 30, D59): -SqlServer detecta a instancia, usa a autenticacao do
+  # Windows do servico (sem senha), cria C:\BIM\Backups e C:\BIM\Inbox com permissao para o SQL Server, libera a 8444 so
+  # para a rede do tunel e aplica as permissoes do agente no SQL. Quais bancos tem backup automatico e escolhido no painel.
+  ... -SqlServer
+
+.EXAMPLE
+  # Servidor SQL, com cada opcao a mao: acrescente a conexao e as pastas (pode ser numa segunda execucao; o resto fica como estava).
   ... -SqlConnection "Server=localhost;User Id=bim_agent;Password=...;TrustServerCertificate=True" `
-      -BackupDirectory D:\BIM\Backups -InboxDirectory D:\BIM\Inbox -ShippingRoots D:\BIM -PeerPort 8444
+      -BackupDirectory D:\BIM\Backups -InboxDirectory D:\BIM\Inbox -ShippingRoots D:\BIM -PeerPort 8444 -Databases FiadoDigital
+  # -Databases: bancos com backup automatico (sem a lista, nenhum; "*" = todos).
 #>
 [CmdletBinding()]
 param(
@@ -28,6 +35,10 @@ param(
     [string]$BackupDirectory,
     [string]$InboxDirectory,
     [string[]]$ShippingRoots,
+    [string[]]$Databases,
+    [switch]$SqlServer,
+    [string]$SqlInstance,
+    [string]$DataRoot = 'C:\BIM',
     [int]$PeerPort = 0,
     [string]$PeerAllowFrom = 'LocalSubnet',
     [switch]$DockerOperations,
@@ -66,6 +77,58 @@ $ExeName = if ($OnWindows) { 'Bonomi.BIM.Agent.exe' } else { 'Bonomi.BIM.Agent' 
 $Exe = Join-Path $InstallDir $ExeName
 if ($Bim) { $Bim = $Bim.TrimEnd('/') }
 
+function New-SqlSetupScript {
+    # Permissoes minimas do agente (LocalSystem) no SQL Server (SDD secao 30, D57/D58). Sem sysadmin: o agente cria a pasta
+    # do backup sozinho. db_backupoperator em todos os bancos de usuario e no model (bancos novos herdam): o painel decide
+    # quais tem backup automatico, sem voltar ao servidor.
+    $p = '[NT AUTHORITY\SYSTEM]'
+    return @(
+        "IF SUSER_ID(N'NT AUTHORITY\SYSTEM') IS NULL CREATE LOGIN $p FROM WINDOWS;",
+        "ALTER SERVER ROLE dbcreator ADD MEMBER $p;",
+        "GRANT VIEW SERVER STATE TO $p;",
+        "GRANT VIEW ANY DEFINITION TO $p;",
+        "USE [msdb];",
+        "IF USER_ID(N'NT AUTHORITY\SYSTEM') IS NULL CREATE USER $p FOR LOGIN $p;",
+        "ALTER ROLE db_datareader ADD MEMBER $p;",
+        "USE [master];",
+        "DECLARE @db sysname, @sql nvarchar(max);",
+        "DECLARE c CURSOR LOCAL FAST_FORWARD FOR SELECT name FROM sys.databases",
+        "  WHERE (database_id > 4 OR name = N'model') AND state_desc = 'ONLINE' AND is_read_only = 0 AND source_database_id IS NULL;",
+        "OPEN c; FETCH NEXT FROM c INTO @db;",
+        "WHILE @@FETCH_STATUS = 0 BEGIN",
+        "  SET @sql = N'USE ' + QUOTENAME(@db) + N'; IF USER_ID(N''NT AUTHORITY\SYSTEM'') IS NULL CREATE USER $p FOR LOGIN $p; ALTER ROLE db_backupoperator ADD MEMBER $p;';",
+        "  BEGIN TRY EXEC (@sql); END TRY BEGIN CATCH PRINT ERROR_MESSAGE(); END CATCH;",
+        "  FETCH NEXT FROM c INTO @db;",
+        "END; CLOSE c; DEALLOCATE c;"
+    ) -join "`r`n"
+}
+
+$SqlServiceName = $null
+if ($SqlServer -and -not $Uninstall) {
+    if (-not $SqlInstance -and -not $Root) {
+        $found = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*' })
+        if ($found.Count -eq 0) { Fail 'nenhum SQL Server encontrado neste servidor (servico MSSQLSERVER ou MSSQL$NOME).' }
+        if ($found.Count -gt 1) { Fail ("mais de uma instancia do SQL Server: informe -SqlInstance (" + (($found | ForEach-Object { $_.Name }) -join ', ') + ').') }
+        $SqlInstance = if ($found[0].Name -eq 'MSSQLSERVER') { '' } else { $found[0].Name.Substring(6) }
+    }
+    $named = $SqlInstance -and $SqlInstance -ne 'MSSQLSERVER'
+    $SqlServiceName = if ($named) { 'MSSQL$' + $SqlInstance } else { 'MSSQLSERVER' }
+    $sqlHost = if ($named) { "localhost\$SqlInstance" } else { 'localhost' }
+    if (-not $SqlConnection) { $SqlConnection = "Server=$sqlHost;Integrated Security=True;TrustServerCertificate=True" }
+    $DataRoot = $DataRoot.TrimEnd('\')
+    if (-not $BackupDirectory) { $BackupDirectory = "$DataRoot\Backups" }
+    if (-not $InboxDirectory) { $InboxDirectory = "$DataRoot\Inbox" }
+    if (-not $ShippingRoots) { $ShippingRoots = @($DataRoot) }
+    if ($PeerPort -le 0) { $PeerPort = 8444 }
+    if ($PeerAllowFrom -eq 'LocalSubnet' -and $Grpc) {
+        # Envio direto so a partir da rede do tunel: a /24 do canal dos agentes (ex.: 10.8.0.10 -> 10.8.0.0/24).
+        $ip = $null
+        if ([Net.IPAddress]::TryParse(([Uri]$Grpc).Host, [ref]$ip) -and $ip.AddressFamily -eq 'InterNetwork') {
+            $b = $ip.GetAddressBytes(); $PeerAllowFrom = "$($b[0]).$($b[1]).$($b[2]).0/24"
+        }
+    }
+}
+
 if ($Uninstall) {
     Say "Removendo o servico e o programa (configuracao e identidade ficam em $StateDir)"
     if ($DryRun) { exit 0 }
@@ -94,6 +157,7 @@ if (-not $Sha256) { Fail 'com -Package, informe tambem -Sha256.' }
 Say "Pacote $name (sha256 $Sha256)"
 Say "Programa em $InstallDir, configuracao em $ConfigPath"
 if (-not $NoStart) { Say "Servico $ServiceName (LocalSystem, automatico, reinicia sozinho)" }
+if ($SqlServiceName) { Say "SQL Server: $SqlConnection; pastas $BackupDirectory e $InboxDirectory (escrita para NT SERVICE\$SqlServiceName)" }
 if ($PeerPort -gt 0 -and -not $Root) { Say "Firewall: entrada TCP $PeerPort (envio direto entre agentes) a partir de $PeerAllowFrom" }
 if ($DryRun) { Say '-DryRun: nada foi alterado.'; exit 0 }
 
@@ -143,8 +207,34 @@ try {
     $i = 0
     # Aceita lista do PowerShell (-ShippingRoots D:\A, E:\B) ou texto com virgulas (powershell -File ... "D:\A,E:\B").
     foreach ($r in @($ShippingRoots | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() })) { if ($r) { $pairs += "Agent:SqlServer:ShippingRoots:$i=$r"; $i++ } }
+    # Backup automatico so dos bancos listados (SDD secao 30, D55); "*" = todos.
+    $i = 0
+    foreach ($d in @($Databases | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() })) { if ($d) { $pairs += "Agent:SqlServer:Databases:$i=$d"; $i++ } }
     & $Exe configure --config $ConfigPath @pairs | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail "nao consegui gravar $ConfigPath." }
+
+    if ($SqlServiceName) {
+        $script = New-SqlSetupScript
+        $scriptPath = Join-Path $StateDir 'sql-setup.sql'
+        [IO.File]::WriteAllText($scriptPath, $script)
+        if (-not $Root) {
+            foreach ($d in @($BackupDirectory, $InboxDirectory)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+            & icacls.exe $DataRoot /grant "NT SERVICE\${SqlServiceName}:(OI)(CI)M" | Out-Null
+            if ($LASTEXITCODE -ne 0) { Write-Warning "Nao consegui dar a NT SERVICE\$SqlServiceName permissao de escrita em $DataRoot." }
+            # Permissoes do agente no SQL, com o usuario de quem roda o instalador (administrador do Windows e do SQL).
+            try {
+                $cs = ($SqlConnection -replace '(?i)Integrated Security=True', 'Integrated Security=SSPI')
+                $conn = New-Object System.Data.SqlClient.SqlConnection $cs
+                $conn.Open()
+                try { $cmd = $conn.CreateCommand(); $cmd.CommandText = $script; $cmd.CommandTimeout = 120; [void]$cmd.ExecuteNonQuery() }
+                finally { $conn.Close() }
+                Say 'Permissoes do agente no SQL Server aplicadas (login NT AUTHORITY\SYSTEM, sem sysadmin).'
+            } catch {
+                Write-Warning ("Nao consegui aplicar as permissoes do agente no SQL Server com o seu usuario: " + $_.Exception.Message)
+                Write-Warning "Abra o SSMS como administrador do SQL Server e rode o arquivo $scriptPath."
+            }
+        }
+    }
 
     if (-not $Root) {
         $bin = '"' + $Exe + '"'

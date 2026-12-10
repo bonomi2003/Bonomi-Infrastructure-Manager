@@ -22,9 +22,34 @@ public class BackupPolicySourceTests : IDisposable
 
     private BackupPolicySource Source() => new(Fallback, Path.Combine(_dir, "backup-policies.json"), () => _now, TimeSpan.FromMinutes(1));
 
-    private SqlServerAgentLoop Loop(BackupPolicySource source)
-        => new(_monitor, new SqlBackupCoordinator(_executor, null, () => _now), Fallback, true, [], () => _now, TimeSpan.FromSeconds(60),
+    private SqlServerAgentLoop Loop(BackupPolicySource source, string[]? only = null)
+        => new(_monitor, new SqlBackupCoordinator(_executor, null, () => _now), Fallback, true, only ?? ["*"], () => _now, TimeSpan.FromSeconds(60),
             policies: source);
+
+    [Fact, Trait("Req", "D55")]
+    public async Task Panel_switch_turns_on_automatic_backup_without_touching_the_server()
+    {
+        _monitor.Add("FiadoDigital");
+        _monitor.Add("Transparencia");
+        _gateway.Policies = [Policy("FiadoDigital") with { AutomaticEnabled = true }, Policy("Transparencia")];
+
+        await Loop(Source(), only: []).RunOnceAsync(_gateway, default);
+
+        Assert.NotEmpty(_executor.Runs);
+        Assert.All(_executor.Runs, r => Assert.Equal("FiadoDigital", r.Db));
+    }
+
+    [Fact, Trait("Req", "D55")]
+    public async Task Policy_switch_survives_agent_restart_while_bim_is_down()
+    {
+        _gateway.Policies = [Policy("FiadoDigital") with { AutomaticEnabled = true }];
+        await Source().RefreshAsync(_gateway, default);
+        _gateway.Down = true;
+        var restarted = Source();
+        await restarted.RefreshAsync(_gateway, default);
+        Assert.True(restarted.For("FiadoDigital").AutomaticEnabled);
+        Assert.False(restarted.For("Outro").AutomaticEnabled);
+    }
 
     [Fact]
     public async Task Each_database_follows_its_own_policy_from_bim()

@@ -54,7 +54,7 @@ class InstallShTests(unittest.TestCase):
         self.run_install("--package", self.pkg, "--sha256", self.sha, "--bim", "https://bim.exemplo.com.br/",
                          "--grpc", "https://10.8.0.10:8443", "--server-id", "6a1b6b2e-6f1c-4b9a-9a55-2f1e8f0b7c11", "--token", "tok=en",
                          "--sql-connection", "Server=.;User Id=bim;Password=p@ss w;", "--shipping-root", "/srv/bim a", "--shipping-root", "/srv/b",
-                         "--peer-port", "8444")
+                         "--peer-port", "8444", "--database", "FiadoDigital", "--database", "Outro")
         self.assertTrue(os.access(os.path.join(self.root, "opt/bonomi-agent/Bonomi.BIM.Agent"), os.X_OK))
         cfg = self.config()
         self.assertEqual("https://bim.exemplo.com.br/", cfg["Agent:ServerUrl"])  # sem barra dupla
@@ -64,6 +64,8 @@ class InstallShTests(unittest.TestCase):
         self.assertEqual("/srv/bim a", cfg["Agent:SqlServer:ShippingRoots:0"])
         self.assertEqual("/srv/b", cfg["Agent:SqlServer:ShippingRoots:1"])
         self.assertEqual("8444", cfg["Agent:Peer:Port"])
+        self.assertEqual("FiadoDigital", cfg["Agent:SqlServer:Databases:0"])  # backup automático opt-in (SDD §30, D55)
+        self.assertEqual("Outro", cfg["Agent:SqlServer:Databases:1"])
         self.assertEqual(0o600, os.stat(os.path.join(self.root, "etc/bonomi-agent/agent.json")).st_mode & 0o777)
         self.assertEqual(0o700, os.stat(os.path.join(self.root, "var/lib/bonomi-agent")).st_mode & 0o777)
         unit = open(os.path.join(self.root, "etc/systemd/system/bonomi-agent.service")).read()

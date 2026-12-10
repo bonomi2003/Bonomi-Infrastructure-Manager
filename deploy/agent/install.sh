@@ -10,7 +10,7 @@
 set -eu
 
 BIM="" ; SERVER_ID="" ; TOKEN="" ; GRPC="" ; SQL="" ; BACKUP_DIR="" ; INBOX_DIR="" ; PEER_PORT="" ; DOCKER_OPS=""
-SHIPPING_ROOTS="" ; PACKAGE="" ; SHA256="" ; ROOT="" ; NO_START=0 ; DRY_RUN=0 ; UNINSTALL=0
+SHIPPING_ROOTS="" ; DATABASES="" ; PACKAGE="" ; SHA256="" ; ROOT="" ; NO_START=0 ; DRY_RUN=0 ; UNINSTALL=0
 
 die() { echo "ERRO: $*" >&2; exit 1; }
 say() { echo "==> $*"; }
@@ -25,6 +25,8 @@ while [ $# -gt 0 ]; do
     --backup-dir) BACKUP_DIR="$2"; shift 2 ;;
     --inbox-dir) INBOX_DIR="$2"; shift 2 ;;
     --shipping-root) SHIPPING_ROOTS="$SHIPPING_ROOTS
+$2"; shift 2 ;;
+    --database) DATABASES="$DATABASES
 $2"; shift 2 ;;
     --peer-port) PEER_PORT="$2"; shift 2 ;;
     --docker-operations) DOCKER_OPS="true"; shift ;;
@@ -114,6 +116,11 @@ OLDIFS=$IFS; IFS='
 for r in $SHIPPING_ROOTS; do
   [ -n "$r" ] || continue
   set -- "$@" "Agent:SqlServer:ShippingRoots:$I=$r"; I=$((I + 1))
+done
+I=0
+for d in $DATABASES; do  # backup automático só dos bancos listados (SDD §30, D55)
+  [ -n "$d" ] || continue
+  set -- "$@" "Agent:SqlServer:Databases:$I=$d"; I=$((I + 1))
 done
 IFS=$OLDIFS
 "$APP/Bonomi.BIM.Agent" configure "$@" >/dev/null || die "não consegui gravar $CONFIG."

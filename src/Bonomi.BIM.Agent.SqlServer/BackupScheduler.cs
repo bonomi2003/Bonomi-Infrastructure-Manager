@@ -14,6 +14,8 @@ public sealed record BackupPolicy(
     public int MonthlyRetentionMonths { get; init; } = 12;
     /// <summary>Limpeza automática dos arquivos vencidos (RF072).</summary>
     public bool RetentionEnabled { get; init; }
+    /// <summary>Backup automático ligado no painel do BIM (SDD §30, D55).</summary>
+    public bool AutomaticEnabled { get; init; }
 }
 
 /// <summary>Decide quais backups estão vencidos (SDD §14.3, §19.2). Função pura; um tipo por ciclo, em ordem de prioridade.</summary>

@@ -7,7 +7,7 @@ namespace Bonomi.BIM.Domain.Databases;
 public sealed record BackupPolicyValues(
     TimeOnly FullAtUtc, bool FullEnabled, int LogIntervalSeconds, int DifferentialIntervalHours, int MonthlyDay, TimeOnly MonthlyAtUtc,
     int FullRetentionDays, int DifferentialRetentionDays, int LogRetentionDays, int MonthlyRetentionMonths, bool RetentionEnabled,
-    DayOfWeek? RestoreTestDay, TimeOnly RestoreTestAtUtc)
+    DayOfWeek? RestoreTestDay, TimeOnly RestoreTestAtUtc, bool AutomaticEnabled = false)
 {
     /// <summary>Política inicial do Fiado Digital (seção 6.6). A limpeza automática começa desligada: apagar backup é irreversível.</summary>
     public static readonly BackupPolicyValues Default = new(
@@ -46,13 +46,15 @@ public sealed class BackupPolicySettings
     public int LogRetentionDays { get; private set; }
     public int MonthlyRetentionMonths { get; private set; }
     public bool RetentionEnabled { get; private set; }
+    /// <summary>Backup automático pelo agente (SDD §30, D55): opt-in por banco, desligado por padrão.</summary>
+    public bool AutomaticEnabled { get; private set; }
     public DayOfWeek? RestoreTestDay { get; private set; }
     public TimeOnly RestoreTestAtUtc { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
     public string UpdatedBy { get; private set; } = "";
 
     public BackupPolicyValues Values => new(FullAtUtc, FullEnabled, LogIntervalSeconds, DifferentialIntervalHours, MonthlyDay, MonthlyAtUtc,
-        FullRetentionDays, DifferentialRetentionDays, LogRetentionDays, MonthlyRetentionMonths, RetentionEnabled, RestoreTestDay, RestoreTestAtUtc);
+        FullRetentionDays, DifferentialRetentionDays, LogRetentionDays, MonthlyRetentionMonths, RetentionEnabled, RestoreTestDay, RestoreTestAtUtc, AutomaticEnabled);
 
     public static BackupPolicySettings Create(Guid serverId, string instanceName, string databaseName, BackupPolicyValues values, string by, DateTimeOffset now)
     {
@@ -68,7 +70,7 @@ public sealed class BackupPolicySettings
             (v.FullAtUtc, v.FullEnabled, v.LogIntervalSeconds, v.DifferentialIntervalHours, v.MonthlyDay, v.MonthlyAtUtc);
         (FullRetentionDays, DifferentialRetentionDays, LogRetentionDays, MonthlyRetentionMonths, RetentionEnabled) =
             (v.FullRetentionDays, v.DifferentialRetentionDays, v.LogRetentionDays, v.MonthlyRetentionMonths, v.RetentionEnabled);
-        (RestoreTestDay, RestoreTestAtUtc) = (v.RestoreTestDay, v.RestoreTestAtUtc);
+        (RestoreTestDay, RestoreTestAtUtc, AutomaticEnabled) = (v.RestoreTestDay, v.RestoreTestAtUtc, v.AutomaticEnabled);
         UpdatedAt = now;
         UpdatedBy = by;
     }

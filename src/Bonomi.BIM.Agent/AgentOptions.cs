@@ -49,7 +49,7 @@ public sealed class SqlServerAgentOptions
     /// <summary>Raízes que a tela pode listar ao escolher a pasta de entrega (SDD §21.5). Vazio = não lista nada.</summary>
     public string[] ShippingRoots { get; set; } = [];
     public int SyncIntervalSeconds { get; set; } = 10;
-    /// <summary>Bancos com backup agendado; vazio = todos os bancos de usuário.</summary>
+    /// <summary>Bancos com backup automático (SDD §30, D55); vazio = nenhum, "*" = todos os bancos de usuário.</summary>
     public string[] Databases { get; set; } = [];
 }
 

@@ -91,7 +91,7 @@ Com `Agent:SqlServer:ConnectionString` o agente monitora os bancos e faz backups
 | `Agent:SqlServer:FullBackupAtUtc` | `02:00` | Horário do backup completo diário (UTC). |
 | `Agent:SqlServer:LogIntervalSeconds` | `30` | Intervalo do backup de log (somente bancos em FULL). |
 | `Agent:SqlServer:MonitorIntervalSeconds` | `60` | Intervalo do inventário de bancos. |
-| `Agent:SqlServer:Databases` | todos os bancos de usuário | Lista de bancos a proteger. |
+| `Agent:SqlServer:Databases` | nenhum | Bancos com backup automático (`*` = todos). Vazio: só monitoramento e backup manual (SDD §30, D55). |
 
 No Linux, o SQL Server grava os backups como usuário `mssql` com permissão 640. Para o agente ler os arquivos (SHA-256 e cópia), rode-o como root ou dê ao diretório de backup o grupo do agente com o bit setgid (`chgrp bim /var/opt/bim-backups && chmod 2770 /var/opt/bim-backups`): os arquivos novos herdam o grupo.
 

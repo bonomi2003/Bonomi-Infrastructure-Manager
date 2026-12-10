@@ -196,4 +196,48 @@ public sealed class SqlServerAgentTests(SqlServerFixture sql)
         Assert.True(File.Exists(exec.LocalPathOf(newFull)));
         Assert.True(File.Exists(exec.LocalPathOf(newLog)));
     }
+
+    [Fact, Trait("Req", "D56")]
+    public async Task Full_backups_made_outside_the_agent_folder_are_not_the_chain_base()
+    {
+        // Acronis / plano de manutenção: completo fora da pasta do BIM. O BIM não tem o arquivo, então não pode ser base.
+        var db = await sql.CreateDatabaseAsync(Unique("Externo"));
+        await sql.ExecAsync("master", $"BACKUP DATABASE [{db}] TO DISK = '/var/opt/mssql/data/{db}_externo.bak' WITH INIT");
+
+        var last = await Executor().GetLastBackupsAsync(db, default);
+        Assert.Null(last.Full);
+
+        var own = await Executor().BackupAsync(db, SqlBackupKind.Full, default);
+        Assert.True(own.Succeeded, own.Error);
+        await sql.ExecAsync("master", $"BACKUP DATABASE [{db}] TO DISK = '/var/opt/mssql/data/{db}_externo.bak' WITH INIT");
+
+        last = await Executor().GetLastBackupsAsync(db, default);
+        Assert.InRange((last.Full!.Value - own.FinishedAt).Duration(), TimeSpan.Zero, TimeSpan.FromSeconds(2));
+    }
+
+    [Fact, Trait("Req", "D57")]
+    public async Task Login_without_sysadmin_can_back_up_because_the_agent_creates_the_folder()
+    {
+        // xp_create_subdir exige sysadmin mesmo com GRANT (achado da instalação real no SRV-1).
+        var db = await sql.CreateDatabaseAsync(Unique("Minimo"));
+        var login = Unique("bim_min");
+        const string password = "Bim!Minimo-Senha-2026";
+        await sql.ExecAsync("master", $"""
+            CREATE LOGIN [{login}] WITH PASSWORD = '{password}', CHECK_POLICY = OFF;
+            ALTER SERVER ROLE dbcreator ADD MEMBER [{login}];
+            GRANT VIEW SERVER STATE TO [{login}];
+            GRANT VIEW ANY DEFINITION TO [{login}];
+            """);
+        await sql.ExecAsync("msdb", $"CREATE USER [{login}] FOR LOGIN [{login}]; ALTER ROLE db_datareader ADD MEMBER [{login}];");
+        await sql.ExecAsync(db, $"CREATE USER [{login}] FOR LOGIN [{login}]; ALTER ROLE db_backupoperator ADD MEMBER [{login}];");
+        var cs = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(sql.ConnectionString) { UserID = login, Password = password }.ConnectionString;
+        var exec = new SqlBackupExecutor(cs, SqlServerFixture.ServerBackupDirectory, sql.LocalBackupDirectory);
+
+        var full = await exec.BackupAsync(db, SqlBackupKind.Full, default);
+        var log = await exec.BackupAsync(db, SqlBackupKind.Log, default);
+
+        Assert.True(full.Succeeded, full.Error);
+        Assert.True(log.Succeeded, log.Error);
+        Assert.True(File.Exists(exec.LocalPathOf(full)));
+    }
 }

@@ -9,7 +9,7 @@ public sealed record DatabaseDto(
     string State, string RecoveryModel, long DataSizeBytes, long LogSizeBytes, long? LogUsedBytes, int ActiveConnections,
     string ExpressLimitStatus, double ExpressUsagePercent, BackupChainDto BackupChain, DateTimeOffset ReportedAt,
     bool? AutoClose = null, bool? AutoShrink = null, string? PageVerify = null, IReadOnlyList<string>? OptionWarnings = null,
-    int? BlockedSessions = null, int? LongestBlockSeconds = null);
+    int? BlockedSessions = null, int? LongestBlockSeconds = null, bool AutomaticEnabled = false);
 
 /// <summary>Diagnóstico sob demanda (SDD §25, D29). Kind: queries | blocking | deadlocks. OrderBy (queries): cpu | duration | reads.</summary>
 public sealed record SqlDiagnosticsRequest(string Kind, string? OrderBy = null);
@@ -33,18 +33,19 @@ public sealed record RestoreTestDto(Guid Id, string Status, string? RequestedBy,
 public sealed record BackupPolicyDto(
     Guid DatabaseId, string DatabaseName, bool IsDefault, string FullAtUtc, bool FullEnabled, int LogIntervalSeconds, int DifferentialIntervalHours,
     int MonthlyDay, string MonthlyAtUtc, int FullRetentionDays, int DifferentialRetentionDays, int LogRetentionDays, int MonthlyRetentionMonths,
-    bool RetentionEnabled, string? RestoreTestDay, string RestoreTestAtUtc, DateTimeOffset? UpdatedAt, string? UpdatedBy);
+    bool RetentionEnabled, string? RestoreTestDay, string RestoreTestAtUtc, DateTimeOffset? UpdatedAt, string? UpdatedBy,
+    bool AutomaticEnabled = false);
 
 public sealed record SaveBackupPolicyRequest(
     string FullAtUtc, bool FullEnabled, int LogIntervalSeconds, int DifferentialIntervalHours, int MonthlyDay, string MonthlyAtUtc,
     int FullRetentionDays, int DifferentialRetentionDays, int LogRetentionDays, int MonthlyRetentionMonths, bool RetentionEnabled,
-    string? RestoreTestDay, string RestoreTestAtUtc);
+    string? RestoreTestDay, string RestoreTestAtUtc, bool AutomaticEnabled = false);
 
 /// <summary>Política enviada ao agente pelo canal mTLS.</summary>
 public sealed record AgentBackupPolicy(
     string InstanceName, string DatabaseName, string FullAtUtc, bool FullEnabled, int LogIntervalSeconds, int DifferentialIntervalHours,
     int MonthlyDay, string MonthlyAtUtc, int FullRetentionDays, int DifferentialRetentionDays, int LogRetentionDays, int MonthlyRetentionMonths,
-    bool RetentionEnabled);
+    bool RetentionEnabled, bool AutomaticEnabled = false);
 
 /// <summary>Restauração a ponto no tempo (SDD §20). Nome do banco novo opcional na pré-visualização (o BIM sugere).</summary>
 public sealed record PointInTimeRestoreRequest(DateTimeOffset PointInTime, string? TargetDatabase);

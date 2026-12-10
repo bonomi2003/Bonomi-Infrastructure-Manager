@@ -94,6 +94,13 @@ export function BackupPolicyDialog({ database, load, save, canEdit, onClose, onS
               {' '}Horários em UTC. O agente recebe a política pelo canal seguro e continua com a última recebida se o BIM cair.
             </Typography>
 
+            <FormControlLabel sx={{ mb: 1 }} disabled={!canEdit} label="Backup automático pelo BIM"
+              control={<Switch checked={!!form.automaticEnabled} onChange={(e) => set('automaticEnabled', e.target.checked)} />} />
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Desligado, o banco só é monitorado (útil quando outra ferramenta cuida dele). Ligado, o agente faz um completo próprio e
+              segue a agenda abaixo.
+            </Typography>
+
             <Typography variant="subtitle2" sx={{ mb: 1 }}>Agenda</Typography>
             <Box sx={grid}>
               <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>

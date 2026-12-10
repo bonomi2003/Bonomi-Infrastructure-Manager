@@ -52,7 +52,7 @@ class InstallPs1Tests(unittest.TestCase):
                          "-Grpc", "https://10.8.0.10:8443", "-ServerId", "6a1b6b2e-6f1c-4b9a-9a55-2f1e8f0b7c11", "-Token", "tok=en",
                          "-SqlConnection", "Server=localhost;User Id=bim_agent;Password=p@ss w;TrustServerCertificate=True",
                          "-BackupDirectory", r"D:\BIM\Backups", "-InboxDirectory", r"D:\BIM\Inbox",
-                         "-ShippingRoots", r"D:\BIM,E:\Envio", "-PeerPort", "8444")
+                         "-ShippingRoots", r"D:\BIM,E:\Envio", "-PeerPort", "8444", "-Databases", "FiadoDigital,Outro")
         self.assertTrue(os.path.exists(os.path.join(self.install_dir(), "appsettings.json")))
         cfg = json.load(open(self.cfg_path()))
         self.assertEqual("https://bim.exemplo.com.br/", cfg["Agent:ServerUrl"])
@@ -66,6 +66,43 @@ class InstallPs1Tests(unittest.TestCase):
         self.assertEqual(r"D:\BIM", cfg["Agent:SqlServer:ShippingRoots:0"])
         self.assertEqual(r"E:\Envio", cfg["Agent:SqlServer:ShippingRoots:1"])
         self.assertEqual("8444", cfg["Agent:Peer:Port"])
+        self.assertEqual("FiadoDigital", cfg["Agent:SqlServer:Databases:0"])  # backup automático opt-in (SDD §30, D55)
+        self.assertEqual("Outro", cfg["Agent:SqlServer:Databases:1"])
+
+    def test_sql_server_profile_configures_everything_in_one_command(self):
+        # SDD §30, D59: um comando por servidor SQL. Conexão integrada (LocalSystem), pastas em C:\BIM, envio direto na 8444
+        # liberado só para a rede do túnel (a /24 do canal dos agentes) e o script de permissões do SQL.
+        self.run_install("-Package", self.pkg, "-Sha256", self.sha, "-Bim", "https://bim.exemplo.com.br",
+                         "-Grpc", "https://10.8.0.10:8443", "-ServerId", "s1", "-Token", "t1",
+                         "-SqlServer", "-Databases", "FiadoDigital")
+        cfg = json.load(open(self.cfg_path()))
+        self.assertEqual("Server=localhost;Integrated Security=True;TrustServerCertificate=True",
+                         cfg["Agent:SqlServer:ConnectionString"])
+        self.assertEqual(r"C:\BIM\Backups", cfg["Agent:SqlServer:BackupDirectory"])
+        self.assertEqual(r"C:\BIM\Inbox", cfg["Agent:SqlServer:InboxDirectory"])
+        self.assertEqual(r"C:\BIM", cfg["Agent:SqlServer:ShippingRoots:0"])
+        self.assertEqual("8444", cfg["Agent:Peer:Port"])
+        self.assertEqual("FiadoDigital", cfg["Agent:SqlServer:Databases:0"])
+        sql = open(os.path.join(self.root, "ProgramData", "Bonomi", "Agent", "sql-setup.sql")).read()
+        # Permissão de backup em todos os bancos de usuário e no model (bancos novos herdam): quem decide o que tem backup
+        # automático é o painel (D55), sem voltar ao servidor.
+        for expected in ["CREATE LOGIN [NT AUTHORITY\\SYSTEM] FROM WINDOWS", "ALTER SERVER ROLE dbcreator ADD MEMBER [NT AUTHORITY\\SYSTEM]",
+                         "GRANT VIEW SERVER STATE TO [NT AUTHORITY\\SYSTEM]", "USE [msdb]", "db_datareader",
+                         "database_id > 4", "QUOTENAME(@db)", "N'model'", "db_backupoperator"]:
+            self.assertIn(expected, sql)
+        self.assertNotIn("sysadmin", sql)
+        out = open(os.path.join(self.root, "firewall.txt")).read() if os.path.exists(os.path.join(self.root, "firewall.txt")) else ""
+        self.assertEqual("", out)  # no modo -Root não mexe no firewall
+
+    def test_sql_server_profile_keeps_explicit_values_and_named_instance(self):
+        self.run_install("-Package", self.pkg, "-Sha256", self.sha, "-SqlServer", "-SqlInstance", "SQL2019",
+                         "-DataRoot", r"D:\Dados\BIM", "-PeerPort", "9444")
+        cfg = json.load(open(self.cfg_path()))
+        self.assertEqual(r"Server=localhost\SQL2019;Integrated Security=True;TrustServerCertificate=True",
+                         cfg["Agent:SqlServer:ConnectionString"])
+        self.assertEqual(r"D:\Dados\BIM\Backups", cfg["Agent:SqlServer:BackupDirectory"])
+        self.assertEqual("9444", cfg["Agent:Peer:Port"])
+        self.assertNotIn("Agent:SqlServer:Databases:0", cfg)  # sem lista: só monitora
 
     def test_wrong_hash_aborts_without_installing(self):
         r = self.run_install("-Package", self.pkg, "-Sha256", "0" * 64, "-Bim", "https://b", ok=False)

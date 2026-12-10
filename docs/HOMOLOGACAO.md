@@ -68,42 +68,54 @@ servidores dedicados Windows Server (IIS + SQL Server) de outro provedor. O pain
 2. No servidor, abra o **PowerShell como Administrador** e cole o comando. O instalador baixa o pacote do BIM, confere o SHA-256,
    instala em `C:\Program Files\Bonomi\Agent`, grava `C:\ProgramData\Bonomi\Agent\agent.json` (só SYSTEM e Administradores)
    e cria o serviço **Bonomi Infrastructure Agent** (LocalSystem, automático, reinicia sozinho). Em poucos segundos o servidor fica **Online**.
-3. Nos servidores com SQL Server, rode o mesmo comando de novo acrescentando (o que já estava configurado é mantido):
+3. Nos servidores com SQL Server, marque **Servidor com SQL Server** antes de copiar o comando (acrescenta `-SqlServer`). Um
+   comando só (SDD §30, D59): detecta a instância, usa a autenticação do Windows do serviço (sem senha), cria `C:\BIM\Backups`
+   e `C:\BIM\Inbox` com escrita para a conta do SQL Server, libera o envio direto (8444) só para a rede do túnel e aplica as
+   permissões do agente no SQL (seção 3.1) com o seu usuário. Se você não for administrador do SQL, ele avisa e deixa o script
+   em `C:\ProgramData\Bonomi\Agent\sql-setup.sql` para rodar no SSMS. Outro disco: `-DataRoot D:\BIM`; instância nomeada:
+   `-SqlInstance NOME`.
+4. Na tela **Bancos**, marque "Mostrar outros bancos do servidor", abra a **Política** do banco que o BIM vai proteger e ligue
+   **Backup automático pelo BIM** (D55). Os demais bancos ficam só monitorados e ocultos por padrão.
 
-```powershell
-... -SqlConnection "Server=localhost;User Id=bim_agent;Password=<senha>;TrustServerCertificate=True" `
-    -BackupDirectory D:\BIM\Backups -InboxDirectory D:\BIM\Inbox -ShippingRoots D:\BIM -PeerPort 8444 -PeerAllowFrom 10.8.0.0/24
-```
-
-   `-PeerPort` liga o envio direto de backups entre os agentes pela rede privada (SDD §23) e abre a porta no firewall do
-   Windows só para o túnel. Para atualizar o agente depois, basta rodar o comando sem `-Token`. Para remover: `-Uninstall`.
-   `-DryRun` mostra o que seria feito sem alterar nada.
+   Para atualizar o agente depois, basta rodar o comando sem `-Token`. Para remover: `-Uninstall`. `-DryRun` mostra o que seria
+   feito sem alterar nada. Cada opção também pode ser passada à mão (`-SqlConnection`, `-BackupDirectory`, `-InboxDirectory`,
+   `-ShippingRoots`, `-PeerPort`, `-PeerAllowFrom`, `-Databases`).
 
 Linux (se houver): aba **Linux** da mesma tela (`curl ... | sudo sh -s -- ...`, serviço systemd `bonomi-agent`, configuração em
-`/etc/bonomi-agent/agent.json`).
+`/etc/bonomi-agent/agent.json`; bancos com `--database Nome`, uma vez por banco).
 
 ### 3.1 Login do agente no SQL Server (privilégio mínimo)
 
-O agente não precisa de `sysadmin`. Rode como administrador do SQL Server, troque a senha e repita a parte do `db_backupoperator`
-para cada banco novo (ou use `sysadmin` se preferir simplicidade e aceitar o risco):
+O `-SqlServer` aplica isto sozinho; o script fica aqui para conferência ou para rodar à mão. O agente não precisa de `sysadmin` (SDD §30, D57). No Windows, o recomendado é a autenticação integrada do serviço do agente
+(LocalSystem), sem senha gravada e funcionando mesmo com o SQL Server só em "Autenticação do Windows" (D58). Rode como
+administrador do SQL Server:
 
 ```sql
-CREATE LOGIN bim_agent WITH PASSWORD = '<senha-forte>', CHECK_POLICY = ON;
-ALTER SERVER ROLE dbcreator ADD MEMBER bim_agent;        -- RESTORE (também sobre banco existente), CREATE e ALTER DATABASE
-GRANT VIEW SERVER STATE TO bim_agent;                    -- monitor, bloqueios, consultas pesadas, deadlocks (system_health)
-GRANT VIEW ANY DEFINITION TO bim_agent;
-USE msdb; CREATE USER bim_agent FOR LOGIN bim_agent; ALTER ROLE db_datareader ADD MEMBER bim_agent;  -- histórico de backups
--- em cada banco do usuário:
-DECLARE @db sysname, @sql nvarchar(max);
-DECLARE c CURSOR FOR SELECT name FROM sys.databases WHERE database_id > 4 AND state_desc = 'ONLINE';
-OPEN c; FETCH NEXT FROM c INTO @db;
-WHILE @@FETCH_STATUS = 0 BEGIN
-  SET @sql = N'USE ' + QUOTENAME(@db) + N'; IF USER_ID(''bim_agent'') IS NULL CREATE USER bim_agent FOR LOGIN bim_agent; ALTER ROLE db_backupoperator ADD MEMBER bim_agent;';
-  EXEC (@sql); FETCH NEXT FROM c INTO @db;
-END; CLOSE c; DEALLOCATE c;
+CREATE LOGIN [NT AUTHORITY\SYSTEM] FROM WINDOWS;           -- pule se já existir
+ALTER SERVER ROLE dbcreator ADD MEMBER [NT AUTHORITY\SYSTEM];   -- RESTORE (também sobre banco existente), CREATE e ALTER DATABASE
+GRANT VIEW SERVER STATE TO [NT AUTHORITY\SYSTEM];               -- monitor, bloqueios, consultas pesadas, deadlocks (system_health)
+GRANT VIEW ANY DEFINITION TO [NT AUTHORITY\SYSTEM];
+USE msdb; IF USER_ID('NT AUTHORITY\SYSTEM') IS NULL CREATE USER [NT AUTHORITY\SYSTEM] FOR LOGIN [NT AUTHORITY\SYSTEM];
+ALTER ROLE db_datareader ADD MEMBER [NT AUTHORITY\SYSTEM];     -- histórico de backups
+-- em cada banco com backup automático (no secundário, depois que a réplica existir não precisa: ela é restaurada):
+USE FiadoDigital; IF USER_ID('NT AUTHORITY\SYSTEM') IS NULL CREATE USER [NT AUTHORITY\SYSTEM] FOR LOGIN [NT AUTHORITY\SYSTEM];
+ALTER ROLE db_backupoperator ADD MEMBER [NT AUTHORITY\SYSTEM];
 ```
 
+Alternativa com senha: o mesmo script trocando `[NT AUTHORITY\SYSTEM]` por um login `bim_agent`
+(`CREATE LOGIN bim_agent WITH PASSWORD = '<senha-forte>', CHECK_POLICY = ON`) e `-SqlConnection "Server=localhost;User Id=bim_agent;Password=...;TrustServerCertificate=True"`.
+Exige o modo misto ("Autenticação do SQL Server e do Windows"); sem ele o log do agente mostra o erro 18456.
+`GRANT EXECUTE ON xp_create_subdir` **não** adianta: a rotina exige `sysadmin` mesmo com o GRANT, por isso o agente cria a pasta.
+
 A conta de serviço do SQL Server precisa de escrita em `BackupDirectory` e leitura em `InboxDirectory`.
+
+**Convivência com outra ferramenta de backup (ex.: Acronis).** Backups completos de outra ferramenta não atrapalham a cadeia
+do BIM (D56: a base é sempre um completo do próprio BIM). Mas a ferramenta **não pode fazer backup de log nem truncar o log**
+dos bancos protegidos pelo BIM (no Acronis, opção "Truncate logs" desligada); se puder, configure os completos dela como
+`COPY_ONLY`, para não mudar a base dos diferenciais. Para conferir o que ela faz:
+`SELECT TOP 20 backup_finish_date, type, is_copy_only, user_name FROM msdb.dbo.backupset WHERE database_name = 'FiadoDigital' ORDER BY 1 DESC;`
+(`L` feito por outro usuário = alguém mexendo no log). Os logs do agente no Windows ficam no Visualizador de Eventos
+(Aplicativo, origem com "Bonomi").
 
 Conferir: todos os agentes **Online** no dashboard, certificados emitidos e métricas chegando.
 

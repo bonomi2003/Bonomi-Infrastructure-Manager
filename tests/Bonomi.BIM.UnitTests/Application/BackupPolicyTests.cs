@@ -97,6 +97,21 @@ public class BackupPolicyTests
         Assert.Equal(("FiadoDigital", 60, 0, true), (forAgent.DatabaseName, forAgent.LogIntervalSeconds, forAgent.DifferentialIntervalHours, forAgent.RetentionEnabled));
     }
 
+    [Fact, Trait("Req", "D55")]
+    public async Task Automatic_backup_is_off_until_enabled_in_the_panel()
+    {
+        var (agentId, thumb, dbId) = await DatabaseAsync();
+        Assert.False((await _sut.GetBackupPolicyAsync(dbId, default)).AutomaticEnabled);
+        Assert.False(Assert.Single(await _sut.GetAgentBackupPoliciesAsync(agentId, thumb, default)).AutomaticEnabled);
+
+        await _sut.SaveBackupPolicyAsync(dbId, Req() with { AutomaticEnabled = true }, Dba, default);
+
+        Assert.True((await _sut.GetBackupPolicyAsync(dbId, default)).AutomaticEnabled);
+        Assert.True(Assert.Single(await _sut.GetAgentBackupPoliciesAsync(agentId, thumb, default)).AutomaticEnabled);
+        Assert.True(Assert.Single(await _sut.ListDatabasesAsync(null, default)).AutomaticEnabled); // a tela Bancos filtra por isso
+        Assert.Contains(_audit.Entries, a => a.Action == "database.backup-policy" && a.Details!.Contains("automatico=sim"));
+    }
+
     [Fact, Trait("Req", "RF077")]
     public async Task Weekly_restore_test_is_requested_once_when_due()
     {

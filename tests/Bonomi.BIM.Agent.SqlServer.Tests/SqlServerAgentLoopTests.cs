@@ -82,7 +82,7 @@ public class SqlServerAgentLoopTests
 
     private SqlServerAgentLoop Loop(bool automatic = true, string[]? only = null, BackupTransfer? transfer = null)
         => new(_monitor, new SqlBackupCoordinator(_executor, transfer, () => _now), new BackupPolicy(new TimeOnly(2, 0), 30),
-            automatic, only ?? [], () => _now, TimeSpan.FromSeconds(60));
+            automatic, only ?? ["*"], () => _now, TimeSpan.FromSeconds(60));
 
     [Fact, Trait("CT", "CT011"), Trait("Req", "RF098")]
     public async Task Backups_continue_while_bim_is_down_and_reports_are_sent_later_in_order()
@@ -163,6 +163,33 @@ public class SqlServerAgentLoopTests
         _monitor.Add("Outro");
         await Loop(only: ["Fiado"]).RunOnceAsync(_gateway, default);
         Assert.All(_executor.Runs, r => Assert.Equal("Fiado", r.Db));
+    }
+
+    [Fact, Trait("Req", "D55")]
+    public async Task Without_allowlist_no_database_gets_automatic_backups()
+    {
+        _monitor.Add("FiadoDigital");
+        _monitor.Add("Transparencia");
+        var loop = Loop(only: []);
+
+        await loop.RunOnceAsync(_gateway, default);
+
+        Assert.Empty(_executor.Runs);
+        Assert.Single(_gateway.Inventories); // o monitoramento continua
+    }
+
+    [Fact, Trait("Req", "D55")]
+    public async Task Allowlist_ignores_case_and_star_means_all()
+    {
+        _monitor.Add("FiadoDigital");
+        _monitor.Add("Outro");
+
+        await Loop(only: ["fiadodigital"]).RunOnceAsync(_gateway, default);
+        Assert.Equal(["FiadoDigital"], _executor.Runs.Select(r => r.Db).Distinct());
+
+        _executor.Runs.Clear();
+        await Loop(only: ["*"]).RunOnceAsync(_gateway, default);
+        Assert.Equal(["FiadoDigital", "Outro"], _executor.Runs.Select(r => r.Db).Distinct().Order());
     }
 
     [Fact, Trait("Req", "RF078")]
