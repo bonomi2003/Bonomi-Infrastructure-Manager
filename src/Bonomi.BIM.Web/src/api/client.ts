@@ -2,7 +2,7 @@ import type {
   Backup, Container, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
-  NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy,
+  NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore,
   EnvironmentInfo, ProjectInfo, SaveProject, SaveEnvironment,
 } from './types';
 import { auditQuery } from '../lib/monitoring';
@@ -80,6 +80,13 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     requestBackup: (databaseId: string, type: 'Full' | 'Log', idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/backups`, { type },
         { 'Idempotency-Key': idempotencyKey }),
+    getRecoveryWindow: (databaseId: string) => request<RecoveryWindow>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/recovery-window`),
+    previewPointInTime: (databaseId: string, body: PointInTimeRequest) =>
+      request<PointInTimePlan>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/point-in-time/preview`, body),
+    requestPointInTime: (databaseId: string, body: PointInTimeRequest, idempotencyKey: string) =>
+      request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/point-in-time`, body, { 'Idempotency-Key': idempotencyKey }),
+    listPointInTimeRestores: (databaseId: string) =>
+      request<PointInTimeRestore[]>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/point-in-time`),
     getBackupPolicy: (databaseId: string) => request<BackupPolicy>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/backup-policy`),
     saveBackupPolicy: (databaseId: string, body: SaveBackupPolicy) =>
       request<BackupPolicy>('PUT', `/api/v1/databases/${encodeURIComponent(databaseId)}/backup-policy`, body),

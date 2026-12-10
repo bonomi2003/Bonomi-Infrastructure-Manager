@@ -26,6 +26,8 @@ import HistoryIcon from '@mui/icons-material/HistoryOutlined';
 import RestoreIcon from '@mui/icons-material/SettingsBackupRestoreOutlined';
 import PolicyIcon from '@mui/icons-material/EventRepeatOutlined';
 import { BackupPolicyDialog } from '../components/BackupPolicyDialog';
+import { PointInTimeDialog, type PointInTimeApi } from '../components/PointInTimeDialog';
+import PointInTimeIcon from '@mui/icons-material/HistoryToggleOffOutlined';
 import type { Backup, BackupPolicy, Database, Operation, OperationAccepted, RestoreTest, SaveBackupPolicy } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatBytes } from '../lib/docker';
@@ -45,6 +47,9 @@ interface Props {
   /** Política de backup por banco (SDD §19.2). */
   loadBackupPolicy?: (databaseId: string) => Promise<BackupPolicy>;
   saveBackupPolicy?: (databaseId: string, body: SaveBackupPolicy) => Promise<BackupPolicy>;
+  /** Restauração a ponto no tempo (SDD §20). */
+  pointInTime?: PointInTimeApi;
+  canRestore?: boolean;
 }
 
 const backupTypeLabel: Record<string, string> = { Full: 'Completo', TransactionLog: 'Log', Differential: 'Diferencial', Monthly: 'Mensal' };
@@ -58,8 +63,10 @@ const kindLabel: Record<BackupKind, string> = { Full: 'Backup completo', Log: 'B
 const newKey = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
 export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRunBackups, realtime, loadRestoreTests, requestRestoreTest,
-  loadBackupPolicy, saveBackupPolicy }: Props) {
+  loadBackupPolicy, saveBackupPolicy, pointInTime, canRestore = false }: Props) {
   const [policyFor, setPolicyFor] = useState<Database | null>(null);
+  const [pitFor, setPitFor] = useState<Database | null>(null);
+  const [pitRefresh, setPitRefresh] = useState(0);
   const [restoreTests, setRestoreTests] = useState<{ db: Database; items: RestoreTest[] | null } | null>(null);
   const [databases, setDatabases] = useState<Database[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +125,12 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
       }),
       realtime.subscribe('operationChanged', (payload) => {
         const op = payload as Operation;
+        if (op.operationType === 'PointInTimeRestore') {
+          setPitRefresh((n) => n + 1);
+          if (op.status === 'Succeeded') setNotice({ text: `${op.target ?? 'Banco'}: restauração a ponto no tempo concluída.`, severity: 'success' });
+          if (op.status === 'Failed' || op.status === 'Expired') setNotice({ text: `${op.target ?? 'Banco'}: restauração a ponto no tempo falhou.`, severity: 'error' });
+          return;
+        }
         if (op.operationType === 'RestoreTest') {
           setRestoreTests((cur) => { if (cur) void openRestoreTests(cur.db); return cur; });
           return;
@@ -213,6 +226,13 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
                     <Tooltip title="Testes de restauração">
                       <IconButton size="small" aria-label={`Testes de restauração de ${d.name}`} onClick={() => void openRestoreTests(d)}>
                         <RestoreIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                  {pointInTime && (
+                    <Tooltip title="Restaurar a ponto no tempo">
+                      <IconButton size="small" aria-label={`Restaurar ${d.name} a ponto no tempo`} onClick={() => setPitFor(d)}>
+                        <PointInTimeIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
                   )}
@@ -360,6 +380,11 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
         <BackupPolicyDialog database={policyFor} load={loadBackupPolicy} save={saveBackupPolicy} canEdit={canRunBackups}
           onClose={() => setPolicyFor(null)}
           onSaved={() => setNotice({ text: `Política de ${policyFor.name} salva. O agente aplica em até 1 minuto.`, severity: 'success' })} />
+      )}
+
+      {pitFor && pointInTime && (
+        <PointInTimeDialog database={pitFor} api={pointInTime} canRestore={canRestore} refreshKey={pitRefresh}
+          onClose={() => setPitFor(null)} onNotice={(text, severity) => setNotice({ text, severity })} />
       )}
 
       <Snackbar open={notice !== null} autoHideDuration={6000} onClose={() => setNotice(null)}>

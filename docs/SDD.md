@@ -1236,3 +1236,12 @@ situação, ponto pedido, banco criado, CHECKDB, linhas e duração.
 | API | permissões (DevOps não pode); rotas no teste de autorização |
 | Agente SQL (SQL Server real) | linhas inseridas antes do alvo existem e as depois não; diferencial usado; arquivo ausente e banco existente recusados; banco parcial apagado na falha |
 | Web | janela, sugestão de nome, pré-visualização e confirmação; histórico |
+
+### 20.7 Resultado
+
+- Planejador puro (`PointInTimePlanner`, 11 testes) e restaurador do agente testado em SQL Server 2022 real: linhas
+  inseridas antes do ponto existem e as depois não; diferencial aplicado; arquivo ausente e banco já existente recusados;
+  banco parcial apagado quando o SQL recusa um log fora de ordem.
+- `STOPAT` recebe a hora convertida para o relógio do SQL Server (`DATEDIFF(MINUTE, SYSUTCDATETIME(), SYSDATETIME())`).
+- Índice novo `backup_files (database_id, finished_at)` para buscar a base e os logs do intervalo.
+- Homologação: cenário H11 no `docs/HOMOLOGACAO.md`.

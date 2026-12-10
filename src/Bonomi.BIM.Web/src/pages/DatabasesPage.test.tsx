@@ -166,4 +166,28 @@ describe('DatabasesPage', () => {
     expect(within(table).getByText('Diferencial')).toBeInTheDocument();
     expect(within(table).getByText('Mensal')).toBeInTheDocument();
   });
+
+  it('abre a restauração a ponto no tempo e atualiza com o tempo real', async () => {
+    const realtime = createFakeRealtime();
+    const pit = {
+      getRecoveryWindow: vi.fn((_: string) => Promise.resolve({ earliest: '2026-12-01T02:00:05Z', latest: '2026-12-10T09:30:00Z' })),
+      previewPointInTime: vi.fn(),
+      requestPointInTime: vi.fn(),
+      listPointInTimeRestores: vi.fn((_: string) => Promise.resolve([])),
+    };
+    render(
+      <ThemeProvider theme={buildTheme('dark')}>
+        <DatabasesPage loadDatabases={() => Promise.resolve(dbs)} loadBackups={() => Promise.resolve([])} realtime={realtime}
+          requestBackup={() => Promise.resolve(accepted)} canRunBackups pointInTime={pit} canRestore />
+      </ThemeProvider>,
+    );
+    await userEvent.click(await screen.findByLabelText('Restaurar FiadoDigital a ponto no tempo'));
+    expect(await screen.findByText('Restaurar FiadoDigital a um ponto no tempo')).toBeInTheDocument();
+    expect(pit.getRecoveryWindow).toHaveBeenCalledWith('d1');
+    await waitFor(() => expect(pit.listPointInTimeRestores).toHaveBeenCalledTimes(1));
+
+    act(() => realtime.emit('operationChanged', { operationType: 'PointInTimeRestore', status: 'Succeeded', target: 'database/FiadoDigital' }));
+    await waitFor(() => expect(pit.listPointInTimeRestores).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/restauração a ponto no tempo concluída/)).toBeInTheDocument();
+  });
 });
