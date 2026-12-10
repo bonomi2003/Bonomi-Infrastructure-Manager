@@ -345,3 +345,18 @@ internal sealed class EnvironmentRepository(BimDbContext db) : Bonomi.BIM.Applic
 
     public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
 }
+
+internal sealed class AcronisRepository(BimDbContext db) : Bonomi.BIM.Application.Acronis.IAcronisRepository
+{
+    public async Task<Bonomi.BIM.Domain.Acronis.AcronisIntegration?> GetIntegrationAsync(CancellationToken ct)
+        => db.AcronisIntegrations.Local.FirstOrDefault() ?? await db.AcronisIntegrations.FirstOrDefaultAsync(ct);
+    public async Task AddIntegrationAsync(Bonomi.BIM.Domain.Acronis.AcronisIntegration integration, CancellationToken ct)
+        => await db.AcronisIntegrations.AddAsync(integration, ct);
+    public async Task<IReadOnlyList<Bonomi.BIM.Domain.Acronis.AcronisWorkload>> ListWorkloadsAsync(CancellationToken ct)
+    {
+        var stored = await db.AcronisWorkloads.ToListAsync(ct);
+        return stored.Concat(db.AcronisWorkloads.Local.Where(w => db.Entry(w).State == EntityState.Added)).Distinct().ToList();
+    }
+    public async Task AddWorkloadAsync(Bonomi.BIM.Domain.Acronis.AcronisWorkload workload, CancellationToken ct) => await db.AcronisWorkloads.AddAsync(workload, ct);
+    public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
+}

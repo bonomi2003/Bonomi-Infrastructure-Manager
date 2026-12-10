@@ -54,6 +54,9 @@ public sealed class AlertRule
         public const string SqlExpress = "sqlexpress.usage";
         public const string BackupFailure = "backup.failure";
         public const string RestoreTestFailed = "restore.test.failed";
+        public const string AcronisBackupAge = "acronis.backup.age";
+        public const string AcronisStatus = "acronis.status";
+        public const string AcronisSync = "acronis.sync";
     }
 
     /// <summary>Valores iniciais da seção 10 da especificação.</summary>
@@ -69,6 +72,9 @@ public sealed class AlertRule
         Create(Keys.SqlExpress, "Banco Express perto do limite (%)", 70, 90, 1, false),
         Create(Keys.BackupFailure, "Backups com falha seguidos", 1, 3, 1, false),
         Create(Keys.RestoreTestFailed, "Testes de restauração com falha seguidos", 1, 1, 1, false),
+        Create(Keys.AcronisBackupAge, "Acronis: horas desde o último backup com sucesso", 26, 50, 1, false),
+        Create(Keys.AcronisStatus, "Acronis: estado da proteção (1 aviso, 2 erro)", 1, 2, 1, false),
+        Create(Keys.AcronisSync, "Acronis: minutos sem sincronizar", 60, 180, 1, false),
     ];
 }
 

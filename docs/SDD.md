@@ -1478,7 +1478,7 @@ O token é guardado em memória até 60 s antes de vencer. Nada é escrito no Ac
 - Nova página **Backup externo**: cartão da integração (estado, última sincronização, erro), lista de máquinas com
   estado, planos, último sucesso ("há 5 h"), próxima execução e servidor do BIM ligado. Botões "Configurar",
   "Testar conexão" e "Sincronizar agora".
-- Ver a página: `databases.read`. Configurar/sincronizar: `alerts.manage` (mesmo nível dos canais de notificação).
+- Ver a página: `servers.read`. Configurar/sincronizar: `alerts.manage` (mesmo nível dos canais de notificação).
   Toda mudança de configuração é auditada, sem o segredo.
 
 ### 28.5 Testes (TDD)
@@ -1497,3 +1497,17 @@ O token é guardado em memória até 60 s antes de vencer. Nada é escrito no Ac
   ausentes, para em 50 páginas e registra o que não entendeu. Validar com a conta real do responsável antes de confiar
   nos alertas (homologação H12).
 - Clientes de API criados no nível do parceiro precisam do tenant do cliente (segundo passo do token).
+
+### 28.7 Resultados (2026-12-10)
+
+- Testes: unidade 499, API 120 (inclui o cliente contra um servidor local que imita o Acronis: token Basic, token do
+  cliente, paginação e cache do token) e web 183 passam.
+- Laboratório (`acronis_e2e.py`, na nuvem; o `hooks` imita o Acronis com páginas de 2 máquinas): secret errado recusado
+  com 401 sem vazar o secret; 3 máquinas sincronizadas em 2 páginas, `sql-01.lab.local` e `sql-02.lab.local` ligadas a
+  SQL-01 e SQL-02; backup do SQL-01 "falha" há 60 h: incidente crítico no SQL-01 em 15 s, com webhook `opened`; backup
+  volta: alertas normalizam e o incidente encerra sozinho em 15 s, com webhook `resolved`.
+- Achado: como o incidente agrupa tudo do servidor (RF132), um alerta novo que entra num incidente já crítico não gera
+  aviso novo (só abertura, agravamento e resolução avisam). No laboratório o disco do host passa de 75 % e mantinha o
+  incidente do SQL-01 aberto; o roteiro desliga a regra de disco durante o teste. Avisar também quando um alerta novo
+  entra no incidente fica como melhoria.
+- Pendente: homologação H12 com a conta real do Acronis (formato da paginação e dos estados, §28.6).

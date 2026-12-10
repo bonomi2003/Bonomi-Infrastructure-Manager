@@ -129,6 +129,14 @@ internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe
                     var n = await sp.GetRequiredService<Bonomi.BIM.Application.Databases.DatabaseService>().RequestDueRestoreTestsAsync(stoppingToken);
                     if (n > 0) logger.LogInformation("Teste de restauração semanal pedido para {Count} banco(s).", n);
                 });
+            // Acronis (SDD §28, D44): confere a cada minuto se a sincronização venceu.
+            if (tick % 12 == 6)
+                await Safe("Acronis", async sp =>
+                {
+                    var svc = sp.GetRequiredService<Bonomi.BIM.Application.Acronis.AcronisService>();
+                    var r = await svc.SyncIfDueAsync(TimeSpan.FromMinutes((await svc.GetAsync(stoppingToken)).SyncMinutes), stoppingToken);
+                    if (r is { Ok: false }) logger.LogWarning("Acronis: sincronização falhou: {Error}", r.Error);
+                });
             if (DateTimeOffset.UtcNow - lastRetention > TimeSpan.FromHours(1))
             {
                 lastRetention = DateTimeOffset.UtcNow;

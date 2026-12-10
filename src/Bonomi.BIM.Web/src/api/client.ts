@@ -3,7 +3,7 @@ import type {
   Backup, Container, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
-  NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore, ServerDetail, CreateServer, RegisterServerResult, MetricSample,
+  NotificationChannel, SaveChannel, AcronisIntegration, SaveAcronisIntegration, AcronisSyncResult, AcronisWorkload, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore, ServerDetail, CreateServer, RegisterServerResult, MetricSample,
   EnvironmentInfo, ProjectInfo, SaveProject, SaveEnvironment,
 } from './types';
 import { auditQuery } from '../lib/monitoring';
@@ -162,6 +162,11 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     resolveIncident: (incidentId: string, rootCause: string) => request<Incident>('POST', `/api/v1/incidents/${id(incidentId)}/resolve`, { rootCause }),
     listChannels: () => request<NotificationChannel[]>('GET', '/api/v1/notification-channels'),
     saveChannel: (kind: string, body: SaveChannel) => request<NotificationChannel>('PUT', `/api/v1/notification-channels/${id(kind.toLowerCase())}`, body),
+    getAcronis: () => request<AcronisIntegration>('GET', '/api/v1/integrations/acronis'),
+    saveAcronis: (body: SaveAcronisIntegration) => request<AcronisIntegration>('PUT', '/api/v1/integrations/acronis', body),
+    testAcronis: () => request<AcronisSyncResult>('POST', '/api/v1/integrations/acronis/test'),
+    syncAcronis: () => request<AcronisSyncResult>('POST', '/api/v1/integrations/acronis/sync'),
+    listAcronisWorkloads: () => request<AcronisWorkload[]>('GET', '/api/v1/integrations/acronis/workloads'),
     testChannel: (kind: string) => request<{ ok: boolean; error: string | null }>('POST', `/api/v1/notification-channels/${id(kind.toLowerCase())}/test`),
     listDeliveries: () => request<NotificationDelivery[]>('GET', '/api/v1/notification-deliveries?take=100'),
     listAudit: (filter: AuditFilter) => request<AuditPage>('GET', `/api/v1/audit${auditQuery(filter)}`),

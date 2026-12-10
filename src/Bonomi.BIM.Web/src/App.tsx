@@ -15,6 +15,7 @@ import { IncidentsPage } from './pages/IncidentsPage';
 import { AlertsPage } from './pages/AlertsPage';
 import { AuditPage } from './pages/AuditPage';
 import { EnvironmentsPage } from './pages/EnvironmentsPage';
+import { OffsiteBackupPage } from './pages/OffsiteBackupPage';
 import { DEFAULT_ENVIRONMENT_ID, ENVIRONMENT_KEY, environmentLabel, pickEnvironment } from './lib/environments';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
@@ -26,7 +27,7 @@ import { createDashboardRealtime, type RealtimeSource } from './api/realtime';
 import type { CurrentUser, EnvironmentInfo } from './api/types';
 
 const TOKEN_KEY = 'bim.token';
-const IMPLEMENTED = ['Visão geral', 'Servidores', 'Containers', 'Bancos', 'Sincronização', 'Failover', 'Aplicações', 'Incidentes', 'Alertas', 'Auditoria', 'Configurações'];
+const IMPLEMENTED = ['Visão geral', 'Servidores', 'Containers', 'Bancos', 'Backup externo', 'Sincronização', 'Failover', 'Aplicações', 'Incidentes', 'Alertas', 'Auditoria', 'Configurações'];
 
 export default function App() {
   const [mode, setMode] = useState<ThemeMode>(() => (localStorage.getItem('bim.theme') as ThemeMode) ?? 'dark');
@@ -120,6 +121,7 @@ export default function App() {
             loadBackupPolicy={api.getBackupPolicy} saveBackupPolicy={api.saveBackupPolicy}
             pointInTime={api} canRestore={user.permissions.includes('restores.run')} />
         )}
+        {page === 'Backup externo' && <OffsiteBackupPage api={api} canManage={user.permissions.includes('alerts.manage')} />}
         {page === 'Sincronização' && (
           <SyncPage loadGroups={api.listSyncGroups} loadOperations={api.listSyncOperations} pause={api.pauseSyncGroup}
             resume={api.resumeSyncGroup} canManage={user.permissions.includes('sync.manage')} loadServers={api.listServers}

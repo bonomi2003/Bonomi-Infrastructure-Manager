@@ -91,6 +91,7 @@ v1.MapDatabaseEndpoints();
 v1.MapSyncEndpoints();
 v1.MapFailoverEndpoints();
 v1.MapMonitoringEndpoints();
+v1.MapAcronisEndpoints();
 app.MapHub<DashboardHub>(DashboardHub.Path);
 app.MapAgentGateway();
 

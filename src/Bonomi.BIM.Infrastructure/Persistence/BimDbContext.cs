@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Bonomi.BIM.Domain.Acronis;
 using Bonomi.BIM.Domain.Agents;
 using Bonomi.BIM.Domain.Alerts;
 using Bonomi.BIM.Domain.Applications;
@@ -42,6 +43,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<Incident> Incidents => Set<Incident>();
     public DbSet<NotificationChannel> NotificationChannels => Set<NotificationChannel>();
     public DbSet<NotificationDelivery> NotificationDeliveries => Set<NotificationDelivery>();
+    public DbSet<AcronisIntegration> AcronisIntegrations => Set<AcronisIntegration>();
+    public DbSet<AcronisWorkload> AcronisWorkloads => Set<AcronisWorkload>();
 
     /// <summary>Chave do lock consultivo que serializa a cauda da cadeia de auditoria no PostgreSQL.</summary>
     public const long AuditChainLockKey = 0x42494D_0001;
@@ -456,6 +459,30 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
                     v => new Dictionary<string, string>(v)));
             e.Property(x => x.ProtectedSecret).HasMaxLength(4000);
             e.Property(x => x.LastError).HasMaxLength(1000);
+        });
+
+        // Acronis Cyber Protect Cloud (SDD §28).
+        b.Entity<AcronisIntegration>(e =>
+        {
+            e.ToTable("acronis_integration");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.DatacenterUrl).HasMaxLength(300);
+            e.Property(x => x.ClientId).HasMaxLength(200);
+            e.Property(x => x.TenantId).HasMaxLength(64);
+            e.Property(x => x.ProtectedSecret).HasMaxLength(4000);
+            e.Property(x => x.LastError).HasMaxLength(500);
+        });
+
+        b.Entity<AcronisWorkload>(e =>
+        {
+            e.ToTable("acronis_workloads");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.ExternalId).HasMaxLength(200);
+            e.HasIndex(x => x.ExternalId).IsUnique();
+            e.Property(x => x.Name).HasMaxLength(200);
+            e.Property(x => x.Status).HasMaxLength(50);
+            e.Property(x => x.Plans).HasMaxLength(500);
+            e.HasIndex(x => x.ServerId);
         });
 
         b.Entity<NotificationDelivery>(e =>

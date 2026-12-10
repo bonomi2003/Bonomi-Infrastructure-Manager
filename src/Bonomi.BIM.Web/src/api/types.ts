@@ -640,3 +640,16 @@ export interface CreateServer {
 }
 export interface RegisterServerResult { server: ServerDetail; enrollmentToken: string; enrollmentTokenExpiresAt: string }
 export interface MetricSample { cpuPercent: number; memoryPercent: number; diskPercent: number; collectedAt: string }
+
+// Acronis Cyber Protect Cloud (SDD §28)
+export interface AcronisIntegration {
+  configured: boolean; enabled: boolean; datacenterUrl: string | null; clientId: string | null; tenantId: string | null;
+  secretConfigured: boolean; lastSyncAt: string | null; lastAttemptAt: string | null; lastError: string | null; machines: number; syncMinutes: number;
+}
+export interface SaveAcronisIntegration { enabled: boolean; datacenterUrl: string; clientId: string; tenantId: string | null; clientSecret: string | null }
+export interface AcronisSyncResult { ok: boolean; machines: number; added: number; removed: number; error: string | null }
+export interface AcronisWorkload {
+  id: string; externalId: string; name: string; status: string; statusLevel: number; plans: string | null; hasBackupPlan: boolean;
+  lastBackupRun: string | null; lastBackupSuccess: string | null; nextBackupRun: string | null; hoursSinceSuccess: number | null;
+  serverId: string | null; serverName: string | null; removed: boolean; updatedAt: string;
+}

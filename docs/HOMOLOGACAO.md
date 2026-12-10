@@ -79,6 +79,7 @@ Rode em janela combinada, com a equipe do Fiado Digital avisada. Anote horários
 | H8 | CT013 primário antigo volta | Religar o SQL-01 | O agente deixa o banco `READ_ONLY`; nenhuma gravação nele |
 | H9 | CT017 failback | Failover → Reconstruir SQL-01 e depois troca planejada de volta | SQL-01 primário de novo, sem perda de dados |
 | H11 | RF074 ponto no tempo | Anotar a hora, apagar uma linha de teste numa tabela de teste do `FiadoDigital`; Bancos → Restaurar a ponto no tempo, com a hora anotada | Banco novo com a linha; CHECKDB OK; `FiadoDigital` intacto. Apagar a cópia no fim |
+| H12 | RF071 Acronis (SDD §28) | No console do Acronis Cyber Protect Cloud, criar um cliente de API só leitura; Backup externo → Configurar com a URL do datacenter, client id e secret; Testar conexão e Sincronizar agora | As máquinas do Acronis aparecem com estado e último backup iguais ao console; as que têm o mesmo nome dos servidores do BIM ficam ligadas. Opcional: pausar um plano por 26 h e ver o alerta |
 | H10 | Auditoria | Tela Auditoria, filtro do período dos testes, exportar CSV | Todas as ações acima registradas; cadeia válida |
 
 ## 6. Planilha de aceite
@@ -96,7 +97,7 @@ Rode em janela combinada, com a equipe do Fiado Digital avisada. Anote horários
 
 | Cenário | Data/hora | Responsável | Resultado | Observações |
 | --- | --- | --- | --- | --- |
-| H1 a H11 | | | | |
+| H1 a H12 | | | | |
 
 Aceite: ______________________ (Bonomi)   Data: ___/___/______
 
