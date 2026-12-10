@@ -34,9 +34,10 @@ public class AlertRuleTests
         Assert.Equal((2d, 3d), (d["health.failures"].Warning, d["health.failures"].Critical));
         Assert.True(d["ssl.expiry"].LowerIsWorse);
         Assert.Equal((1d, 1d), (d["restore.test.failed"].Warning, d["restore.test.failed"].Critical)); // crítico na primeira falha (SDD §19.3)
+        Assert.Equal((3d, 5d), (d["container.restart-loop"].Warning, d["container.restart-loop"].Critical)); // SDD §24, D23
         Assert.Equal((1d, 2d), (d["sqlserver.auto-close"].Warning, d["sqlserver.auto-close"].Critical)); // SDD §25, D27
         Assert.Equal((30d, 120d), (d["sqlserver.blocking"].Warning, d["sqlserver.blocking"].Critical)); // SDD §25, D28
-        Assert.Equal(12, d.Count);
+        Assert.Equal(13, d.Count);
     }
 }
 

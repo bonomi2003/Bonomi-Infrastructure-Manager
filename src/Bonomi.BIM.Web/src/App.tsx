@@ -111,7 +111,8 @@ export default function App() {
         )}
         {page === 'Containers' && (
           <ContainersPage loadContainers={api.listContainers} runAction={api.containerAction}
-            canOperate={user.permissions.includes('docker.operate')} realtime={realtime} />
+            canOperate={user.permissions.includes('docker.operate')} realtime={realtime}
+            tools={api} canReadLogs={user.permissions.includes('docker.logs')} />
         )}
         {page === 'Bancos' && (
           <DatabasesPage loadDatabases={api.listDatabases} loadBackups={api.listBackups} requestBackup={api.requestBackup}

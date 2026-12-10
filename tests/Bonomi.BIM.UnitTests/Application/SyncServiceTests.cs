@@ -140,6 +140,42 @@ public class SyncServiceTests
         Assert.False(s.IsPaused);
     }
 
+    [Fact, Trait("Req", "RF085")]
+    public async Task Direct_shipping_pins_both_agents_certificates()
+    {
+        // SDD §23: o primário recebe o endpoint e o thumbprint do receptor; o secundário, quem pode enviar.
+        var primary = await AgentAsync("SQL-01", Db("FiadoDigital"));
+        var secondary = await AgentAsync("SQL-02");
+        var group = await _sut.CreateGroupAsync(new CreateSyncGroupRequest("G", primary.ServerId, ["FiadoDigital"],
+            [new SyncSecondaryRequest(secondary.ServerId, "", "agent02:8444")]), Dba, default);
+
+        var p = Assert.Single(await _sut.GetAssignmentsAsync(primary.AgentId, primary.Thumb, default));
+        var t = Assert.Single(p.Targets!);
+        Assert.Equal(secondary.ServerId, t.ServerId);
+        Assert.Equal("agent02:8444", t.AgentEndpoint);
+        Assert.Equal(secondary.AgentId, t.PeerAgentId);
+        Assert.Equal(secondary.Thumb, t.PeerThumbprint);
+        Assert.Empty(p.Destinations); // nada pela pasta compartilhada
+
+        var s = Assert.Single(await _sut.GetAssignmentsAsync(secondary.AgentId, secondary.Thumb, default));
+        var sender = Assert.Single(s.AllowedSenders!);
+        Assert.Equal(primary.AgentId, sender.AgentId);
+        Assert.Equal(primary.Thumb, sender.Thumbprint);
+
+        var dto = (await _sut.GetGroupAsync(group.Id, default))!;
+        Assert.Equal("agent02:8444", dto.Members!.Single(m => m.ServerId == secondary.ServerId).AgentEndpoint);
+    }
+
+    [Fact]
+    public async Task Changing_shipping_to_direct_is_audited()
+    {
+        var (_, secondary, group) = await GroupAsync();
+        var member = group.Members!.Single(m => m.ServerId == secondary.ServerId);
+        await _sut.ChangeShippingPathAsync(group.Id, member.MemberId, new ChangeShippingPathRequest("", "agent02:8444"), Dba, default);
+        var entry = Assert.Single(_audit.Entries, e => e.Action == "sync.group.shipping-path");
+        Assert.Contains("agent02:8444", entry.Details);
+    }
+
     [Fact, Trait("Req", "CT022")]
     public async Task Assignments_require_the_agent_certificate()
     {

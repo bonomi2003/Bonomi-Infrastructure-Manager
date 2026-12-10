@@ -176,6 +176,14 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.StatusText).HasMaxLength(DockerContainer.MaxStatusLength);
             e.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
             e.Ignore(x => x.ShortId);
+            e.Ignore(x => x.RestartsInWindow);
+            e.Ignore(x => x.IsRestartLooping);
+            e.Property(x => x.RestartPolicy).HasMaxLength(50);
+            e.Property(x => x.ComposeProject).HasMaxLength(DockerContainer.MaxNameLength);
+            e.Property(x => x.ComposeService).HasMaxLength(DockerContainer.MaxNameLength);
+            e.Property(x => x.Ports).HasMaxLength(DockerContainer.MaxDetailLength);
+            e.Property(x => x.Networks).HasMaxLength(DockerContainer.MaxDetailLength);
+            e.Property(x => x.Mounts).HasMaxLength(DockerContainer.MaxDetailLength);
             e.HasIndex(x => new { x.ServerId, x.ContainerId }).IsUnique();
         });
 
@@ -270,6 +278,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
                 m.Property(x => x.Role).HasConversion<string>().HasMaxLength(20);
                 m.Property(x => x.ShippingPath).HasMaxLength(ReplicationGroup.MaxPathLength);
                 m.Property(x => x.SqlEndpoint).HasMaxLength(255);
+                m.Property(x => x.AgentEndpoint).HasMaxLength(255);
                 m.HasIndex(x => x.ServerId);
             });
             e.Navigation(x => x.Members).HasField("_members").UsePropertyAccessMode(PropertyAccessMode.Field);

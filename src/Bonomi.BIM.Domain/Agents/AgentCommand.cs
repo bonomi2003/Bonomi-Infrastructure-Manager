@@ -32,6 +32,12 @@ public enum AgentCommandType
     TestShippingPath,
     /// <summary>Remove um container parado, sem force (SDD §21.6).</summary>
     RemoveContainer,
+    /// <summary>Últimas linhas do log de um container, sob demanda (SDD §24, D20).</summary>
+    ContainerLogs,
+    /// <summary>Volumes e redes do Docker do servidor (SDD §24, D24).</summary>
+    ListDockerResources,
+    /// <summary>Limites de CPU/memória e política de reinício (SDD §24, D26).</summary>
+    UpdateContainer,
     /// <summary>Consultas pesadas, bloqueios ou deadlocks, sob demanda (SDD §25, D29).</summary>
     SqlDiagnostics,
     /// <summary>Desliga AUTO_CLOSE/AUTO_SHRINK e liga PAGE_VERIFY CHECKSUM (SDD §25, D27).</summary>

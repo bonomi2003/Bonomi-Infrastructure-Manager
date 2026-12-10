@@ -1440,6 +1440,123 @@ Achados que mudaram o desenho:
 3. **Topologia do teste de rede.** Isolar o agente junto com o SQL numa rede vazia também corta o agente do próprio SQL,
    o que não acontece num servidor real (agente e SQL na mesma máquina). O cenário cria uma rede só dos dois.
 
+## 23. Sprint 13 — Envio de backups direto entre agentes (D6, RF085)
+
+### 23.1 Problema
+
+A pasta de entrega (D6, §15.2) exige que o primário enxergue a pasta de entrada do secundário por SMB/NFS. Isso
+abre um compartilhamento entre servidores, depende de credenciais do sistema operacional e foi o que travou o grupo
+do laboratório (caminho UNC num agente Linux, §21). Com o envio direto, o primário fala só com o agente do
+secundário, pelo mesmo tipo de canal mTLS que os agentes já usam com o BIM.
+
+### 23.2 Decisões
+
+| # | Decisão |
+| --- | --- |
+| D14 | O agente pode abrir um **receptor** gRPC (HTTP/2 + TLS) na porta `Agent:Peer:Port` (padrão 8444, 0 = desligado), em `Agent:Peer:Bind`. Certificado de cliente obrigatório nos dois sentidos. |
+| D15 | Confiança entre agentes = cadeia até a CA do BIM **e** thumbprint vigente fixado pelo BIM. O BIM manda, na atribuição, o thumbprint de quem pode enviar (para o secundário) e de quem recebe (para o primário). Agente revogado ou com certificado trocado perde o acesso no próximo ciclo. |
+| D16 | O receptor só aceita do primário da **geração atual** do grupo. Um antigo primário isolado (geração menor) não consegue entregar nada: barreira extra contra split-brain. |
+| D17 | O formato no destino é o mesmo da pasta de entrega: `{pasta}/{banco}/{arquivo}` + manifesto, `.partial`, SHA-256 conferido, rename e manifesto por último. O `RestoreWorker` não muda. O receptor grava na pasta de entrada **local** do próprio secundário (`Agent:SqlServer:InboxDirectory`, ou `LocalInboxDirectory` quando o agente a vê em outro caminho). |
+| D18 | Certificados de agente passam a ter EKU `clientAuth` + `serverAuth`. Agente com certificado antigo (só `clientAuth`) renova sozinho no próximo ciclo e só então liga o receptor. |
+| D19 | O modo é por membro: com `AgentEndpoint` preenchido, o envio para aquele membro é direto; sem, continua pela pasta (compatível com os grupos existentes). |
+
+### 23.3 Protocolo (`peer_shipping.proto`)
+
+- `Has(group_id, generation, database, file_name, sha256) → exists`: o primário pergunta antes de mandar (idempotente).
+- `Ship(stream ShipChunk) → ShipReply`: a primeira mensagem traz o cabeçalho (grupo, geração, manifesto); as
+  seguintes, blocos de até 256 KB. O receptor grava em `.partial`, confere tamanho e SHA-256, renomeia e grava o
+  manifesto. Falha devolve o motivo e apaga o `.partial`.
+- Autorização no receptor: certificado do cliente válido pela CA, `CN` = servidor primário do grupo na atribuição
+  em cache, thumbprint igual ao fixado, papel local `Secondary` no grupo e geração igual. Nome de banco e de
+  arquivo são validados (só os bancos do grupo, nome sem separadores de caminho).
+
+### 23.4 Modelo e API
+
+- `ReplicationMember.AgentEndpoint` (`host:porta` do receptor do agente daquele servidor).
+- `PUT /sync-groups/{id}/failover-settings`: cada endpoint ganha `agentEndpoint` opcional.
+- Cadastro do grupo e `PUT .../members/{memberId}/shipping-path`: `agentEndpoint` opcional.
+- Atribuição do primário: `Targets` = [{membro, pasta, `agentEndpoint`, servidor, thumbprint}].
+  Atribuição do secundário: `AllowedSenders` = [{servidor, thumbprint}] (o primário atual).
+- Tela Sincronização: no cadastro/edição da réplica, "Envio: pasta compartilhada | direto entre agentes" com o
+  endpoint do agente. No modo direto não há pasta: o secundário recebe na sua pasta de entrada local.
+- Troca planejada no modo direto: o passo `FencePrimary` manda ao antigo primário o alvo (`ShippingTarget` com
+  thumbprint e geração base) e o tail-log vai pelo receptor do alvo. Sem pasta informada, o antigo primário vira
+  secundário se tiver `AgentEndpoint`; sem pasta e sem endpoint a promoção planejada é recusada.
+- Reconstrução (failback) no modo direto não pede pasta. Failover não planejado continua isolando o antigo primário
+  (Fenced), com ou sem endpoint.
+- Tela Failover: endereço do agente de cada membro nas configurações; reconstrução sem pasta quando o membro tem
+  envio direto.
+
+### 23.5 Testes
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | endpoint do agente validado (`host:porta`); troca de envio auditada; atribuição monta alvos e remetentes |
+| Agente | receptor grava atômico e confere hash; rejeita thumbprint desconhecido, geração antiga, banco fora do grupo e nome com caminho; `Has` evita reenvio; primário usa o envio direto quando há endpoint e a pasta quando não há; certificado sem `serverAuth` pede renovação |
+| Integração | dois agentes com certificados reais da CA trocando um backup por mTLS em `localhost` |
+| API | `agentEndpoint` no cadastro e nas configurações; atribuições com thumbprints |
+| Laboratório | `deploy/lab/direct_shipping_e2e.py`: grupo LAB no modo direto, troca planejada ida e volta sem pasta. Passou em 2026-12-10 (RPO 0, RTO 38 s e 39 s). |
+
+## 24. Sprint 14 — Docker completo (RF038, RF039, RF041–RF044)
+
+### 24.1 Problema
+
+O módulo Docker (§13) lista containers e faz start/stop/restart/remover. Para operar o dia a dia ainda falta:
+ver os logs sem entrar no servidor, saber quais containers estão em loop de reinício, enxergar volumes, redes e as
+stacks do Compose, e ajustar limites de CPU/memória e a política de reinício sem recriar o container.
+
+### 24.2 Decisões
+
+| # | Decisão |
+| --- | --- |
+| D20 | **Logs sob demanda**, nunca coletados continuamente: comando `ContainerLogs` com `tail` (1–2000 linhas, padrão 200) e `sinceMinutes` opcional. O agente lê `GET /containers/{id}/logs` com stdout+stderr e timestamps, separa o fluxo multiplexado (cabeçalho de 8 bytes quando não há TTY) e devolve as últimas linhas até 60 000 caracteres (o limite do resultado de uma operação). Leitura não exige `Agent:Docker:AllowOperations`. |
+| D21 | Logs podem ter dados sensíveis: nova permissão `docker.logs` (Super admin, Admin de infraestrutura, DevOps e Operador). Cada leitura é auditada (`docker.container.logs`), sem guardar o conteúdo na auditoria. O resultado fica só na operação, que expira com a retenção de operações. |
+| D22 | **Inventário detalhado** no mesmo ciclo de 15 s: o agente faz `inspect` de cada container (no máximo 4 em paralelo) e envia número de reinícios, política de reinício, projeto e serviço do Compose (labels `com.docker.compose.*`), portas publicadas, redes, montagens e limites de CPU (`NanoCpus`) e memória. |
+| D23 | **Loop de reinício**: o BIM conta os reinícios numa janela fixa de 10 min por container. Estado `restarting` ou 3+ reinícios na janela = em loop. A regra de alerta `container.restart-loop` (alerta 3, crítico 5 reinícios) abre incidente no servidor raiz e entra na mesma deduplicação da §17. |
+| D24 | **Volumes e redes sob demanda** (comando `ListDockerResources`, leitura): nome, driver, ponto de montagem/escopo, sub-rede e quais containers usam cada um. Não é persistido, porque muda pouco e o inventário já diz quem usa o quê. |
+| D25 | **Stacks do Compose** são o agrupamento pelo label `com.docker.compose.project`. Ação na stack (iniciar, parar, reiniciar) = um comando por container elegível, numa única chamada auditada `docker.stack.{ação}`. O BIM não roda `docker compose` (não tem o arquivo); recriar a stack continua fora do escopo. |
+| D26 | **Editar container** = `POST /containers/{id}/update`: CPUs (0,01–64), memória (6 MB–1 TB, swap = 2× a memória, como no `docker run`) e política de reinício (`no`, `always`, `unless-stopped`, `on-failure[:máx]`). Valor vazio mantém o atual: o Docker não remove limites sem recriar o container. Exige `docker.operate` e `AllowOperations` e é auditado com antes/depois. |
+
+### 24.3 Contratos
+
+- `ContainerReport`/`ContainerInfo` ganham: `RestartCount`, `RestartPolicy`, `ComposeProject`, `ComposeService`,
+  `Ports`, `Networks`, `Mounts`, `CpuLimit` (núcleos) e `MemoryLimitBytes`. São opcionais, então um agente antigo continua funcionando.
+- Novos `AgentCommandType`: `ContainerLogs`, `ListDockerResources`, `UpdateContainer`.
+- API:
+  - `POST /docker/containers/{id}/logs` com `{tail, sinceMinutes}` → 202 (`docker.logs`). O texto chega no resultado da operação.
+  - `POST /docker/servers/{serverId}/resources` → 202 (`servers.read`), com o JSON de volumes e redes no resultado.
+  - `PUT /docker/containers/{id}/settings` com `{cpus, memoryMb, restartPolicy}` → 202 (`docker.operate`).
+  - `GET /docker/stacks?serverId=` → stacks com os containers e o estado agregado.
+  - `POST /docker/stacks/{serverId}/{project}/{start|stop|restart}` → 202 com as operações criadas (`docker.operate`).
+- `ContainerDto` ganha os campos do inventário e `RestartLoop` (bool) e `RestartsInWindow`.
+
+### 24.4 Tela Containers
+
+- Abas **Containers**, **Stacks**, **Volumes** e **Redes**.
+- Na linha do container:
+  - chip "Em loop" (vermelho) e número de reinícios;
+  - Compose (projeto/serviço);
+  - portas;
+  - limites;
+  - botões **Logs** e **Editar**.
+- O diálogo de logs tem linhas (200/500/2000), "últimos N minutos", Atualizar, quebra de linha e busca simples no texto.
+- O diálogo Editar traz CPUs, memória (MB) e a política de reinício, com o valor atual preenchido.
+- Stacks: a lista por projeto, com os serviços e os botões Iniciar, Parar e Reiniciar.
+- Volumes e Redes: o servidor e o botão Atualizar. O resultado vem do agente.
+
+### 24.5 Testes
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | janela de reinícios (conta, reinicia após 10 min, `restarting` = loop); validação de CPUs, memória e política; ações da stack só em containers elegíveis |
+| Agente | separação do fluxo multiplexado (stdout/stderr, quadros quebrados, TTY); corte em 60 000 caracteres mantendo o fim; `inspect` → campos do inventário; `update` monta o corpo certo; logs funcionam com `AllowOperations=false`, update não |
+| Aplicação/API | permissões (`docker.logs`, `docker.operate`); auditoria; stacks agrupadas; alerta de loop abre incidente |
+| Web | abas, chip de loop, diálogo de logs, edição, ações da stack |
+| Laboratório | `deploy/lab/docker_e2e.py`: logs do `writer`, volumes e redes, edição conferida no `docker inspect`, container `crashloop` (sai com erro, `restart: always`) em loop em 30 s, incidente crítico em 40 s e fechado 20 s depois da remoção. Passou em 2026-12-10. |
+
+Achado no laboratório: um container removido não é mais observado, então o alerta dele ficaria aberto para sempre. O
+avaliador agora devolve ao normal os alertas de `container.restart-loop` de containers que sumiram do inventário.
+
 ## 25. Sprint 15 — Diagnóstico do SQL Server e novo banco (RF052–RF056, RF062)
 
 ### 25.1 Problema

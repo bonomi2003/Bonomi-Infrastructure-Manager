@@ -134,6 +134,53 @@ docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock
   -v ./deploy/lab:/suite:ro bootstrap python -u /suite/auto_failover_e2e.py
 ```
 
+## Envio direto entre agentes (sprint 13, SDD §23)
+
+Os agentes do SQL-01 e do SQL-02 abrem um recebedor mTLS na porta 8444 (`Agent__Peer__Port`). Com o endereço do
+agente configurado, o primário entrega os backups direto ao agente do secundário, sem pasta compartilhada.
+
+Pela tela:
+1. **Failover → Configurar**: preencha "Endereço do agente" de cada membro (`agent01:8444` e `agent02:8444`).
+2. **Sincronização → Editar** o grupo: em "Forma de envio para SQL-02" escolha **Direto entre agentes (mTLS)** com
+   `agent02:8444`. A coluna Secundário passa a mostrar `direto: agent02:8444`.
+3. A troca planejada e a reconstrução não pedem mais pasta: o antigo primário volta como réplica pelo recebedor dele.
+
+Roteiro automático (precisa do grupo LAB saudável com o SQL-01 primário):
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v ./deploy/lab:/suite:ro bootstrap python -u /suite/direct_shipping_e2e.py
+```
+
+Resultado na nuvem (2026-12-10): réplica restaurando pelo envio direto em 40 s, troca planejada para o SQL-02 com
+RPO 0 e RTO 38 s, volta para o SQL-01 com RPO 0 e RTO 39 s.
+
+Agentes com certificado emitido antes do sprint 13 renovam sozinhos no primeiro ciclo (o certificado novo vale também
+como servidor) e só então aceitam conexões no recebedor.
+
+## Docker completo (sprint 14, SDD §24)
+
+Na tela **Containers**:
+- O botão **Logs** traz as últimas linhas pedidas ao agente. Dá para escolher 200, 500 ou 2000 linhas e o período, e procurar no texto.
+- O botão **Editar** muda CPUs, memória e a política de reinício sem recriar o container.
+- O chip **Em loop** aparece quando o container reinicia 3 vezes ou mais em 10 minutos, ou fica em `restarting`. Ele também abre um incidente no servidor.
+- Aba **Stacks**: os projetos do Compose. Aqui aparece o `bim-lab`, com iniciar, parar e reiniciar a stack toda.
+- Aba **Volumes e redes**: escolha o servidor e clique em Consultar.
+
+Roteiro automático. Ele edita o `writer` (deixa 1 CPU e 512 MB) e cria e apaga um container `bim-lab-crashloop`:
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v ./deploy/lab:/suite:ro bootstrap python -u /suite/docker_e2e.py
+```
+
+Resultado na nuvem (2026-12-10):
+- logs em 6 s;
+- 16 volumes e 4 redes;
+- edição conferida no `docker inspect`;
+- o loop detectado 30 s depois de criado;
+- incidente crítico no SQL-01 em 40 s, fechado 20 s depois da remoção do container.
+
 ## Diagnóstico do SQL Server e novo banco (sprint 15, SDD §25)
 
 Na tela **Bancos**:

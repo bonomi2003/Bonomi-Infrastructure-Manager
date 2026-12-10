@@ -1,6 +1,6 @@
 import type {
   AutomaticFailover, AutomaticFailoverSettings,
-  Backup, Container, CreateDatabase, DiagnosticsKind, QueryOrder, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
+  Backup, Container, ContainerAction, ContainerSettings, DockerStack, CreateDatabase, DiagnosticsKind, QueryOrder, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
   NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore, ServerDetail, CreateServer, RegisterServerResult, MetricSample,
@@ -72,6 +72,15 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     deleteEnvironment: (id: string) => request<void>('DELETE', `/api/v1/environments/${encodeURIComponent(id)}`),
     listContainers: (serverId?: string) =>
       request<Container[]>('GET', `/api/v1/docker/containers${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
+    requestLogs: (id: string, body: { tail: number; sinceMinutes: number | null }) =>
+      request<OperationAccepted>('POST', `/api/v1/docker/containers/${encodeURIComponent(id)}/logs`, body),
+    saveSettings: (id: string, body: ContainerSettings) =>
+      request<OperationAccepted>('PUT', `/api/v1/docker/containers/${encodeURIComponent(id)}/settings`, body),
+    requestResources: (serverId: string) =>
+      request<OperationAccepted>('POST', `/api/v1/docker/servers/${encodeURIComponent(serverId)}/resources`),
+    listStacks: () => request<DockerStack[]>('GET', '/api/v1/docker/stacks'),
+    stackAction: (serverId: string, project: string, action: string) =>
+      request<OperationAccepted[]>('POST', `/api/v1/docker/stacks/${encodeURIComponent(serverId)}/${encodeURIComponent(project)}/${action}`),
     containerAction: (id: string, action: ContainerAction, idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/docker/containers/${encodeURIComponent(id)}/${action}`, undefined,
         { 'Idempotency-Key': idempotencyKey }),
@@ -113,8 +122,8 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
       request<SyncOperation[]>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/operations?take=100`),
     createSyncGroup: (body: CreateSyncGroup) => request<SyncGroup>('POST', '/api/v1/sync-groups', body),
     pauseSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/pause`),
-    changeShippingPath: (groupId: string, memberId: string, shippingPath: string) =>
-      request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/shipping-path`, { shippingPath }),
+    changeShippingPath: (groupId: string, memberId: string, shippingPath: string, agentEndpoint: string | null = null) =>
+      request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/shipping-path`, { shippingPath, agentEndpoint }),
     removeSyncGroup: (groupId: string, reason: string) =>
       request<void>('DELETE', `/api/v1/sync-groups/${encodeURIComponent(groupId)}?reason=${encodeURIComponent(reason)}`),
     browseFolders: (serverId: string) => request<OperationAccepted>('POST', `/api/v1/servers/${encodeURIComponent(serverId)}/shipping-folders/browse`),

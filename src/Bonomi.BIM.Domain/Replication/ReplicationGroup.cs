@@ -22,6 +22,8 @@ public sealed class ReplicationMember
     public string? ShippingPath { get; internal set; }
     /// <summary>host:porta do SQL Server como os outros agentes o enxergam (sonda de quórum e roteamento, SDD §16.2).</summary>
     public string? SqlEndpoint { get; internal set; }
+    /// <summary>host:porta do receptor do agente deste servidor; preenchido, o envio para ele é direto por mTLS (SDD §23).</summary>
+    public string? AgentEndpoint { get; internal set; }
 }
 
 public sealed record ReplicationGroupDefinition(
@@ -33,7 +35,8 @@ public sealed record ReplicationGroupDefinition(
     LagThresholds Lag,
     FailoverMode FailoverMode,
     IReadOnlyCollection<string> Databases,
-    IReadOnlyDictionary<Guid, string> ShippingPaths);
+    IReadOnlyDictionary<Guid, string> ShippingPaths,
+    IReadOnlyDictionary<Guid, string?>? AgentEndpoints = null);
 
 /// <summary>Grupo de sincronização (seção 13.3). Detém a geração (época) da autoridade de escrita.</summary>
 public sealed class ReplicationGroup
@@ -166,10 +169,15 @@ public sealed class ReplicationGroup
         if (databases.Any(n => n.Length > 128)) throw new DomainException("Nome de banco acima de 128 caracteres.");
         foreach (var s in d.SecondaryServerIds)
         {
+            var direct = !string.IsNullOrWhiteSpace(d.AgentEndpoints?.GetValueOrDefault(s));
             if (!d.ShippingPaths.TryGetValue(s, out var path) || string.IsNullOrWhiteSpace(path))
-                throw new DomainException("Cada secundário precisa da pasta de entrega.");
+            {
+                if (direct) continue; // envio direto: a pasta é a de entrada do próprio agente (SDD §23)
+                throw new DomainException("Cada secundário precisa da pasta de entrega ou do endpoint do agente.");
+            }
             if (path.Trim().Length > MaxPathLength) throw new DomainException("Pasta de entrega muito longa.");
         }
+        foreach (var e in d.AgentEndpoints ?? new Dictionary<Guid, string?>()) CheckAgentEndpoint(e.Value);
 
         var g = new ReplicationGroup
         {
@@ -188,7 +196,10 @@ public sealed class ReplicationGroup
         };
         var primary = new ReplicationMember(Guid.CreateVersion7(now), d.PrimaryServerId, MemberRole.Primary);
         g._members.Add(primary);
-        g._members.AddRange(d.SecondaryServerIds.Select(s => new ReplicationMember(Guid.CreateVersion7(now), s, MemberRole.Secondary, d.ShippingPaths[s].Trim())));
+        g._members.AddRange(d.SecondaryServerIds.Select(s => new ReplicationMember(Guid.CreateVersion7(now), s, MemberRole.Secondary,
+            d.ShippingPaths.TryGetValue(s, out var p) && !string.IsNullOrWhiteSpace(p) ? p.Trim() : null)));
+        foreach (var m in g._members)
+            if (d.AgentEndpoints?.GetValueOrDefault(m.ServerId) is { } ae && !string.IsNullOrWhiteSpace(ae)) m.AgentEndpoint = ae.Trim();
         g.PrimaryMemberId = primary.Id;
         return g;
     }
@@ -225,8 +236,14 @@ public sealed class ReplicationGroup
     /// <summary>Endpoint de escrita publicado para as aplicações (RF108, D8).</summary>
     public string? WriteEndpoint => _members.FirstOrDefault(m => m.Id == PrimaryMemberId)?.SqlEndpoint;
 
-    public void ConfigureFailover(IReadOnlyDictionary<Guid, string> sqlEndpoints, IReadOnlyCollection<Guid> witnessServerIds, DateTimeOffset now)
+    public void ConfigureFailover(IReadOnlyDictionary<Guid, string> sqlEndpoints, IReadOnlyCollection<Guid> witnessServerIds, DateTimeOffset now,
+        IReadOnlyDictionary<Guid, string?>? agentEndpoints = null)
     {
+        foreach (var (serverId, endpoint) in agentEndpoints ?? new Dictionary<Guid, string?>())
+        {
+            if (MemberFor(serverId) is null) throw new DomainException("Endpoint informado para um servidor fora do grupo.");
+            CheckAgentEndpoint(endpoint);
+        }
         foreach (var (serverId, endpoint) in sqlEndpoints)
         {
             if (MemberFor(serverId) is null) throw new DomainException("Endpoint informado para um servidor fora do grupo.");
@@ -237,8 +254,16 @@ public sealed class ReplicationGroup
         if (witnesses.Any(w => MemberFor(w) is not null)) throw new DomainException("Uma testemunha não pode ser membro do grupo.");
 
         foreach (var (serverId, endpoint) in sqlEndpoints) MemberFor(serverId)!.SqlEndpoint = endpoint.Trim();
+        foreach (var (serverId, endpoint) in agentEndpoints ?? new Dictionary<Guid, string?>())
+            MemberFor(serverId)!.AgentEndpoint = string.IsNullOrWhiteSpace(endpoint) ? null : endpoint.Trim();
         WitnessServerIds = witnesses;
         UpdatedAt = now;
+    }
+
+    private static void CheckAgentEndpoint(string? endpoint)
+    {
+        if (!string.IsNullOrWhiteSpace(endpoint) && !IsValidEndpoint(endpoint.Trim()))
+            throw new DomainException($"Endpoint do agente inválido: '{endpoint}'. Use host:porta (ex.: agent02:8444).");
     }
 
     public static bool IsValidEndpoint(string? endpoint)
@@ -255,24 +280,35 @@ public sealed class ReplicationGroup
     public void Rebuild(Guid memberId, string shippingPath, DateTimeOffset now)
     {
         var m = _members.SingleOrDefault(x => x.Id == memberId) ?? throw new DomainException("Membro não encontrado.");
-        if (m.Role == MemberRole.Secondary && m.ShippingPath == shippingPath.Trim()) return; // idempotente
+        if (m.Role == MemberRole.Secondary && m.ShippingPath == (string.IsNullOrWhiteSpace(shippingPath) ? null : shippingPath.Trim())) return; // idempotente
         if (m.Role != MemberRole.Fenced) throw new DomainException("Só um membro isolado (Fenced) é reconstruído.");
-        if (string.IsNullOrWhiteSpace(shippingPath) || shippingPath.Trim().Length > MaxPathLength) throw new DomainException("Pasta de entrega inválida.");
+        if ((string.IsNullOrWhiteSpace(shippingPath) && m.AgentEndpoint is null) || shippingPath?.Trim().Length > MaxPathLength)
+            throw new DomainException("Pasta de entrega inválida.");
         m.Role = MemberRole.Secondary;
-        m.ShippingPath = shippingPath.Trim();
+        m.ShippingPath = string.IsNullOrWhiteSpace(shippingPath) ? null : shippingPath.Trim();
         UpdatedAt = now;
     }
 
     /// <summary>Corrige a pasta de entrega de um secundário (SDD §21.4). O primário reenvia tudo para a pasta nova.</summary>
-    public bool ChangeShippingPath(Guid memberId, string shippingPath, DateTimeOffset now)
+    public bool ChangeShippingPath(Guid memberId, string shippingPath, DateTimeOffset now) => ChangeShippingPath(memberId, shippingPath, now, KeepEndpoint);
+
+    private const string KeepEndpoint = "\0keep";
+
+    /// <summary>Pasta e modo de envio (SDD §23): com <paramref name="agentEndpoint"/> o envio é direto; nulo volta à pasta compartilhada.</summary>
+    public bool ChangeShippingPath(Guid memberId, string shippingPath, DateTimeOffset now, string? agentEndpoint)
     {
         if (IsRemoved) throw new DomainException("Grupo excluído.");
         var m = _members.SingleOrDefault(x => x.Id == memberId) ?? throw new DomainException("Membro não encontrado.");
         if (m.Role != MemberRole.Secondary) throw new DomainException("Só um secundário tem pasta de entrega.");
-        if (string.IsNullOrWhiteSpace(shippingPath) || shippingPath.Trim().Length > MaxPathLength) throw new DomainException("Pasta de entrega inválida.");
-        var path = shippingPath.Trim();
-        if (m.ShippingPath == path) return false;
+        var endpoint = ReferenceEquals(agentEndpoint, KeepEndpoint) ? m.AgentEndpoint
+            : string.IsNullOrWhiteSpace(agentEndpoint) ? null : agentEndpoint.Trim();
+        if (!ReferenceEquals(agentEndpoint, KeepEndpoint)) CheckAgentEndpoint(endpoint);
+        if (string.IsNullOrWhiteSpace(shippingPath) && endpoint is null) throw new DomainException("Pasta de entrega inválida.");
+        if (shippingPath?.Trim().Length > MaxPathLength) throw new DomainException("Pasta de entrega inválida.");
+        var path = string.IsNullOrWhiteSpace(shippingPath) ? null : shippingPath.Trim();
+        if (m.ShippingPath == path && m.AgentEndpoint == endpoint) return false;
         m.ShippingPath = path;
+        m.AgentEndpoint = endpoint;
         UpdatedAt = now;
         return true;
     }
@@ -307,7 +343,7 @@ public sealed class ReplicationGroup
     /// devolve a autorização vigente sem nova promoção.
     /// </summary>
     public AuthorityLease Promote(Guid targetMemberId, FailoverValidationResult validation, long expectedGeneration, DateTimeOffset now,
-        string? formerPrimaryShippingPath = null)
+        string? formerPrimaryShippingPath = null, bool planned = false)
     {
         if (Generation == expectedGeneration + 1 && PrimaryMemberId == targetMemberId)
             return IssueLease(now);
@@ -322,9 +358,14 @@ public sealed class ReplicationGroup
             throw new DomainException("O alvo não é um secundário do grupo.");
 
         // Troca planejada: o antigo primário já está RESTORING (tail-log) e segue como secundário. Senão fica isolado (CT013).
+        // Envio direto (SDD §23): sem pasta, o antigo primário recebe pelo seu recebedor mTLS.
         var former = _members.Single(m => m.Id == PrimaryMemberId);
-        if (string.IsNullOrWhiteSpace(formerPrimaryShippingPath)) former.Role = MemberRole.Fenced;
-        else { former.Role = MemberRole.Secondary; former.ShippingPath = formerPrimaryShippingPath.Trim(); }
+        var hasFolder = !string.IsNullOrWhiteSpace(formerPrimaryShippingPath);
+        if (planned && !hasFolder && former.AgentEndpoint is null)
+            throw new DomainException("Troca planejada sem pasta de entrega nem endereço de agente para o antigo primário.");
+        if (hasFolder) { former.Role = MemberRole.Secondary; former.ShippingPath = formerPrimaryShippingPath!.Trim(); }
+        else if (planned) { former.Role = MemberRole.Secondary; former.ShippingPath = null; }
+        else former.Role = MemberRole.Fenced;
         _members.Single(m => m.Id == targetMemberId).Role = MemberRole.Primary;
         PrimaryMemberId = targetMemberId;
         Generation++;
