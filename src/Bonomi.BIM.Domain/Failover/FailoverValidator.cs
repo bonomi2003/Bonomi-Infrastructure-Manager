@@ -65,7 +65,8 @@ public static class FailoverValidator
 
             if (r.Fencing is not { Confirmed: true } f || f.MemberId != g.PrimaryMemberId || f.Generation != g.Generation)
                 reasons.Add(FailoverBlockReason.FencingNotConfirmed);
-            if (r.Fencing is not null && !FencingProof.IsAccepted(r.Fencing.Method))
+            if (r.Fencing is not null && !FencingProof.IsAccepted(r.Fencing.Method)
+                && !(r.Automatic && r.Fencing.Method == FencingMethod.LeaseSelfFence))
                 reasons.Add(FailoverBlockReason.FencingMethodNotAccepted);
         }
 

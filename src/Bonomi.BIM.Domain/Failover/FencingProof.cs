@@ -9,7 +9,9 @@ public enum FencingMethod
     DnsChange,
     DistributedLock,
     /// <summary>Troca planejada: BACKUP LOG ... WITH NORECOVERY deixa o banco RESTORING (SDD §16.3).</summary>
-    TailLogBackupNoRecovery
+    TailLogBackupNoRecovery,
+    /// <summary>Failover automático: o primário se isolou sozinho (confirmado) ou o arrendamento venceu (SDD §22.1).</summary>
+    LeaseSelfFence
 }
 
 /// <summary>Prova de isolamento do antigo primário (RF106).</summary>

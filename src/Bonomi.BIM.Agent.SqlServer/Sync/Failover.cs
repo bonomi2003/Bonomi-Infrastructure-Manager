@@ -57,6 +57,8 @@ public interface IFailoverSql
     Task<DatabaseStatus?> GetStatusAsync(string database, CancellationToken ct);
     /// <summary>READ_ONLY WITH ROLLBACK IMMEDIATE: derruba as conexões abertas e impede novas gravações (CT013).</summary>
     Task SetReadOnlyAsync(string database, CancellationToken ct);
+    /// <summary>Desfaz o auto-isolamento de um falso alarme (SDD §22.5).</summary>
+    Task SetReadWriteAsync(string database, CancellationToken ct);
     Task RecoverAsync(string database, CancellationToken ct);
     /// <summary>Cópia COPY_ONLY para análise das transações divergentes (seção 8.5) e DROP do banco. Devolve o arquivo.</summary>
     Task<string?> PreserveAndDropAsync(string database, string serverDirectory, CancellationToken ct);
@@ -90,6 +92,9 @@ public sealed class SqlFailoverExecutor(string connectionString) : IFailoverSql
 
     public async Task SetReadOnlyAsync(string database, CancellationToken ct)
         => await ExecAsync($"ALTER DATABASE {Quote(database)} SET READ_ONLY WITH ROLLBACK IMMEDIATE", ct);
+
+    public async Task SetReadWriteAsync(string database, CancellationToken ct)
+        => await ExecAsync($"ALTER DATABASE {Quote(database)} SET READ_WRITE WITH ROLLBACK IMMEDIATE", ct);
 
     public async Task RecoverAsync(string database, CancellationToken ct)
     {

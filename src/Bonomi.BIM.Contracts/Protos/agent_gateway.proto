@@ -164,6 +164,9 @@ message SyncAssignmentMessage {
   int32 synchronization_interval_seconds = 7;
   int64 generation = 8;
   string primary_endpoint = 9;
+  bool automatic = 10;
+  bool fence_requested = 11;
+  repeated string peer_endpoints = 12;
 }
 
 message SyncAssignmentsResponse {
@@ -204,6 +207,7 @@ message SyncStatusMessage {
   repeated SyncOperationMessage operations = 3;
   optional bool sql_reachable = 4;
   PrimaryProbeMessage probe = 5;
+  optional bool self_fenced = 6;
 }
 
 message SyncStatusAck {}

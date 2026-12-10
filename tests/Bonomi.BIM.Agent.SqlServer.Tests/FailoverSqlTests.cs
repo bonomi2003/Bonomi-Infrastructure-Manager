@@ -139,6 +139,17 @@ public sealed class FailoverSqlTests(SqlServerPairFixture pair)
         Assert.True((await A.Failover.GetStatusAsync(db, default))!.ReadOnly);
     }
 
+    [Fact, Trait("Req", "RF102")]
+    public async Task Self_fence_false_alarm_returns_to_read_write()
+    {
+        var db = await pair.A.CreateDatabaseAsync(Unique());
+        await pair.A.ExecAsync(db, "CREATE TABLE t (id int);");
+        await A.Failover.SetReadOnlyAsync(db, default);
+        await A.Failover.SetReadWriteAsync(db, default);
+        await pair.A.ExecAsync(db, "INSERT t VALUES (1);");
+        Assert.False((await A.Failover.GetStatusAsync(db, default))!.ReadOnly);
+    }
+
     [Fact, Trait("Req", "RF110"), Trait("CT", "CT016")]
     public async Task Unplanned_failover_then_rebuild_preserves_the_divergent_copy_and_resyncs()
     {
