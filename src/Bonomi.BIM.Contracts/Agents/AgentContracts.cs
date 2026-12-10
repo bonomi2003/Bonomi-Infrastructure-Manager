@@ -62,3 +62,8 @@ public sealed record BackupReport(
     public static BackupReport Failure(string instance, string database, string type, string error, DateTimeOffset at, Guid? commandId = null)
         => new(instance, database, type, false, error, null, null, 0, null, 0, 0, 0, 0, null, null, null, at, at, commandId);
 }
+
+/// <summary>Pacotes do agente servidos pelo próprio BIM (SDD §29, D48–D49).</summary>
+public sealed record AgentPackageDto(string File, string Runtime, long Size, string Sha256);
+
+public sealed record AgentPackageListDto(string? Version, IReadOnlyList<AgentPackageDto> Packages);

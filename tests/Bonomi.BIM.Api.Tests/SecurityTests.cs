@@ -15,6 +15,8 @@ public sealed class SecurityTests(BimApiFactory f) : IClassFixture<BimApiFactory
     private static readonly string[] Anonymous =
     [
         "/health/", "/api/v1/agents/enroll",
+        // Pacotes e instaladores do agente (SDD §29, D49): só leitura, nada secreto; quem autoriza é o token do cadastro.
+        "/agent/packages", "/agent/install.ps1", "/agent/install.sh",
         // Identity: login e refresh são anônimos por natureza; as rotas de autocadastro e recuperação respondem 404 (UseBlockedIdentityRoutes).
         "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/register", "/api/v1/auth/confirmEmail", "/api/v1/auth/resendConfirmationEmail",
         "/api/v1/auth/forgotPassword", "/api/v1/auth/resetPassword",

@@ -1,0 +1,22 @@
+# HTTPS do painel do BIM (SDD §29, D53). Variáveis no deploy/.env:
+#   BIM_DOMAIN           nome público do painel (ex.: bim.suaempresa.com.br)
+#   BIM_TLS              admin@suaempresa.com.br        -> Let's Encrypt automático (DNS aponta direto para a VPS)
+#                        /certs/origin.pem /certs/origin.key -> Cloudflare Origin Certificate (proxy laranja ligado)
+#                        internal                       -> certificado próprio do Caddy (testes)
+#   BIM_TRUSTED_PROXIES  quem pode informar o IP real do operador (Cloudflare: os blocos de cloudflare.com/ips)
+{
+	servers {
+		trusted_proxies static {$BIM_TRUSTED_PROXIES:private_ranges}
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
+	}
+}
+
+{$BIM_DOMAIN} {
+	tls {$BIM_TLS}
+	encode gzip
+	reverse_proxy web:80 {
+		# Um só IP: o do operador (já resolvido pelos proxies confiáveis); o nginx do painel repassa à API.
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Forwarded-Proto https
+	}
+}

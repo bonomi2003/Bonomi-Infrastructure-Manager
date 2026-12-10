@@ -14,6 +14,9 @@ public class BimApiFactory : WebApplicationFactory<Program>
     protected virtual bool RequireMfa => false;
     protected virtual int AuthRateLimit => 100_000;
 
+    /// <summary>Pasta de pacotes do agente servida em /agent/ (SDD §29, D48–D49).</summary>
+    public string AgentPackagesDirectory { get; } = Directory.CreateTempSubdirectory("bim-agent-packages").FullName;
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -26,6 +29,8 @@ public class BimApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Bootstrap:AdminEmail", AdminEmail);
         builder.UseSetting("Bootstrap:AdminPassword", AdminPassword);
         builder.UseSetting("Security:RequireMfaForAdmins", RequireMfa ? "true" : "false");
+        builder.UseSetting("AgentPackages:Directory", AgentPackagesDirectory);
+        builder.UseSetting("AgentGateway:PublicUrl", "https://10.8.0.10:8443");
     }
 
     public async Task<HttpResponseMessage> LoginAsync(string email, string password, string? twoFactorCode = null)

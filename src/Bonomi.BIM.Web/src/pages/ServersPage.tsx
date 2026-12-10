@@ -18,7 +18,9 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
+import Tab from '@mui/material/Tab';
 import TableRow from '@mui/material/TableRow';
+import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
@@ -28,6 +30,9 @@ import type { CreateServer, EnvironmentInfo, MetricSample, RegisterServerResult,
 import type { RealtimeSource } from '../api/realtime';
 import { formatPercent, serverStatusLabel, serverStatusTone } from '../lib/format';
 import { formatDateTime } from '../lib/databases';
+import { installCommands } from '../lib/agentInstall';
+
+type InstallTab = 'windows' | 'linux' | 'env';
 import { formatBytes } from '../lib/docker';
 import { environmentLabel } from '../lib/environments';
 
@@ -67,6 +72,7 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
   const [removeReason, setRemoveReason] = useState('');
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [registered, setRegistered] = useState<RegisterServerResult | null>(null);
+  const [installTab, setInstallTab] = useState<InstallTab>('windows');
   const [detail, setDetail] = useState<ServerDetail | null>(null);
   const [metrics, setMetrics] = useState<MetricSample[] | null>(null);
   const [revoking, setRevoking] = useState(false);
@@ -175,10 +181,15 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
   };
 
   const envName = (id: string) => environmentLabel(environments.find((e) => e.id === id));
-  const grpcUrl = `https://${globalThis.location?.hostname || 'BIM-01'}:8443`;
-  const agentEnv = registered
-    ? [`Agent__ServerId=${registered.server.id}`, `Agent__EnrollmentToken=${registered.enrollmentToken}`, `Agent__GrpcUrl=${grpcUrl}`].join('\n')
-    : '';
+  const commands = registered
+    ? installCommands({
+        bimUrl: globalThis.location?.origin || 'https://BIM-01',
+        grpcUrl: registered.agentGatewayUrl,
+        serverId: registered.server.id,
+        token: registered.enrollmentToken,
+      })
+    : null;
+  const shownCommand = commands ? commands[installTab] : '';
 
   return (
     <Box>
@@ -279,14 +290,26 @@ export function ServersPage({ api, environments, environmentId, canWrite, canRev
           <Alert severity="warning" sx={{ mb: 2 }}>
             {`O token de registro aparece só agora e vale até ${formatDateTime(registered?.enrollmentTokenExpiresAt ?? null)}. Copie antes de fechar.`}
           </Alert>
+          <Tabs value={installTab} onChange={(_, v: InstallTab) => setInstallTab(v)} sx={{ mb: 1 }}>
+            <Tab value="windows" label="Windows Server" />
+            <Tab value="linux" label="Linux" />
+            <Tab value="env" label="Manual" />
+          </Tabs>
           <DialogContentText sx={{ mb: 1 }}>
-            Instale o agente no servidor com estas variáveis de ambiente (veja "Instalar os agentes" em docs/HOMOLOGACAO.md).
-            O endereço do gateway deve ser o IP do BIM na rede privada.
+            {installTab === 'windows' && 'No servidor, abra o PowerShell como Administrador e cole o comando. Ele baixa o agente do BIM, confere o SHA-256 e cria o serviço "Bonomi Infrastructure Agent".'}
+            {installTab === 'linux' && 'No servidor, cole o comando num terminal com sudo. Ele baixa o agente do BIM, confere o SHA-256 e cria o serviço bonomi-agent (systemd).'}
+            {installTab === 'env' && 'Para instalar à mão (container ou outro gerenciador de serviços), use estas variáveis de ambiente.'}
+            {' '}O endereço do canal dos agentes deve ser o IP do BIM na rede privada (WireGuard).
           </DialogContentText>
-          <Box component="pre" sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1, fontSize: 13, overflowX: 'auto' }}>{agentEnv}</Box>
+          <Box component="pre" data-testid="install-command" sx={{ p: 2, bgcolor: 'action.hover', borderRadius: 1, fontSize: 13, whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{shownCommand}</Box>
+          {installTab !== 'env' && (
+            <Typography variant="body2" color="text.secondary">
+              Servidor SQL: rode de novo acrescentando a conexão e as pastas (ex.: -SqlConnection, -BackupDirectory, -ShippingRoots). O que já estava configurado é mantido.
+            </Typography>
+          )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => void navigator.clipboard?.writeText(agentEnv)}>Copiar</Button>
+          <Button onClick={() => void navigator.clipboard?.writeText(shownCommand)}>Copiar</Button>
           <Button variant="contained" onClick={() => setRegistered(null)}>Fechar</Button>
         </DialogActions>
       </Dialog>

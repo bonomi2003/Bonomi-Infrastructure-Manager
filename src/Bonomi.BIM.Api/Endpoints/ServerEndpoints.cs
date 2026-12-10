@@ -16,9 +16,9 @@ internal static class ServerEndpoints
             => Results.Ok(await svc.ListAsync(environmentId, page ?? 1, pageSize ?? 50, ct)))
             .RequireAuthorization(Permissions.ServersRead);
 
-        g.MapPost("/", async (CreateServerRequest req, ServerService svc, HttpContext http, CancellationToken ct) =>
+        g.MapPost("/", async (CreateServerRequest req, ServerService svc, HttpContext http, IConfiguration cfg, CancellationToken ct) =>
         {
-            var result = await svc.RegisterAsync(req, http.ToActor(), ct);
+            var result = await svc.RegisterAsync(req, http.ToActor(), ct) with { AgentGatewayUrl = cfg["AgentGateway:PublicUrl"] };
             return Results.Created($"/api/v1/servers/{result.Server.Id}", result);
         }).RequireAuthorization(Permissions.ServersWrite);
 

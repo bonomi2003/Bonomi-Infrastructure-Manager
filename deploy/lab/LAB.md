@@ -240,3 +240,15 @@ docker compose -f deploy/lab/docker-compose.yml run --rm -v ./deploy/lab:/suite:
 Para mudar o estado de uma máquina à mão: `POST http://api:9000/acronis/state` com
 `{"sql-01.lab.local": {"status": "error", "hours": 60}}` (de outro container da rede do laboratório) e clicar em
 "Sincronizar agora". Para usar a sua conta real, troque a URL, o client id e o secret na tela.
+
+## Instalação do agente num servidor limpo (sprint 19, SDD §29)
+
+A imagem da API leva os pacotes do agente (Windows, Linux x64 e ARM64) e o painel os serve em `http://localhost:8081/agent/packages`.
+Depois de cadastrar um servidor, a tela **Servidores** mostra o comando pronto para Windows Server e para Linux.
+O roteiro automático cadastra um servidor, roda o comando do Linux num Debian limpo (`cleanserver`), sobe o agente
+instalado e espera ele ficar Online; no fim reexecuta o instalador (atualização) e remove o servidor de teste:
+
+```
+docker compose -f deploy/lab/docker-compose.yml --profile install-test up -d --build cleanserver
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock -v ./deploy/lab:/suite:ro bootstrap python -u /suite/install_e2e.py
+```

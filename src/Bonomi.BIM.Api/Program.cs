@@ -94,6 +94,7 @@ v1.MapMonitoringEndpoints();
 v1.MapAcronisEndpoints();
 app.MapHub<DashboardHub>(DashboardHub.Path);
 app.MapAgentGateway();
+app.MapAgentPackageEndpoints();
 
 using (var scope = app.Services.CreateScope())
 {

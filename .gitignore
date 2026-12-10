@@ -10,3 +10,4 @@ TestResults/
 *.db
 .env
 deploy/.env
+__pycache__/

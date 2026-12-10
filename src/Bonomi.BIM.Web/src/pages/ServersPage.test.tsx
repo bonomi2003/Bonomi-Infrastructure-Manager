@@ -24,7 +24,7 @@ function renderPage(perms: { canWrite?: boolean; canRevoke?: boolean } = { canWr
   const api: ServersApi = {
     listServerDetails: vi.fn((_?: string | null) => Promise.resolve(servers)),
     registerServer: vi.fn((body: CreateServer) => Promise.resolve({
-      server: server({ id: 's9', name: body.name, status: 'PendingEnrollment', agentId: null }), enrollmentToken: 'tok-123', enrollmentTokenExpiresAt: '2026-12-11T11:00:00Z',
+      server: server({ id: 's9', name: body.name, status: 'PendingEnrollment', agentId: null }), enrollmentToken: 'tok-123', enrollmentTokenExpiresAt: '2026-12-11T11:00:00Z', agentGatewayUrl: 'https://10.8.0.10:8443',
     })),
     getServerMetrics: vi.fn((_: string) => Promise.resolve([{ cpuPercent: 33, memoryPercent: 44, diskPercent: 55, collectedAt: '2026-12-10T11:00:00Z' }])),
     setMaintenance: vi.fn((_: string, _e: boolean) => Promise.resolve()),
@@ -50,7 +50,7 @@ describe('ServersPage', () => {
     expect(within(table).getByText('1.0.0')).toBeInTheDocument();
   });
 
-  it('cadastra um servidor e mostra o token e as variáveis do agente', async () => {
+  it('cadastra um servidor e mostra o comando de instalação do Windows, do Linux e as variáveis', async () => {
     const { api } = renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Novo servidor' }));
     await userEvent.type(screen.getByLabelText(/^Nome/), 'APP-01');
@@ -60,7 +60,13 @@ describe('ServersPage', () => {
     await waitFor(() => expect(api.registerServer).toHaveBeenCalled());
     const body = vi.mocked(api.registerServer).mock.calls[0][0];
     expect(body).toMatchObject({ name: 'APP-01', privateIp: '10.8.0.30', environmentId: 'e1' });
-    expect(await screen.findByText(/Agent__EnrollmentToken=tok-123/)).toBeInTheDocument();
+    const command = await screen.findByTestId('install-command');
+    expect(command.textContent).toContain('/agent/install.ps1');
+    expect(command.textContent).toContain("-Grpc 'https://10.8.0.10:8443' -ServerId 's9' -Token 'tok-123'");
+    await userEvent.click(screen.getByRole('tab', { name: 'Linux' }));
+    expect(screen.getByTestId('install-command').textContent).toContain("| sudo sh -s -- --bim");
+    await userEvent.click(screen.getByRole('tab', { name: 'Manual' }));
+    expect(screen.getByText(/Agent__EnrollmentToken=tok-123/)).toBeInTheDocument();
     expect(screen.getByText(/Agent__ServerId=s9/)).toBeInTheDocument();
   });
 

@@ -12,7 +12,8 @@ public sealed record ServerDto(
     long? MemoryBytes, long? StorageBytes, string Status, DateTimeOffset? LastHeartbeatAt,
     Guid? AgentId, string? AgentVersion, bool AgentRevoked, MetricsDto? Metrics);
 
-public sealed record RegisterServerResponse(ServerDto Server, string EnrollmentToken, DateTimeOffset EnrollmentTokenExpiresAt);
+/// <summary>AgentGatewayUrl: endereço do canal mTLS dos agentes para o comando de instalação (SDD §29, D54).</summary>
+public sealed record RegisterServerResponse(ServerDto Server, string EnrollmentToken, DateTimeOffset EnrollmentTokenExpiresAt, string? AgentGatewayUrl = null);
 
 public sealed record MaintenanceRequest(bool Enabled);
 

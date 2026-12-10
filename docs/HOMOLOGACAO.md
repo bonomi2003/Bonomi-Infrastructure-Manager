@@ -21,38 +21,89 @@ O mesmo roteiro já roda automático no laboratório (`deploy/lab/dr_suite.py`);
 
 ## 2. Instalar o control plane (BIM-01)
 
+Cenário da Bonomi: BIM-01 numa VPS da Oracle Cloud (ARM A1.Flex, Linux, Docker), atrás do Cloudflare; agentes nos
+servidores dedicados Windows Server (IIS + SQL Server) de outro provedor. O painel passa pelo Cloudflare; a porta 8443
+(agentes, mTLS) **não** passa pelo Cloudflare: ela vai por um túnel WireGuard entre a VPS e os servidores.
+
+### 2.1 WireGuard (rede privada 10.8.0.0/24)
+
+| Máquina | IP no túnel |
+| --- | --- |
+| BIM-01 (Oracle) | 10.8.0.10 |
+| Servidores Windows | 10.8.0.21, 10.8.0.22, 10.8.0.23 |
+
+1. Na VPS: `sudo apt install wireguard` (ou `dnf install wireguard-tools` no Oracle Linux), `wg genkey | tee priv | wg pubkey > pub`.
+   `/etc/wireguard/wg0.conf` com `Address = 10.8.0.10/24`, `ListenPort = 51820` e um `[Peer]` por servidor
+   (`PublicKey`, `AllowedIPs = 10.8.0.2X/32`). `sudo systemctl enable --now wg-quick@wg0`.
+2. Na Oracle Cloud libere **UDP 51820** na Security List/NSG da sub-rede, e no firewall da VPS
+   (`sudo iptables -I INPUT -p udp --dport 51820 -j ACCEPT` ou `firewall-cmd`; a imagem Ubuntu da Oracle traz regras
+   iptables próprias, então salve com `netfilter-persistent save`).
+3. Em cada Windows Server instale o WireGuard para Windows, crie o túnel com `Address = 10.8.0.2X/24` e um `[Peer]` para a
+   VPS (`Endpoint = <IP público da VPS>:51820`, `AllowedIPs = 10.8.0.0/24`, `PersistentKeepalive = 25`) e ative-o como serviço.
+4. Conferir: do Windows, `Test-NetConnection 10.8.0.10 -Port 22` responde; da VPS, `ping 10.8.0.21`.
+
+### 2.2 BIM pelo Docker
+
 1. `cp deploy/.env.example deploy/.env` e troque todas as senhas (`POSTGRES_PASSWORD`, `BIM_ADMIN_PASSWORD`, `BIM_CA_PASSWORD`).
-   Defina `BIM_AGENT_BIND` com o IP do BIM-01 no WireGuard (a 8443 só é publicada nele) e `BIM_HSTS=true`.
-2. `docker compose -f deploy/docker-compose.yml up -d --build`.
-3. No proxy TLS, encaminhe para o nginx (porta 8081). Confira com `ss -ltn` que a 8443 escuta só no IP do WireGuard.
-4. Ajuste `Network__TrustedProxies` para o endereço do proxy, para a auditoria e o limite de login verem o IP real do operador.
-5. Entre como SuperAdmin, cadastre o autenticador (MFA obrigatória) e crie os usuários: operadores, DBA e um **aprovador** diferente de quem pede o failover.
-6. Em **Configurações**, cadastre o projeto e os ambientes (Produção, Homologação); ao cadastrar servidores e aplicações, escolha o ambiente.
+   Ajuste `BIM_AGENT_BIND=10.8.0.10`, `BIM_GATEWAY_NAMES=10.8.0.10` e `BIM_AGENT_URL=https://10.8.0.10:8443`.
+2. HTTPS do painel, uma das duas formas:
+   - **nginx que já existe na VPS** (com o Cloudflare Origin Certificate): crie um `server` para o domínio do BIM com
+     `location / { proxy_pass http://127.0.0.1:8081; proxy_set_header Host $host; proxy_set_header X-Forwarded-For $http_cf_connecting_ip; proxy_set_header X-Forwarded-Proto https; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $http_connection; proxy_read_timeout 3600s; client_max_body_size 10m; }`
+     e suba com `docker compose -f deploy/docker-compose.yml up -d --build`.
+   - **Caddy do BIM** (portas 80/443 livres): copie o Origin Certificate para `deploy/certs/origin.pem` e `origin.key`,
+     deixe `BIM_TLS=/certs/origin.pem /certs/origin.key` e suba com `docker compose -f deploy/docker-compose.yml --profile https up -d --build`.
+     Sem Cloudflare, use `BIM_TLS=seu-email` e o certificado sai sozinho pelo Let's Encrypt.
+3. No Cloudflare: registro do domínio do BIM com proxy ligado, SSL/TLS em **Full (strict)**. Se o *Bot Fight Mode* estiver
+   ligado, crie uma regra que libere `/agent/*` e `/api/v1/agents/*` (o instalador e o registro dos agentes não são navegadores).
+4. A imagem da API leva os pacotes do agente (Windows e Linux): a primeira construção na VPS ARM demora (três publicações do agente).
+   Confira com `curl https://bim.suaempresa.com.br/agent/packages`.
+5. Confira com `ss -ltn` que a 8443 escuta só em 10.8.0.10 e que a 8080 não aparece. Na Oracle, **não** abra a 8443 na Security List.
+6. Entre como SuperAdmin, cadastre o autenticador (MFA obrigatória) e crie os usuários: operadores, DBA e um **aprovador** diferente de quem pede o failover.
+7. Em **Configurações**, cadastre o projeto e os ambientes (Produção, Homologação); ao cadastrar servidores e aplicações, escolha o ambiente.
 
 ## 3. Instalar os agentes
 
-Para cada servidor, cadastre-o na tela **Servidores**: o BIM devolve o `ServerId` e um token de instalação de uso único.
-
-Linux (systemd):
-
-```bash
-dotnet publish src/Bonomi.BIM.Agent -c Release -o /opt/bonomi-agent
-# /etc/systemd/system/bonomi-agent.service: ExecStart=/opt/bonomi-agent/Bonomi.BIM.Agent, Type=notify,
-# Environment=Agent__ServerId=... Agent__EnrollmentToken=... Agent__GrpcUrl=https://BIM-01:8443 Agent__StateDirectory=/var/lib/bonomi-agent
-systemctl enable --now bonomi-agent
-```
-
-Windows (serviço):
+1. Na tela **Servidores**, clique em **Novo servidor** (IP privado = IP do servidor no WireGuard). O BIM mostra o comando pronto
+   (aba **Windows Server**), com o endereço do painel, o canal dos agentes (`https://10.8.0.10:8443`), o `ServerId` e o token de uso único.
+2. No servidor, abra o **PowerShell como Administrador** e cole o comando. O instalador baixa o pacote do BIM, confere o SHA-256,
+   instala em `C:\Program Files\Bonomi\Agent`, grava `C:\ProgramData\Bonomi\Agent\agent.json` (só SYSTEM e Administradores)
+   e cria o serviço **Bonomi Infrastructure Agent** (LocalSystem, automático, reinicia sozinho). Em poucos segundos o servidor fica **Online**.
+3. Nos servidores com SQL Server, rode o mesmo comando de novo acrescentando (o que já estava configurado é mantido):
 
 ```powershell
-dotnet publish src/Bonomi.BIM.Agent -c Release -r win-x64 -o C:\BIM\Agent
-sc.exe create "Bonomi Infrastructure Agent" binPath= "C:\BIM\Agent\Bonomi.BIM.Agent.exe" start= auto
-# configure Agent:* em C:\BIM\Agent\appsettings.json (mesmas chaves do Linux) e inicie o serviço
+... -SqlConnection "Server=localhost;User Id=bim_agent;Password=<senha>;TrustServerCertificate=True" `
+    -BackupDirectory D:\BIM\Backups -InboxDirectory D:\BIM\Inbox -ShippingRoots D:\BIM -PeerPort 8444 -PeerAllowFrom 10.8.0.0/24
 ```
 
-Nos servidores SQL acrescente `Agent:SqlServer:ConnectionString`, `BackupDirectory`, `InboxDirectory` e
-`LogIntervalSeconds=30` (tabelas no README). Nos servidores com Docker, `Agent:Docker:AllowOperations=true` só se os
-operadores forem reiniciar containers pelo painel.
+   `-PeerPort` liga o envio direto de backups entre os agentes pela rede privada (SDD §23) e abre a porta no firewall do
+   Windows só para o túnel. Para atualizar o agente depois, basta rodar o comando sem `-Token`. Para remover: `-Uninstall`.
+   `-DryRun` mostra o que seria feito sem alterar nada.
+
+Linux (se houver): aba **Linux** da mesma tela (`curl ... | sudo sh -s -- ...`, serviço systemd `bonomi-agent`, configuração em
+`/etc/bonomi-agent/agent.json`).
+
+### 3.1 Login do agente no SQL Server (privilégio mínimo)
+
+O agente não precisa de `sysadmin`. Rode como administrador do SQL Server, troque a senha e repita a parte do `db_backupoperator`
+para cada banco novo (ou use `sysadmin` se preferir simplicidade e aceitar o risco):
+
+```sql
+CREATE LOGIN bim_agent WITH PASSWORD = '<senha-forte>', CHECK_POLICY = ON;
+ALTER SERVER ROLE dbcreator ADD MEMBER bim_agent;        -- RESTORE (também sobre banco existente), CREATE e ALTER DATABASE
+GRANT VIEW SERVER STATE TO bim_agent;                    -- monitor, bloqueios, consultas pesadas, deadlocks (system_health)
+GRANT VIEW ANY DEFINITION TO bim_agent;
+USE msdb; CREATE USER bim_agent FOR LOGIN bim_agent; ALTER ROLE db_datareader ADD MEMBER bim_agent;  -- histórico de backups
+-- em cada banco do usuário:
+DECLARE @db sysname, @sql nvarchar(max);
+DECLARE c CURSOR FOR SELECT name FROM sys.databases WHERE database_id > 4 AND state_desc = 'ONLINE';
+OPEN c; FETCH NEXT FROM c INTO @db;
+WHILE @@FETCH_STATUS = 0 BEGIN
+  SET @sql = N'USE ' + QUOTENAME(@db) + N'; IF USER_ID(''bim_agent'') IS NULL CREATE USER bim_agent FOR LOGIN bim_agent; ALTER ROLE db_backupoperator ADD MEMBER bim_agent;';
+  EXEC (@sql); FETCH NEXT FROM c INTO @db;
+END; CLOSE c; DEALLOCATE c;
+```
+
+A conta de serviço do SQL Server precisa de escrita em `BackupDirectory` e leitura em `InboxDirectory`.
 
 Conferir: todos os agentes **Online** no dashboard, certificados emitidos e métricas chegando.
 
