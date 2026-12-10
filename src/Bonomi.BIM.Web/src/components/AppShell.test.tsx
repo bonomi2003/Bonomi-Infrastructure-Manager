@@ -8,11 +8,13 @@ describe('AppShell', () => {
     render(<AppShell mode="dark" onToggleMode={() => {}}><div>conteúdo</div></AppShell>);
     expect(screen.getByText('BONOMI')).toBeInTheDocument();
     expect(screen.getByText('Infrastructure Manager')).toBeInTheDocument();
-    for (const item of ['Visão geral', 'Servidores', 'Containers', 'Bancos', 'Sincronização', 'Backups',
-      'Aplicações', 'Incidentes', 'Alertas', 'Deployments', 'Auditoria', 'Configurações']) {
+    for (const item of ['Visão geral', 'Servidores', 'Containers', 'Bancos', 'Sincronização', 'Failover',
+      'Aplicações', 'Incidentes', 'Alertas', 'Auditoria', 'Configurações']) {
       expect(screen.getAllByText(item).length).toBeGreaterThan(0);
     }
     expect(screen.getByText('conteúdo')).toBeInTheDocument();
+    expect(screen.queryByText('Deployments')).not.toBeInTheDocument(); // fora do MVP
+    expect(screen.queryByText('Backups')).not.toBeInTheDocument(); // histórico fica em Bancos
   });
 
   it('alterna tema claro/escuro (RNF002)', async () => {

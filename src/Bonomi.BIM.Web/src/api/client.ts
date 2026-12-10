@@ -2,7 +2,7 @@ import type {
   Backup, Container, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
-  NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore,
+  NotificationChannel, SaveChannel, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore, ServerDetail, CreateServer, RegisterServerResult, MetricSample,
   EnvironmentInfo, ProjectInfo, SaveProject, SaveEnvironment,
 } from './types';
 import { auditQuery } from '../lib/monitoring';
@@ -93,6 +93,12 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     listRestoreTests: (databaseId: string) => request<RestoreTest[]>('GET', `/api/v1/databases/${encodeURIComponent(databaseId)}/restore-tests?take=20`),
     requestRestoreTest: (databaseId: string, idempotencyKey: string) =>
       request<OperationAccepted>('POST', `/api/v1/databases/${encodeURIComponent(databaseId)}/restore-tests`, undefined, { 'Idempotency-Key': idempotencyKey }),
+    listServerDetails: async (environmentId?: string | null) => (await request<{ items: ServerDetail[] }>('GET',
+      `/api/v1/servers?pageSize=200${environmentId ? `&environmentId=${encodeURIComponent(environmentId)}` : ''}`)).items,
+    registerServer: (body: CreateServer) => request<RegisterServerResult>('POST', '/api/v1/servers', body),
+    getServerMetrics: (id: string) => request<MetricSample[]>('GET', `/api/v1/servers/${encodeURIComponent(id)}/metrics?take=30`),
+    setMaintenance: (id: string, enabled: boolean) => request<void>('POST', `/api/v1/servers/${encodeURIComponent(id)}/maintenance`, { enabled }),
+    revokeAgent: (agentId: string, reason: string) => request<void>('POST', `/api/v1/agents/${encodeURIComponent(agentId)}/revoke`, { reason }),
     listServers: async () => (await request<{ items: ServerSummary[] }>('GET', '/api/v1/servers?pageSize=200')).items,
     listSyncGroups: () => request<SyncGroup[]>('GET', '/api/v1/sync-groups'),
     listSyncOperations: (groupId: string) =>

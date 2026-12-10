@@ -1245,3 +1245,18 @@ situação, ponto pedido, banco criado, CHECKDB, linhas e duração.
 - `STOPAT` recebe a hora convertida para o relógio do SQL Server (`DATEDIFF(MINUTE, SYSUTCDATETIME(), SYSDATETIME())`).
 - Índice novo `backup_files (database_id, finished_at)` para buscar a base e os logs do intervalo.
 - Homologação: cenário H11 no `docs/HOMOLOGACAO.md`.
+
+## 21. Sprint 11 — Tela Servidores
+
+O menu Servidores existia sem tela (o cadastro era só pela API/bootstrap). Backups e Deployments saem do menu: o
+histórico de backups já está em Bancos e deployments está fora do MVP. A API já existe (§11–§12); o sprint é só web.
+
+- **Lista** filtrada pelo ambiente do topo: nome, IP privado, finalidade, situação, agente (versão ou "aguardando
+  registro"), último heartbeat e CPU/memória/disco.
+- **Novo servidor** (`servers.write`): nome, hostname, IPs, ambiente, provedor, datacenter e finalidade. A resposta
+  mostra uma única vez o token de registro (validade) e as variáveis do agente (`Agent__ServerId`,
+  `Agent__EnrollmentToken`, `Agent__GrpcUrl`) para copiar.
+- **Detalhe**: dados do servidor e as últimas amostras de métricas.
+- **Manutenção** (`servers.write`) liga/desliga; **revogar agente** (`agents.revoke`) pede motivo e confirmação.
+- Tempo real: `serverStatusChanged`/heartbeat atualizam a lista.
+- Testes (Vitest): lista e filtro, cadastro com token e variáveis, manutenção, revogação com motivo, permissões.

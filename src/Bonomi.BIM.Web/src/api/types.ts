@@ -578,3 +578,38 @@ export interface PointInTimeRestore {
   durationMs: number | null;
   error: string | null;
 }
+
+/** Tela Servidores (SDD §21). */
+export interface ServerDetail {
+  id: string;
+  name: string;
+  hostname: string;
+  privateIp: string;
+  publicIp: string | null;
+  environmentId: string;
+  provider: string | null;
+  datacenter: string | null;
+  purpose: string | null;
+  operatingSystem: string | null;
+  cpuCount: number | null;
+  memoryBytes: number | null;
+  storageBytes: number | null;
+  status: string;
+  lastHeartbeatAt: string | null;
+  agentId: string | null;
+  agentVersion: string | null;
+  agentRevoked: boolean;
+  metrics: Metrics | null;
+}
+export interface CreateServer {
+  name: string;
+  hostname: string | null;
+  privateIp: string;
+  publicIp: string | null;
+  environmentId: string;
+  provider: string | null;
+  datacenter: string | null;
+  purpose: string | null;
+}
+export interface RegisterServerResult { server: ServerDetail; enrollmentToken: string; enrollmentTokenExpiresAt: string }
+export interface MetricSample { cpuPercent: number; memoryPercent: number; diskPercent: number; collectedAt: string }
