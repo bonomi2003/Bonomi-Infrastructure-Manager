@@ -42,3 +42,71 @@ jobs:
       - run: npx tsc -b
       - run: npm test
       - run: npm run build
+
+  # Instaladores do agente (SDD §29.3): testes do script e instalação de verdade como serviço, depois desinstalação.
+  installer-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Testes dos instaladores
+        run: python3 -m unittest discover -s deploy/agent/tests -v
+      - name: Pacote linux-x64
+        run: |
+          dotnet publish src/Bonomi.BIM.Agent -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o out
+          tar -C out -czf bonomi-agent-linux-x64.tar.gz .
+      - name: Instala como serviço systemd
+        run: |
+          sudo sh deploy/agent/install.sh --package bonomi-agent-linux-x64.tar.gz \
+            --sha256 "$(sha256sum bonomi-agent-linux-x64.tar.gz | cut -d' ' -f1)" \
+            --bim http://127.0.0.1:9/ --server-id 6a1b6b2e-6f1c-4b9a-9a55-2f1e8f0b7c11 --token ci-token
+          sleep 5
+          systemctl is-active bonomi-agent
+          sudo test "$(sudo stat -c %a /etc/bonomi-agent/agent.json)" = 600
+          sudo grep -q ci-token /etc/bonomi-agent/agent.json
+      - name: Desinstala
+        run: |
+          sudo sh deploy/agent/install.sh --uninstall
+          ! systemctl is-active bonomi-agent
+          test ! -e /opt/bonomi-agent
+
+  installer-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Pacote win-x64
+        shell: pwsh
+        run: |
+          dotnet publish src/Bonomi.BIM.Agent -c Release -r win-x64 --self-contained -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o out
+          Compress-Archive -Path out\* -DestinationPath bonomi-agent-win-x64.zip
+      # Windows PowerShell 5.1, o padrão do Windows Server.
+      - name: Instala como serviço (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $sha = (Get-FileHash bonomi-agent-win-x64.zip -Algorithm SHA256).Hash
+          .\deploy\agent\install.ps1 -Package bonomi-agent-win-x64.zip -Sha256 $sha -Bim http://127.0.0.1:9/ `
+            -ServerId 6a1b6b2e-6f1c-4b9a-9a55-2f1e8f0b7c11 -Token ci-token -PeerPort 8444
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Start-Sleep 5
+          $svc = Get-Service BonomiAgent
+          if ($svc.Status -ne 'Running') { throw "servico em $($svc.Status)" }
+          if ((Get-CimInstance Win32_Service -Filter "Name='BonomiAgent'").StartName -ne 'LocalSystem') { throw 'conta errada' }
+          $cfg = Get-Content "$env:ProgramData\Bonomi\Agent\agent.json" -Raw | ConvertFrom-Json
+          if ($cfg.Agent.EnrollmentToken -ne 'ci-token' -or $cfg.Agent.Peer.Port -ne 8444) { throw "agent.json: $($cfg | ConvertTo-Json -Depth 5)" }
+          $acl = (Get-Acl "$env:ProgramData\Bonomi\Agent").Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+          if (@($acl | Where-Object { $_ -notin 'S-1-5-18', 'S-1-5-32-544' }).Count) { throw "ACL aberta: $acl" }
+          if (-not (Get-NetFirewallRule -DisplayName 'Bonomi Agent*')) { throw 'sem regra de firewall' }
+      - name: Desinstala
+        shell: powershell
+        run: |
+          .\deploy\agent\install.ps1 -Uninstall
+          if (Get-Service BonomiAgent -ErrorAction SilentlyContinue) { throw 'servico ainda existe' }
+          if (Test-Path "$env:ProgramFiles\Bonomi\Agent") { throw 'pasta ainda existe' }
+          if (Get-NetFirewallRule -DisplayName 'Bonomi Agent*' -ErrorAction SilentlyContinue) { throw 'regra ainda existe' }

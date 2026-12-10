@@ -61,6 +61,7 @@ services:
       AgentGateway__ServerNames: api,localhost
       DataProtection__KeysDirectory: /var/lib/bim/keys
       Network__TrustedProxies: 172.16.0.0/12   # nginx do painel informa o IP real do cliente (auditoria)
+      AgentGateway__PublicUrl: https://api:8443  # vai pronto no comando de instalação (SDD §29, D54)
     volumes:
       - bimca:/var/lib/bim/ca
       - bimkeys:/var/lib/bim/keys
@@ -75,6 +76,14 @@ services:
     depends_on: [api]
     ports:
       - "8081:80"
+
+  # Servidor Linux limpo para o teste do instalador (install_e2e.py): sobe só com --profile install-test.
+  cleanserver:
+    build:
+      context: ../..
+      dockerfile: deploy/lab/CleanServer.Dockerfile
+    profiles: [install-test]
+    restart: "no"
 
   # Cadastra SQL-01 e SQL-02 na API e grava os tokens de registro para os agentes.
   bootstrap:

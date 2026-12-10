@@ -19,6 +19,14 @@ def make_zip(tmp, version="1"):
     return path, hashlib.sha256(open(path, "rb").read()).hexdigest()
 
 
+class InstallPs1TextTests(unittest.TestCase):
+    def test_script_is_ascii_for_windows_powershell_5(self):
+        # O Windows PowerShell 5.1 lê .ps1 sem BOM como ANSI: travessão/acentos em UTF-8 viram aspas "inteligentes" e
+        # quebram o script. Mantemos o instalador só em ASCII.
+        with open(SCRIPT, "rb") as f:
+            f.read().decode("ascii")
+
+
 @unittest.skipUnless(PWSH, "pwsh não instalado")
 class InstallPs1Tests(unittest.TestCase):
     def setUp(self):

@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-  Instalador do agente do Bonomi Infrastructure Manager para Windows Server (SDD §29, D50–D52).
+  Instalador do agente do Bonomi Infrastructure Manager para Windows Server (SDD secao 29, D50-D52).
 
 .DESCRIPTION
-  Baixa o pacote do próprio BIM, confere o SHA-256, instala em "C:\Program Files\Bonomi\Agent", grava a configuração em
-  "C:\ProgramData\Bonomi\Agent\agent.json" (só Administradores e SYSTEM) e cria o serviço "BonomiAgent" (LocalSystem,
-  início automático, reinicia sozinho). Reexecutar atualiza o programa e mantém a configuração e a identidade do agente.
-  Funciona no Windows PowerShell 5.1 (padrão do Windows Server) e no PowerShell 7.
+  Baixa o pacote do proprio BIM, confere o SHA-256, instala em "C:\Program Files\Bonomi\Agent", grava a configuracao em
+  "C:\ProgramData\Bonomi\Agent\agent.json" (so Administradores e SYSTEM) e cria o servico "BonomiAgent" (LocalSystem,
+  inicio automatico, reinicia sozinho). Reexecutar atualiza o programa e mantem a configuracao e a identidade do agente.
+  Funciona no Windows PowerShell 5.1 (padrao do Windows Server) e no PowerShell 7.
 
 .EXAMPLE
   # O comando pronto aparece na tela Servidores depois do cadastro:
@@ -14,7 +14,7 @@
       -Grpc https://10.8.0.10:8443 -ServerId <id> -Token <token>
 
 .EXAMPLE
-  # Servidor SQL: acrescente a conexão e as pastas (pode ser numa segunda execução; o resto fica como estava).
+  # Servidor SQL: acrescente a conexao e as pastas (pode ser numa segunda execucao; o resto fica como estava).
   ... -SqlConnection "Server=localhost;User Id=bim_agent;Password=...;TrustServerCertificate=True" `
       -BackupDirectory D:\BIM\Backups -InboxDirectory D:\BIM\Inbox -ShippingRoots D:\BIM -PeerPort 8444
 #>
@@ -47,7 +47,7 @@ function Say([string]$Text) { Write-Host "==> $Text" }
 function Fail([string]$Text) { Write-Host "ERRO: $Text" -ForegroundColor Red; exit 1 }
 
 if ($Root) {
-    # Modo de teste: tudo dentro de uma pasta, sem serviço, ACL nem firewall.
+    # Modo de teste: tudo dentro de uma pasta, sem servico, ACL nem firewall.
     $InstallDir = Join-Path $Root 'Program Files\Bonomi\Agent'
     $ConfigPath = Join-Path $Root 'ProgramData\Bonomi\Agent\agent.json'
     $StateDir = Join-Path $Root 'ProgramData\Bonomi\Agent'
@@ -67,7 +67,7 @@ $Exe = Join-Path $InstallDir $ExeName
 if ($Bim) { $Bim = $Bim.TrimEnd('/') }
 
 if ($Uninstall) {
-    Say "Removendo o serviço e o programa (configuração e identidade ficam em $StateDir)"
+    Say "Removendo o servico e o programa (configuracao e identidade ficam em $StateDir)"
     if ($DryRun) { exit 0 }
     if (-not $Root -and (Get-Service $ServiceName -ErrorAction SilentlyContinue)) {
         Stop-Service $ServiceName -Force -ErrorAction SilentlyContinue
@@ -84,16 +84,16 @@ $name = 'bonomi-agent-win-x64.zip'
 if (-not $Package) {
     if (-not $Bim) { Fail 'informe -Bim (URL do painel do BIM) ou -Package.' }
     try { $list = Invoke-RestMethod -UseBasicParsing -Uri "$Bim/agent/packages" }
-    catch { Fail "não consegui ler $Bim/agent/packages: $($_.Exception.Message)" }
+    catch { Fail "nao consegui ler $Bim/agent/packages: $($_.Exception.Message)" }
     $entry = @($list.packages | Where-Object { $_.file -eq $name })[0]
-    if (-not $entry) { Fail "o BIM não tem o pacote $name." }
+    if (-not $entry) { Fail "o BIM nao tem o pacote $name." }
     $Sha256 = $entry.sha256
 }
-if (-not $Sha256) { Fail 'com -Package, informe também -Sha256.' }
+if (-not $Sha256) { Fail 'com -Package, informe tambem -Sha256.' }
 
 Say "Pacote $name (sha256 $Sha256)"
-Say "Programa em $InstallDir, configuração em $ConfigPath"
-if (-not $NoStart) { Say "Serviço $ServiceName (LocalSystem, automático, reinicia sozinho)" }
+Say "Programa em $InstallDir, configuracao em $ConfigPath"
+if (-not $NoStart) { Say "Servico $ServiceName (LocalSystem, automatico, reinicia sozinho)" }
 if ($PeerPort -gt 0 -and -not $Root) { Say "Firewall: entrada TCP $PeerPort (envio direto entre agentes) a partir de $PeerAllowFrom" }
 if ($DryRun) { Say '-DryRun: nada foi alterado.'; exit 0 }
 
@@ -106,7 +106,7 @@ try {
         catch { Fail "falha ao baixar ${name}: $($_.Exception.Message)" }
     }
     $got = (Get-FileHash -Algorithm SHA256 -Path $Package).Hash.ToLowerInvariant()
-    if ($got -ne $Sha256.ToLowerInvariant()) { Fail "SHA-256 do pacote não confere (esperado $Sha256, veio $got). Nada foi instalado." }
+    if ($got -ne $Sha256.ToLowerInvariant()) { Fail "SHA-256 do pacote nao confere (esperado $Sha256, veio $got). Nada foi instalado." }
 
     $service = if ($Root) { $null } else { Get-Service $ServiceName -ErrorAction SilentlyContinue }
     if ($service -and $service.Status -ne 'Stopped') {
@@ -119,13 +119,13 @@ try {
     if (-not $OnWindows) { & chmod 755 $Exe }
 
     if (-not $Root) {
-        # Pasta da configuração e da identidade: só SYSTEM (S-1-5-18) e Administradores (S-1-5-32-544), por SID
-        # para funcionar com Windows em português ("Administradores").
+        # Pasta da configuracao e da identidade: so SYSTEM (S-1-5-18) e Administradores (S-1-5-32-544), por SID
+        # para funcionar com Windows em portugues ("Administradores").
         & icacls.exe $StateDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-        if ($LASTEXITCODE -ne 0) { Fail "não consegui restringir as permissões de $StateDir." }
+        if ($LASTEXITCODE -ne 0) { Fail "nao consegui restringir as permissoes de $StateDir." }
     }
 
-    # Só as chaves informadas mudam; o resto do agent.json fica como estava (D51).
+    # So as chaves informadas mudam; o resto do agent.json fica como estava (D51).
     $pairs = @()
     if ($Bim) { $pairs += "Agent:ServerUrl=$Bim/" }
     if ($ServerId) { $pairs += "Agent:ServerId=$ServerId" }
@@ -137,17 +137,20 @@ try {
     if ($PeerPort -gt 0) { $pairs += "Agent:Peer:Port=$PeerPort" }
     if ($DockerOperations) { $pairs += 'Agent:Docker:AllowOperations=true' }
     if ($Root) { $pairs += "Agent:StateDirectory=$StateDir" }
+    elseif (-not $DockerOperations -and -not (Test-Path '\\.\pipe\docker_engine')) {
+        $pairs += 'Agent:Docker:Enabled=false'  # servidor sem Docker: nao fica tentando ler o inventario
+    }
     $i = 0
-    # Aceita lista do PowerShell (-ShippingRoots D:\A, E:\B) ou texto com vírgulas (powershell -File ... "D:\A,E:\B").
+    # Aceita lista do PowerShell (-ShippingRoots D:\A, E:\B) ou texto com virgulas (powershell -File ... "D:\A,E:\B").
     foreach ($r in @($ShippingRoots | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() })) { if ($r) { $pairs += "Agent:SqlServer:ShippingRoots:$i=$r"; $i++ } }
     & $Exe configure --config $ConfigPath @pairs | Out-Null
-    if ($LASTEXITCODE -ne 0) { Fail "não consegui gravar $ConfigPath." }
+    if ($LASTEXITCODE -ne 0) { Fail "nao consegui gravar $ConfigPath." }
 
     if (-not $Root) {
         $bin = '"' + $Exe + '"'
         if (-not (Get-Service $ServiceName -ErrorAction SilentlyContinue)) {
             New-Service -Name $ServiceName -BinaryPathName $bin -DisplayName 'Bonomi Infrastructure Agent' -StartupType Automatic `
-                -Description 'Agente do Bonomi Infrastructure Manager: métricas, SQL Server, backups e sincronização.' | Out-Null
+                -Description 'Agente do Bonomi Infrastructure Manager: metricas, SQL Server, backups e sincronizacao.' | Out-Null
         } else {
             & sc.exe config $ServiceName binPath= $bin start= auto | Out-Null
         }
@@ -170,10 +173,10 @@ try {
             $u = [Uri]$Grpc
             $ok = $false
             try { $c = New-Object Net.Sockets.TcpClient; $ok = $c.ConnectAsync($u.Host, $u.Port).Wait(5000) -and $c.Connected; $c.Close() } catch { }
-            if (-not $ok) { Write-Warning "Não alcancei $($u.Host):$($u.Port). Confira o túnel WireGuard e o firewall da VPS." }
+            if (-not $ok) { Write-Warning "Nao alcancei $($u.Host):$($u.Port). Confira o tunel WireGuard e o firewall da VPS." }
         }
     } else {
-        Say 'Agente instalado (serviço não iniciado).'
+        Say 'Agente instalado (servico nao iniciado).'
     }
 }
 finally {

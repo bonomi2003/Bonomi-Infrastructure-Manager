@@ -1822,7 +1822,7 @@ pede `dotnet publish` em cada servidor e edição de JSON à mão, e o compose d
 | D50 | Instaladores `install.sh` (systemd) e `install.ps1` (serviço do Windows): baixam o pacote do BIM, **conferem o SHA-256**, instalam em `/opt/bonomi-agent` ou `C:\Program Files\Bonomi\Agent`, gravam a configuração e criam e iniciam o serviço. Reexecutar atualiza o binário e mantém a configuração e a identidade do agente. Modo `--dry-run` / `-DryRun` mostra o que faria. |
 | D51 | Configuração do agente fora da pasta do programa, para a atualização não apagar: `/etc/bonomi-agent/agent.json` (0600, root) e `C:\ProgramData\Bonomi\Agent\agent.json` (só Administradores e SYSTEM). O agente lê esse arquivo além do `appsettings.json` (variável `BIM_AGENT_CONFIG` troca o caminho). Connection string do SQL e token ficam só ali. |
 | D52 | No Linux o serviço roda como root com proteções do systemd (`NoNewPrivileges`, `ProtectSystem=full`, `PrivateTmp`, `ProtectHome`): ele precisa ler as pastas de backup do SQL Server e o socket do Docker. No Windows roda como LocalSystem. |
-| D53 | BIM-01 ganha o **Caddy** na frente do painel: certificado automático (Let's Encrypt) para `BIM_DOMAIN`, ou `BIM_TLS=internal` para um certificado próprio. A API (8080) deixa de ser publicada; o nginx do painel só em `127.0.0.1:8081`. HSTS ligado. O IP real do operador passa por Caddy → nginx → API (cadeia de 2 proxies confiáveis da rede do compose). |
+| D53 | HTTPS do painel: a API (8080) deixa de ser publicada e o nginx do painel fica só em `127.0.0.1:8081`. Na frente dele, ou o nginx que já existe na VPS (Cloudflare Origin Certificate), ou o **Caddy** do compose (perfil `https`) com `BIM_TLS` = e-mail (Let's Encrypt), caminhos do certificado de origem do Cloudflare, ou `internal`. O Caddy entrega um único `X-Forwarded-For` com o IP do operador (`CF-Connecting-IP` só de proxies confiáveis, `BIM_TRUSTED_PROXIES` = blocos do Cloudflare); o nginx aceita esse cabeçalho só da rede do compose (`real_ip`) e repassa `X-Forwarded-Proto`. HSTS ligado por padrão. A 8443 nunca passa pelo Cloudflare: só no IP do WireGuard. |
 | D54 | A tela Servidores, depois do cadastro, mostra o comando pronto para Linux e para Windows com a URL do BIM, a URL do canal dos agentes (`AgentGateway:PublicUrl`, ex.: `https://10.8.0.10:8443`), o `ServerId` e o token. |
 
 ### 29.3 Testes (TDD)
@@ -1831,6 +1831,18 @@ pede `dotnet publish` em cada servidor e edição de JSON à mão, e o compose d
 | --- | --- |
 | Agente | lê `agent.json` do caminho padrão ou de `BIM_AGENT_CONFIG`; sem o arquivo continua com o `appsettings.json` |
 | API | lista de pacotes com SHA-256; download; nome com `..`, `/` ou desconhecido = 404; scripts servidos como texto; URL do canal dos agentes na resposta do cadastro |
-| Instaladores | `install.sh` num root falso (`--root`): pacote conferido, binário, `agent.json` 0600, unit do systemd; hash errado aborta; reexecução mantém a configuração. No CI, instalação de verdade com systemd (Ubuntu) e como serviço (Windows), seguida de desinstalação |
+| Instaladores | `install.sh` num root falso (`--root`) e `install.ps1` com `pwsh -Root`: pacote conferido, binário, `agent.json` (0600 no Linux), unit do systemd; hash errado aborta; reexecução mantém a configuração; `install.ps1` só em ASCII (Windows PowerShell 5.1 lê sem BOM como ANSI). No CI, instalação de verdade com systemd (Ubuntu) e como serviço (Windows), seguida de desinstalação |
 | Web | comandos de instalação montados com aspas certas para bash e PowerShell |
 | Laboratório | servidor novo cadastrado pela API; um container Debian limpo baixa o instalador do BIM, instala e o agente fica Online |
+
+### 29.4 Resultados
+
+| Verificação | Resultado |
+| --- | --- |
+| Agente (`AgentConfigurationTests`, `AgentConfigWriterTests`) | 92 testes do agente passando |
+| API (`AgentPackagesApiTests`, rotas anônimas no `SecurityTests`) | 138 testes da API passando |
+| Instaladores (`deploy/agent/tests`, `pwsh` no Linux) | 14 testes passando (install.sh 7, install.ps1 7) |
+| Web (`agentInstall.test.ts`, tela Servidores) | 221 testes passando |
+| Laboratório (`install_e2e.py`) | pacotes de 45–48 MB com SHA-256; Debian limpo instalou pelo `curl … \| sh`, `agent.json` 0600, Online em 3 s; reexecução manteve a configuração |
+| Caddyfile / nginx.conf | `caddy validate` e `nginx -t` sem erros |
+| CI | instalação real como serviço systemd (Ubuntu) e serviço Windows pelo Windows PowerShell 5.1, seguida de desinstalação |

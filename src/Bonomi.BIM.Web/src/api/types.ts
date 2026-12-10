@@ -693,7 +693,7 @@ export interface CreateServer {
   datacenter: string | null;
   purpose: string | null;
 }
-export interface RegisterServerResult { server: ServerDetail; enrollmentToken: string; enrollmentTokenExpiresAt: string }
+export interface RegisterServerResult { server: ServerDetail; enrollmentToken: string; enrollmentTokenExpiresAt: string; agentGatewayUrl?: string | null }
 export interface MetricSample { cpuPercent: number; memoryPercent: number; diskPercent: number; collectedAt: string }
 
 /** Ensaio guiado de failover (RF113, SDD §26). */
