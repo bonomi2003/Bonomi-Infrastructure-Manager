@@ -159,6 +159,19 @@ public sealed class MonitoringApiTests : IClassFixture<BimApiFactory>, IClassFix
         var badTelegram = await admin.PutAsJsonAsync("/api/v1/notification-channels/telegram",
             new SaveNotificationChannelRequest(true, new Dictionary<string, string>(), "123:abc"));
         Assert.Equal(HttpStatusCode.BadRequest, badTelegram.StatusCode);
+
+        // RF129 (SDD §27): WhatsApp pela Evolution API; o teste manda para o servidor local.
+        Assert.Contains((await admin.GetFromJsonAsync<List<NotificationChannelDto>>("/api/v1/notification-channels"))!, c => c.Kind == "WhatsApp");
+        var badWhats = await admin.PutAsJsonAsync("/api/v1/notification-channels/whatsapp", new SaveNotificationChannelRequest(true,
+            new Dictionary<string, string> { ["baseUrl"] = "http://evo.exemplo.com.br", ["instance"] = "bonomi", ["to"] = "5511999998888" }, "chave-evo"));
+        Assert.Equal(HttpStatusCode.BadRequest, badWhats.StatusCode);
+        var whats = await admin.PutAsJsonAsync("/api/v1/notification-channels/whatsapp", new SaveNotificationChannelRequest(true,
+            new Dictionary<string, string> { ["baseUrl"] = _target.HttpUrl, ["instance"] = "bonomi", ["to"] = "5511999998888" }, "chave-evo"));
+        Assert.Equal(HttpStatusCode.OK, whats.StatusCode);
+        Assert.DoesNotContain("chave-evo", await whats.Content.ReadAsStringAsync());
+        var whatsTest = (await (await admin.PostAsync("/api/v1/notification-channels/whatsapp/test", null)).Content.ReadFromJsonAsync<ChannelTestResult>())!;
+        Assert.True(whatsTest.Ok, whatsTest.Error);
+        Assert.Equal("chave-evo", _target.Received.Last(r => r.Path == "/message/sendText/bonomi").Headers["apikey"]);
     }
 
     [Fact]

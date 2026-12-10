@@ -61,6 +61,21 @@ describe('AlertsPage', () => {
     expect(api.saveChannel).not.toHaveBeenCalled();
   });
 
+  it('configura o WhatsApp pela Evolution API (RF129, SDD §27)', async () => {
+    const api = renderPage();
+    const card = await screen.findByTestId('channel-WhatsApp');
+    expect(within(card).getByText('WhatsApp (Evolution API)')).toBeInTheDocument();
+    await userEvent.click(within(card).getByRole('switch'));
+    await userEvent.type(within(card).getByLabelText(/URL da Evolution API/), 'https://evo.bonomi.com.br');
+    await userEvent.type(within(card).getByLabelText(/Instância/), 'bonomi');
+    await userEvent.type(within(card).getByLabelText(/Destinos/), '5511999998888');
+    await userEvent.type(within(card).getByLabelText(/API key/), 'chave-evo');
+    await userEvent.click(within(card).getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(api.saveChannel).toHaveBeenCalledWith('WhatsApp', {
+      enabled: true, settings: { baseUrl: 'https://evo.bonomi.com.br', instance: 'bonomi', to: '5511999998888' }, secret: 'chave-evo',
+    }));
+  });
+
   it('mostra o resultado do teste e os envios', async () => {
     const api = renderPage();
     const card = await screen.findByTestId('channel-Webhook');

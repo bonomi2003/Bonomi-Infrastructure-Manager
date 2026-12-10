@@ -460,7 +460,7 @@ export interface IncidentMetrics {
   meanTimeToResolveSeconds: number | null;
 }
 
-export type ChannelKind = 'Email' | 'Telegram' | 'Webhook';
+export type ChannelKind = 'Email' | 'Telegram' | 'Webhook' | 'WhatsApp';
 
 export interface NotificationChannel {
   kind: ChannelKind | string;

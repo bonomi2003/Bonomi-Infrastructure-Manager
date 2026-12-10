@@ -133,3 +133,18 @@ com o laboratório no ar e o primário no SQL-01 (leva cerca de 25 min por causa
 docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
   -v ./deploy/lab:/suite:ro bootstrap python -u /suite/auto_failover_e2e.py
 ```
+
+## Alertas por WhatsApp (sprint 17, SDD §27)
+
+Na tela **Alertas**, o canal "WhatsApp (Evolution API)" pede a URL da Evolution API, o nome da instância, os destinos
+(números com DDI, só dígitos, ou grupos `...@g.us`, separados por vírgula) e a API key. No laboratório o serviço
+`hooks` faz o papel da Evolution API em `http://localhost:9000` com a chave `lab-evolution-chave`.
+
+Roteiro automático (chave errada, teste, incidente real parando o SQL do gravador; desativa o canal no fim):
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v ./deploy/lab:/suite:ro bootstrap python -u /suite/whatsapp_e2e.py
+```
+
+Para usar a sua Evolution API de verdade, troque a URL, a instância, o destino e a chave na tela e clique em Testar.

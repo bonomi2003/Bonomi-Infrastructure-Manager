@@ -35,7 +35,7 @@ interface Props {
 }
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const kinds = ['Email', 'Telegram', 'Webhook'];
+const kinds = ['Email', 'Telegram', 'WhatsApp', 'Webhook'];
 
 function RuleRow({ rule, canManage, onSave }: { rule: AlertRule; canManage: boolean; onSave: (r: AlertRule) => Promise<void> }) {
   const [draft, setDraft] = useState(rule);
