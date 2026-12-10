@@ -160,6 +160,8 @@ message SyncAssignmentMessage {
   repeated string destinations = 5;
   bool is_paused = 6;
   int32 synchronization_interval_seconds = 7;
+  int64 generation = 8;
+  string primary_endpoint = 9;
 }
 
 message SyncAssignmentsResponse {
@@ -188,10 +190,18 @@ message SyncOperationMessage {
   google.protobuf.Timestamp occurred_at = 9;
 }
 
+message PrimaryProbeMessage {
+  bool primary_unavailable = 1;
+  int32 consecutive_failures = 2;
+  google.protobuf.Timestamp observed_at = 3;
+}
+
 message SyncStatusMessage {
   string group_id = 1;
   repeated ReplicaStatusMessage replicas = 2;
   repeated SyncOperationMessage operations = 3;
+  optional bool sql_reachable = 4;
+  PrimaryProbeMessage probe = 5;
 }
 
 message SyncStatusAck {}

@@ -12,8 +12,11 @@ public static class Permissions
     public const string DockerOperate = "docker.operate";
     public const string BackupsRun = "backups.run";
     public const string SyncManage = "sync.manage";
+    public const string FailoverRequest = "failover.request";
+    public const string FailoverApprove = "failover.approve";
 
-    public static readonly IReadOnlyList<string> All = [ServersRead, ServersWrite, AgentsRevoke, UsersManage, AuditRead, DockerOperate, BackupsRun, SyncManage];
+    public static readonly IReadOnlyList<string> All =
+        [ServersRead, ServersWrite, AgentsRevoke, UsersManage, AuditRead, DockerOperate, BackupsRun, SyncManage, FailoverRequest, FailoverApprove];
 }
 
 /// <summary>Mapa perfil → permissões (seção 17, SDD §12.2).</summary>
@@ -22,11 +25,11 @@ public static class RolePermissions
     private static readonly Dictionary<AccessRole, string[]> Map = new()
     {
         [AccessRole.SuperAdmin] = [.. Permissions.All],
-        [AccessRole.InfrastructureAdmin] = [Permissions.ServersRead, Permissions.ServersWrite, Permissions.AgentsRevoke, Permissions.DockerOperate, Permissions.BackupsRun, Permissions.SyncManage],
-        [AccessRole.DatabaseAdmin] = [Permissions.ServersRead, Permissions.BackupsRun, Permissions.SyncManage],
+        [AccessRole.InfrastructureAdmin] = [Permissions.ServersRead, Permissions.ServersWrite, Permissions.AgentsRevoke, Permissions.DockerOperate, Permissions.BackupsRun, Permissions.SyncManage, Permissions.FailoverRequest],
+        [AccessRole.DatabaseAdmin] = [Permissions.ServersRead, Permissions.BackupsRun, Permissions.SyncManage, Permissions.FailoverRequest],
         [AccessRole.DevOps] = [Permissions.ServersRead, Permissions.DockerOperate],
         [AccessRole.Operator] = [Permissions.ServersRead],
-        [AccessRole.Approver] = [Permissions.ServersRead],
+        [AccessRole.Approver] = [Permissions.ServersRead, Permissions.FailoverApprove],
         [AccessRole.Auditor] = [Permissions.ServersRead, Permissions.AuditRead],
         [AccessRole.Viewer] = [Permissions.ServersRead],
     };

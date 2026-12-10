@@ -1,3 +1,4 @@
+using Bonomi.BIM.Domain.Failover;
 using Bonomi.BIM.Application.Abstractions;
 using Bonomi.BIM.Application.Agents;
 using Bonomi.BIM.Application.Databases;
@@ -137,4 +138,31 @@ internal sealed class SyncRepository(BimDbContext db) : ISyncRepository
 
     public async Task<IReadOnlyList<ReplicationOperation>> ListOperationsAsync(Guid groupId, int take, CancellationToken ct)
         => await db.ReplicationOperations.Where(o => o.GroupId == groupId).OrderByDescending(o => o.OccurredAt).ThenByDescending(o => o.RecordedAt).Take(take).ToListAsync(ct);
+
+    public async Task<IReadOnlyList<QuorumVoteRecord>> ListVotesAsync(Guid groupId, CancellationToken ct)
+    {
+        var saved = await db.QuorumVotes.Where(v => v.GroupId == groupId).ToListAsync(ct);
+        var pending = db.ChangeTracker.Entries<QuorumVoteRecord>().Where(e => e.State == EntityState.Added && e.Entity.GroupId == groupId).Select(e => e.Entity);
+        return saved.Union(pending).ToList();
+    }
+
+    public async Task AddVoteAsync(QuorumVoteRecord vote, CancellationToken ct) => await db.QuorumVotes.AddAsync(vote, ct);
+}
+
+internal sealed class FailoverRepository(BimDbContext db) : Bonomi.BIM.Application.Failover.IFailoverRepository
+{
+    public async Task AddAsync(FailoverExecution operation, CancellationToken ct) => await db.FailoverOperations.AddAsync(operation, ct);
+
+    public Task<FailoverExecution?> GetAsync(Guid id, CancellationToken ct) => db.FailoverOperations.FirstOrDefaultAsync(o => o.Id == id, ct);
+
+    public async Task<IReadOnlyList<FailoverExecution>> ListAsync(Guid? groupId, int take, CancellationToken ct)
+        => await db.FailoverOperations.Where(o => groupId == null || o.ReplicationGroupId == groupId).OrderByDescending(o => o.RequestedAt).Take(take).ToListAsync(ct);
+
+    public async Task<IReadOnlyList<FailoverExecution>> ListByStatusAsync(FailoverExecutionStatus status, CancellationToken ct)
+        => await db.FailoverOperations.Where(o => o.Status == status).ToListAsync(ct);
+
+    public async Task<bool> HasActiveAsync(Guid groupId, CancellationToken ct)
+        => db.ChangeTracker.Entries<FailoverExecution>().Any(e => e.State == EntityState.Added && e.Entity.ReplicationGroupId == groupId && e.Entity.IsActive)
+           || await db.FailoverOperations.AnyAsync(o => o.ReplicationGroupId == groupId
+               && (o.Status == FailoverExecutionStatus.AwaitingApproval || o.Status == FailoverExecutionStatus.Running || o.Status == FailoverExecutionStatus.Blocked), ct);
 }

@@ -158,6 +158,97 @@ export interface SyncGroup {
   lastSuccessfulRestoreAt: string | null;
   replicas: Replica[];
   createdAt: string;
+  generation?: number;
+  writeEndpoint?: string | null;
+  members?: SyncMember[] | null;
+  witnesses?: { serverId: string; serverName: string }[] | null;
+}
+
+export interface SyncMember {
+  memberId: string;
+  serverId: string;
+  serverName: string;
+  role: 'Primary' | 'Secondary' | 'Fenced' | 'Rebuilding' | string;
+  sqlEndpoint: string | null;
+  shippingPath: string | null;
+}
+
+export interface QuorumVoter {
+  voterId: string;
+  name: string;
+  kind: string;
+  primaryUnavailable: boolean | null;
+  consecutiveFailures: number;
+  observedAt: string | null;
+}
+
+export interface Quorum {
+  groupId: string;
+  configured: boolean;
+  reached: boolean;
+  votes: number;
+  required: number;
+  voters: QuorumVoter[];
+}
+
+export interface FailoverValidation {
+  allowed: boolean;
+  reasons: string[];
+  generation: number;
+  recoveryPoint: string | null;
+  primaryLastBackupAt: string | null;
+  potentialLossSeconds: number | null;
+  quorum: Quorum;
+}
+
+export interface FailoverStep {
+  type: string;
+  status: string;
+  attempts: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  detail: string | null;
+  error: string | null;
+}
+
+export interface Failover {
+  id: string;
+  kind: 'Failover' | 'PlannedSwitchover' | 'Rebuild' | string;
+  groupId: string;
+  groupName: string;
+  targetServerId: string;
+  targetServerName: string;
+  status: 'AwaitingApproval' | 'Running' | 'Blocked' | 'Succeeded' | 'Cancelled' | string;
+  baseGeneration: number;
+  requestedBy: string;
+  requestedAt: string;
+  fencingMethod: string | null;
+  fencingEvidence: string | null;
+  shippingPath: string | null;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  approvalExpiresAt: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  recoveryPoint: string | null;
+  observedRpoSeconds: number | null;
+  observedRtoSeconds: number | null;
+  nextStep: string | null;
+  steps: FailoverStep[];
+}
+
+export interface CreateFailover {
+  groupId: string;
+  targetServerId: string;
+  planned: boolean;
+  fencingMethod?: string | null;
+  fencingEvidence?: string | null;
+  formerPrimaryShippingPath?: string | null;
+}
+
+export interface FailoverSettings {
+  endpoints: { serverId: string; sqlEndpoint: string }[];
+  witnessServerIds: string[];
 }
 
 export interface SyncOperation {

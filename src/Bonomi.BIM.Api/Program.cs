@@ -55,6 +55,7 @@ builder.Services.Configure<Microsoft.AspNetCore.Authentication.BearerToken.Beare
 builder.Services.AddBimAuthorization();
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
+builder.Services.AddHostedService<Bonomi.BIM.Api.Endpoints.FailoverOrchestrator>();
 
 var app = builder.Build();
 
@@ -79,6 +80,7 @@ v1.MapDashboardEndpoints();
 v1.MapDockerEndpoints();
 v1.MapDatabaseEndpoints();
 v1.MapSyncEndpoints();
+v1.MapFailoverEndpoints();
 app.MapHub<DashboardHub>(DashboardHub.Path);
 app.MapAgentGateway();
 

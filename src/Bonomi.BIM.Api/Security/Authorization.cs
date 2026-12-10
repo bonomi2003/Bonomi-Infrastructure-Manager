@@ -69,5 +69,7 @@ public static class AuthorizationSetup
     }
 
     public static Actor ToActor(this HttpContext http)
-        => new(http.User.Identity?.Name ?? "anonymous", http.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+        => new(http.User.Identity?.Name ?? "anonymous", http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null,
+            http.User.FindAll(ClaimTypes.Role).Select(c => c.Value).ToList());
 }

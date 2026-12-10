@@ -210,10 +210,19 @@ public class SyncServiceTests
     }
 
     [Fact]
-    public async Task Primary_cannot_report_replica_status()
+    public async Task Primary_report_never_records_replica_status()
     {
         var (primary, _, group) = await GroupAsync();
-        await Assert.ThrowsAsync<ConflictException>(() => _sut.ReportStatusAsync(primary.AgentId, primary.Thumb, Status(group.Id), default));
+        await _sut.ReportStatusAsync(primary.AgentId, primary.Thumb, Status(group.Id), default);
+        Assert.Empty(_sync.States);
+    }
+
+    [Fact]
+    public async Task Server_outside_the_group_cannot_report()
+    {
+        var (_, _, group) = await GroupAsync();
+        var other = await AgentAsync("SQL-09");
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.ReportStatusAsync(other.AgentId, other.Thumb, Status(group.Id), default));
     }
 
     [Fact]

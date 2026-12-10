@@ -49,12 +49,17 @@ public sealed class AgentWorker(
             var engine = CreateDockerEngine(o.Docker);
             var handlers = new List<IAgentCommandHandler>();
             if (engine is not null) handlers.AddRange(ContainerCommandHandler.All(engine, o.Docker.AllowOperations));
-            if (CreateSqlServer(o.SqlServer) is var (sqlLoopInstance, coordinator, syncLoop) && sqlLoopInstance is not null)
+            var (sqlLoopInstance, coordinator, syncLoop, actions) = CreateSqlServer(o.SqlServer);
+            var loops = new List<Task>();
+            if (sqlLoopInstance is not null)
             {
                 handlers.AddRange(SqlBackupCommandHandler.All(coordinator!, () => _gateway));
-                sqlLoop = Task.WhenAll(RunSqlLoopAsync(sqlLoopInstance, ct),
-                    RunSyncLoopAsync(syncLoop!, TimeSpan.FromSeconds(Math.Max(5, o.SqlServer.SyncIntervalSeconds)), ct));
+                handlers.AddRange(FailoverCommandHandler.All(actions!));
+                loops.Add(RunSqlLoopAsync(sqlLoopInstance, ct));
             }
+            // Mesmo sem SQL Server o agente participa como testemunha do quórum (D9).
+            loops.Add(RunSyncLoopAsync(syncLoop, TimeSpan.FromSeconds(Math.Max(5, o.SqlServer.SyncIntervalSeconds)), ct));
+            sqlLoop = Task.WhenAll(loops);
             cycle = new AgentCycle(engine, new CommandDispatcher(handlers, () => DateTimeOffset.UtcNow), () => DateTimeOffset.UtcNow,
                 TimeSpan.FromSeconds(Math.Max(5, o.Docker.InventoryIntervalSeconds)));
         }
@@ -107,13 +112,15 @@ public sealed class AgentWorker(
     }
 
     /// <summary>Módulo SQL Server (SDD §14): só com Agent:SqlServer:ConnectionString e BackupDirectory.</summary>
-    private (SqlServerAgentLoop? Loop, SqlBackupCoordinator? Coordinator, SyncAgentLoop? Sync) CreateSqlServer(SqlServerAgentOptions s)
+    private (SqlServerAgentLoop? Loop, SqlBackupCoordinator? Coordinator, SyncAgentLoop Sync, FailoverActions? Actions) CreateSqlServer(SqlServerAgentOptions s)
     {
-        if (string.IsNullOrWhiteSpace(s.ConnectionString)) return (null, null, null);
+        var probe = new TcpPrimaryProbe();
+        var witnessOnly = new SyncAgentLoop(null, new BackupShipper(), null, options.Value.StateDirectory, m => logger.LogWarning("{Message}", m), probe);
+        if (string.IsNullOrWhiteSpace(s.ConnectionString)) return (null, null, witnessOnly, null);
         if (string.IsNullOrWhiteSpace(s.BackupDirectory))
         {
             logger.LogError("Agent:SqlServer:BackupDirectory é obrigatório com Agent:SqlServer:ConnectionString; módulo SQL Server desligado.");
-            return (null, null, null);
+            return (null, null, witnessOnly, null);
         }
         var clock = () => DateTimeOffset.UtcNow;
         var executor = new SqlBackupExecutor(s.ConnectionString, s.BackupDirectory, s.LocalBackupDirectory);
@@ -129,9 +136,19 @@ public sealed class AgentWorker(
             restorer = new RestoreWorker(new SqlRestoreExecutor(s.ConnectionString), s.LocalInboxDirectory ?? s.InboxDirectory, s.InboxDirectory);
             logger.LogInformation("Réplica: pasta de entrada {Inbox}.", s.LocalInboxDirectory ?? s.InboxDirectory);
         }
-        var sync = new SyncAgentLoop(executor, new BackupShipper(), restorer, options.Value.StateDirectory, m => logger.LogWarning("{Message}", m));
+        var fenced = new FencedDatabases();
+        var failoverSql = new SqlFailoverExecutor(s.ConnectionString);
+        var shipper = new BackupShipper();
+        var sync = new SyncAgentLoop(executor, shipper, restorer, options.Value.StateDirectory, m => logger.LogWarning("{Message}", m), probe, failoverSql, fenced);
+        // Failover (SDD §16): o tail-log passa pelo coordenador, que serializa os backups e reporta ao BIM.
+        var actions = new FailoverActions(failoverSql, executor, shipper, restorer, async (db, ct) =>
+        {
+            if (_gateway is not { } gw) return (false, "Canal com o BIM indisponível.");
+            var r = await coordinator.RunAsync(gw, db, SqlBackupKind.TailLog, null, ct);
+            return (r.Succeeded, r.Error);
+        }, s.BackupDirectory);
         return (new SqlServerAgentLoop(new SqlServerMonitor(s.ConnectionString), coordinator, policy, s.AutomaticBackups, s.Databases, clock,
-            TimeSpan.FromSeconds(Math.Max(10, s.MonitorIntervalSeconds))), coordinator, sync);
+            TimeSpan.FromSeconds(Math.Max(10, s.MonitorIntervalSeconds)), fenced), coordinator, sync, actions);
     }
 
     private async Task RunSyncLoopAsync(SyncAgentLoop loop, TimeSpan interval, CancellationToken ct)

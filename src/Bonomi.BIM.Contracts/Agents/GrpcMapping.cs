@@ -104,18 +104,22 @@ public static class GrpcMapping
     public static SyncAssignmentMessage ToMessage(this Sync.SyncAssignment a)
     {
         var m = new SyncAssignmentMessage { GroupId = a.GroupId.ToString(), GroupName = a.GroupName, Role = a.Role, IsPaused = a.IsPaused,
-            SynchronizationIntervalSeconds = a.SynchronizationIntervalSeconds };
+            SynchronizationIntervalSeconds = a.SynchronizationIntervalSeconds, Generation = a.Generation, PrimaryEndpoint = a.PrimaryEndpoint ?? "" };
         m.Databases.AddRange(a.Databases);
         m.Destinations.AddRange(a.Destinations);
         return m;
     }
 
     public static Sync.SyncAssignment ToAssignment(this SyncAssignmentMessage m) => new(
-        ParseGuid(m.GroupId) ?? Guid.Empty, m.GroupName, m.Role, m.Databases.ToList(), m.Destinations.ToList(), m.IsPaused, m.SynchronizationIntervalSeconds);
+        ParseGuid(m.GroupId) ?? Guid.Empty, m.GroupName, m.Role, m.Databases.ToList(), m.Destinations.ToList(), m.IsPaused, m.SynchronizationIntervalSeconds,
+        m.Generation, Empty(m.PrimaryEndpoint));
 
     public static SyncStatusMessage ToMessage(this Sync.SyncStatusReport r)
     {
         var m = new SyncStatusMessage { GroupId = r.GroupId.ToString() };
+        if (r.SqlReachable is { } reachable) m.SqlReachable = reachable;
+        if (r.Probe is { } p)
+            m.Probe = new PrimaryProbeMessage { PrimaryUnavailable = p.PrimaryUnavailable, ConsecutiveFailures = p.ConsecutiveFailures, ObservedAt = Timestamp.FromDateTimeOffset(p.ObservedAt) };
         m.Replicas.AddRange(r.Replicas.Select(x => new ReplicaStatusMessage
         {
             DatabaseName = x.DatabaseName, SqlState = x.SqlState, RestoredLsn = x.RestoredLsn is { } l ? Lsn(l) : "",
@@ -136,7 +140,9 @@ public static class GrpcMapping
         m.Replicas.Select(x => new Sync.ReplicaStatusReport(x.DatabaseName, x.SqlState, OptionalLsn(x.RestoredLsn),
             x.LastRestoredBackupFinishedAt?.ToDateTimeOffset(), x.PendingFiles, Empty(x.BlockReason), Empty(x.LastError))).ToList(),
         m.Operations.Select(o => new Sync.SyncOperationReport(o.DatabaseName, o.Type, o.FileName, ParseGuid(o.BackupSetUuid),
-            OptionalLsn(o.FirstLsn), OptionalLsn(o.LastLsn), o.Succeeded, Empty(o.Message), o.OccurredAt?.ToDateTimeOffset() ?? default)).ToList());
+            OptionalLsn(o.FirstLsn), OptionalLsn(o.LastLsn), o.Succeeded, Empty(o.Message), o.OccurredAt?.ToDateTimeOffset() ?? default)).ToList(),
+        m.HasSqlReachable ? m.SqlReachable : null,
+        m.Probe is { } p ? new Sync.PrimaryProbeReport(p.PrimaryUnavailable, p.ConsecutiveFailures, p.ObservedAt?.ToDateTimeOffset() ?? default) : null);
 
     private static decimal? OptionalLsn(string v) => string.IsNullOrEmpty(v) ? null : ParseLsn(v);
 

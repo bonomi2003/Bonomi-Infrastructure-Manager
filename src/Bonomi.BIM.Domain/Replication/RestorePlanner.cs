@@ -32,6 +32,7 @@ public static class RestorePlanner
             .ToList();
 
         var current = restoredUpToLsn ?? baseFull.LastLsn;
+        var fork = baseFull.RecoveryForkId;
         var toRestore = new List<BackupFileMetadata>();
         ChainBreakReason? breakReason = null;
 
@@ -44,13 +45,14 @@ public static class RestorePlanner
                 if (remaining.Count > 0) breakReason = ChainBreakReason.MissingLog;
                 break;
             }
-            if (next.RecoveryForkId != baseFull.RecoveryForkId)
+            if (next.RecoveryForkId != fork && next.FirstRecoveryForkId != fork)
             {
                 breakReason = ChainBreakReason.RecoveryForkMismatch;
                 break;
             }
             toRestore.Add(next);
             current = next.LastLsn;
+            fork = next.RecoveryForkId; // um log que cruza o fork leva a cadeia para o novo (failover, SDD §16.8)
         }
 
         var outcome = breakReason is not null ? RestorePlanOutcome.Blocked

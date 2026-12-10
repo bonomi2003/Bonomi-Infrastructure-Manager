@@ -16,7 +16,8 @@ public interface ISyncGateway
 /// </summary>
 public sealed record BackupManifest(
     int Version, string DatabaseName, string BackupType, string FileName, long SizeBytes, string Sha256, Guid BackupSetUuid,
-    decimal FirstLsn, decimal LastLsn, decimal DatabaseBackupLsn, Guid RecoveryForkId, DateTimeOffset StartedAt, DateTimeOffset FinishedAt)
+    decimal FirstLsn, decimal LastLsn, decimal DatabaseBackupLsn, Guid RecoveryForkId, DateTimeOffset StartedAt, DateTimeOffset FinishedAt,
+    Guid? FirstRecoveryForkId = null)
 {
     public const string Extension = ".json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };

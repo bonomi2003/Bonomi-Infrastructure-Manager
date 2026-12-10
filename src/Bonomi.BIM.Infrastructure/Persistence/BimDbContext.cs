@@ -2,6 +2,7 @@ using Bonomi.BIM.Domain.Agents;
 using Bonomi.BIM.Domain.Audit;
 using Bonomi.BIM.Domain.Databases;
 using Bonomi.BIM.Domain.Docker;
+using Bonomi.BIM.Domain.Failover;
 using Bonomi.BIM.Domain.Replication;
 using Bonomi.BIM.Domain.Servers;
 using Bonomi.BIM.Infrastructure.Identity;
@@ -24,6 +25,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<ReplicationGroup> ReplicationGroups => Set<ReplicationGroup>();
     public DbSet<ReplicaState> ReplicaStates => Set<ReplicaState>();
     public DbSet<ReplicationOperation> ReplicationOperations => Set<ReplicationOperation>();
+    public DbSet<FailoverExecution> FailoverOperations => Set<FailoverExecution>();
+    public DbSet<QuorumVoteRecord> QuorumVotes => Set<QuorumVoteRecord>();
 
     /// <summary>Chave do lock consultivo que serializa a cauda da cadeia de auditoria no PostgreSQL.</summary>
     public const long AuditChainLockKey = 0x42494D_0001;
@@ -175,7 +178,10 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
             e.Property(x => x.FailoverMode).HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.Databases);
+            e.Property(x => x.WitnessServerIds);
             e.Ignore(x => x.Lag);
+            e.Ignore(x => x.VoterIds);
+            e.Ignore(x => x.WriteEndpoint);
             e.OwnsMany(x => x.Members, m =>
             {
                 m.ToTable("replication_members");
@@ -184,6 +190,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
                 m.Property(x => x.Id).ValueGeneratedNever();
                 m.Property(x => x.Role).HasConversion<string>().HasMaxLength(20);
                 m.Property(x => x.ShippingPath).HasMaxLength(ReplicationGroup.MaxPathLength);
+                m.Property(x => x.SqlEndpoint).HasMaxLength(255);
                 m.HasIndex(x => x.ServerId);
             });
             e.Navigation(x => x.Members).HasField("_members").UsePropertyAccessMode(PropertyAccessMode.Field);
@@ -214,6 +221,48 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.IdempotencyKey).HasMaxLength(450).IsRequired();
             e.HasIndex(x => new { x.MemberId, x.IdempotencyKey }).IsUnique();
             e.HasIndex(x => new { x.GroupId, x.OccurredAt });
+        });
+
+        b.Entity<FailoverExecution>(e =>
+        {
+            e.ToTable("failover_operations");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(30);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
+            e.Property(x => x.FencingMethod).HasConversion<string>().HasMaxLength(40);
+            e.Property(x => x.ApproverRole).HasConversion<string>().HasMaxLength(30);
+            e.Property(x => x.RequestedByName).HasMaxLength(200);
+            e.Property(x => x.ApprovedByName).HasMaxLength(200);
+            e.Property(x => x.FencingEvidence).HasMaxLength(1000);
+            e.Property(x => x.ShippingPath).HasMaxLength(ReplicationGroup.MaxPathLength);
+            e.Ignore(x => x.NextStep);
+            e.Ignore(x => x.IsPromotionDone);
+            e.Ignore(x => x.IsActive);
+            e.Ignore(x => x.ObservedRto);
+            e.Ignore(x => x.ObservedRpoSeconds);
+            e.Ignore(x => x.ApprovalExpiresAt);
+            e.Ignore(x => x.Approval);
+            e.OwnsMany(x => x.Steps, st =>
+            {
+                st.ToTable("failover_steps");
+                st.WithOwner().HasForeignKey("OperationId");
+                st.HasKey(x => x.Id);
+                st.Property(x => x.Id).ValueGeneratedNever();
+                st.Property(x => x.Type).HasConversion<string>().HasMaxLength(40);
+                st.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+                st.Property(x => x.Detail).HasMaxLength(1000);
+                st.Property(x => x.Error).HasMaxLength(1000);
+            });
+            e.Navigation(x => x.Steps).HasField("_steps").UsePropertyAccessMode(PropertyAccessMode.Field);
+            e.HasIndex(x => new { x.ReplicationGroupId, x.RequestedAt });
+            e.HasIndex(x => x.Status);
+        });
+
+        b.Entity<QuorumVoteRecord>(e =>
+        {
+            e.ToTable("quorum_votes");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.GroupId, x.VoterId }).IsUnique();
         });
 
         b.Entity<AuditEntry>(e =>

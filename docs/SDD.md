@@ -684,3 +684,141 @@ Permissão nova `sync.manage`: SuperAdmin, InfrastructureAdmin, DatabaseAdmin. V
 | Correções achadas no ponta a ponta | (1) dois agentes se registrando juntos geravam a mesma sequência na auditoria e um recebia HTTP 500: a cauda da cadeia agora é serializada por lock consultivo no PostgreSQL, e o horário entra no hash truncado em microssegundos (senão a cadeia lida do PostgreSQL não conferia); (2) com o BIM fora do ar o agente parava os backups: inventário e resultados agora ficam em fila e são enviados quando ele volta |
 | CI do PR #4 | os testes com SQL Server real falhavam no GitHub (runner não root não lia os backups 640 do usuário mssql); o diretório montado usa setgid. Reproduzido com usuário não root |
 | Pendências | reconstrução de réplica pela tela (RF093, sprint 6), transporte agente a agente por mTLS (D6), alertas externos (sprint 7), retenção da pasta de entrada (RF072) |
+
+---
+
+## 16. Sprint 6 — Failover manual com quórum, fencing e aprovação; failback
+
+Escopo: RF099–RF101, RF103–RF112, RF114, RF093 (reconstrução) e os cenários CT013–CT017 e CT024 (critério de pronto, seção 9). Ficam para depois: failover automático (RF102: a política existe no domínio, mas o grupo nasce e permanece `Manual`; ver D10), simulações guiadas (RF113: o laboratório `deploy/lab` cumpre o papel por ora), fencing pela API do provedor (D7) e validação HTTP da aplicação (sprint 7, junto com os health checks).
+
+### 16.1 Visão geral
+
+Três operações críticas, todas com o mesmo ciclo **pedir → aprovar → executar**, etapas persistidas e idempotentes:
+
+| Operação | Quando | Resultado |
+| --- | --- | --- |
+| **Failover** (não planejado) | primário fora do ar | secundário promovido; antigo primário fica `Fenced` |
+| **Troca planejada** (RF111) | os dois no ar, ex.: retorno ao servidor original | papéis invertidos sem perda de dados; o antigo primário vira secundário na hora |
+| **Reconstrução** (RF093, RF110) | antigo primário `Fenced` voltou | cópia preservada, banco recriado a partir do novo primário, sincronização restabelecida |
+
+```mermaid
+stateDiagram-v2
+  [*] --> AwaitingApproval: pedido validado
+  AwaitingApproval --> Running: aprovado e executado
+  AwaitingApproval --> Cancelled: cancelado ou aprovação expirada
+  Running --> Blocked: etapa falhou
+  Blocked --> Running: retomar (refaz a etapa que falhou)
+  Running --> Succeeded: última etapa concluída
+```
+
+### 16.2 Quórum e detecção (RF099, RF100, RF107, CT014)
+
+Votantes configurados do grupo: o **BIM** + cada **secundário** + cada **testemunha** (witness). Testemunha é qualquer servidor com agente cadastrado, de preferência em outro datacenter (D9: não há binário separado; o agente ganha o papel `Witness` nas atribuições). Mínimo de 3 votantes (`QuorumEvaluator`).
+
+- Cada membro tem um `SqlEndpoint` (`host:porta`) como os outros agentes o enxergam.
+- Agentes secundários e testemunhas testam o `SqlEndpoint` do primário a cada ciclo (conexão TCP, 3 s). Só votam "indisponível" após **3 falhas seguidas** (RF100, múltiplas verificações); um sucesso zera a contagem.
+- O voto do BIM: indisponível se o agente do primário está sem heartbeat há mais de 30 s **ou** o próprio agente do primário relata que não alcança o SQL Server.
+- Votos valem por 60 s. Quórum = maioria estrita dos votantes configurados (ex.: 2 de 3). Sem quórum, o failover não planejado é bloqueado.
+
+### 16.3 Fencing (RF106, CT015) — decisão D7
+
+Métodos aceitos (seção 8.4): `ProviderPowerOff`, `NetworkIsolationVerified`, `SqlServiceStoppedAndFirewalled` e, na troca planejada, `TailLogBackupNoRecovery`. Heartbeat, DNS e lock continuam recusados.
+
+- **Failover não planejado:** o operador declara o método e descreve a evidência (mínimo de 10 caracteres, ex.: "VPS desligada no painel do provedor às 21:40"). A declaração fica no pedido, na aprovação e na auditoria. A integração com a API do provedor fica para depois (D7).
+- **Segunda barreira (CT013):** quando o antigo primário volta e seu agente recebe o papel `Fenced`, ele mesmo põe os bancos do grupo em `READ_ONLY WITH ROLLBACK IMMEDIATE` (derruba inclusive conexões já abertas) e não envia mais nada. Ele também deixa de fazer backups desses bancos. A escrita continua bloqueada até a reconstrução.
+- **Troca planejada:** o fencing é o próprio agente do primário executando `BACKUP LOG ... WITH NORECOVERY` (tail-log): o banco vai para `RESTORING`, nenhuma conexão escreve mais, e o último log é enviado ao alvo. Sem perda de dados.
+
+### 16.4 Etapas
+
+| Etapa | Failover | Troca planejada | Quem executa |
+| --- | --- | --- | --- |
+| `ValidateConditions` | quórum, réplica íntegra, fencing declarado, aprovação válida | primário e alvo no ar, réplica íntegra, aprovação | BIM |
+| `FencePrimary` | registra a prova declarada | tail-log `NORECOVERY` + envio | BIM / agente do primário |
+| `ApplyRemainingLogs` | aplica tudo o que chegou na pasta de entrada (ignora pausa) | aplica até o LSN do tail-log, senão falha | agente do alvo |
+| `PromoteReplica` | geração +1, papéis trocados no BIM, depois `RESTORE DATABASE ... WITH RECOVERY` | idem; antigo primário vira `Secondary` | BIM + agente do alvo |
+| `UpdateRouting` | endpoint de escrita do grupo passa a ser o do novo primário (D8) | idem | BIM |
+| `ValidateApplication` | bancos `ONLINE` e `READ_WRITE` no novo primário | idem | agente do novo primário |
+| `RecordResult` | RPO e RTO observados (RF114) | idem | BIM |
+
+Reconstrução: `ValidateConditions` (membro `Fenced`, agente no ar, aprovação) → `PreserveFormerPrimary` (`BACKUP DATABASE ... COPY_ONLY, CHECKSUM` em `preserved/` e depois `DROP DATABASE`; a cópia guarda as transações divergentes, seção 8.5) → `ReinitializeReplica` (membro vira `Secondary` com a pasta de entrega informada; `BackupFull` enfileirado no novo primário) → `ValidateSynchronization` (todas as réplicas do membro restaurando, sem bloqueio) → `RecordResult`.
+
+**Idempotência e retomada (CT024, RF112):** cada etapa que envolve agente cria um `AgentCommand` com chave `failover:{operação}:{etapa}`; o orquestrador (serviço em segundo plano na API, a cada 2 s) só avança quando o comando termina. Os comandos são idempotentes no agente (`RESTORE ... WITH RECOVERY` em banco já `ONLINE` não faz nada; `Promote` no domínio com a mesma geração base devolve a mesma autoridade). Se a API cair no meio, ela retoma da etapa pendente e não promove de novo. Etapa com falha deixa a operação `Blocked`; "retomar" refaz só essa etapa.
+
+**Antes da promoção, geração primeiro:** o BIM incrementa a geração e marca o antigo primário `Fenced` *antes* de mandar o `RECOVERY`. Assim, em nenhum instante o BIM reconhece dois primários (RF105).
+
+### 16.5 Aprovação (RF103)
+
+- Permissões novas: `failover.request` (SuperAdmin, InfrastructureAdmin, DatabaseAdmin) e `failover.approve` (SuperAdmin, Approver).
+- Quatro olhos: quem aprova não pode ser quem pediu.
+- A aprovação vale 15 minutos e é para a geração em que foi dada (`FailoverValidator` já recusa aprovação vencida ou de outra geração).
+- Pedido, aprovação, execução, cada etapa, retomada e cancelamento são auditados.
+
+### 16.6 RPO e RTO (RF095, RF114, US004)
+
+- **Estimativa antes de pedir:** ponto de recuperação da réplica (fim do último backup restaurado) e o último backup conhecido do primário; a diferença é a perda potencial mostrada na tela.
+- **Observado:** RTO = fim − início da execução; RPO = último backup do primário conhecido pelo BIM − ponto de recuperação alcançado após `ApplyRemainingLogs` (zero na troca planejada).
+
+### 16.7 Roteamento — decisão D8
+
+O BIM guarda o `SqlEndpoint` de cada membro e publica o **endpoint de escrita** do grupo (`GET /api/v1/sync-groups/{id}` traz `writeEndpoint`), com evento `syncChanged` no hub. A integração com DNS, proxy ou string de conexão da aplicação entra com o módulo de aplicações (sprint 7), consumindo esse endpoint.
+
+### 16.8 Agente
+
+- Atribuições ganham `Generation`, `MemberRole` (`Primary`, `Secondary`, `Fenced`, `Witness`) e `PrimaryEndpoint`.
+- O agente guarda a maior geração vista por grupo e ignora uma atribuição de geração menor (cache antigo não reverte papel).
+- Relatório de estado ganha `SqlReachable` (primário) e `Probes` (votos de secundários e testemunhas).
+- Comandos novos (lista fechada, RNF023): `FenceServer` (tail-log), `RestoreLog` (aplicar pendências), `PromoteReplica`, `ValidatePrimary`, `RebuildReplica` (preservar + remover). Os críticos exigem a aprovação da operação.
+- Posição de restauração passa a vir de `sys.master_files.redo_start_lsn` (vale também para um banco que virou `RESTORING` por tail-log, sem histórico de restauração).
+
+### 16.9 API
+
+| Método | Endpoint | Permissão |
+| --- | --- | --- |
+| PUT | `/api/v1/sync-groups/{id}/failover-settings` (testemunhas, `SqlEndpoint` de cada membro) | `sync.manage` |
+| GET | `/api/v1/sync-groups/{id}/quorum` | `servers.read` |
+| POST | `/api/v1/failovers/validate` (estimativa de RPO e motivos de bloqueio) | `failover.request` |
+| POST | `/api/v1/failovers` (failover ou troca planejada) | `failover.request` |
+| POST | `/api/v1/failbacks` (reconstrução do antigo primário) | `failover.request` |
+| GET | `/api/v1/failovers?groupId=` e `/api/v1/failovers/{id}` (com etapas) | `servers.read` |
+| POST | `/api/v1/failovers/{id}/approve` | `failover.approve` |
+| POST | `/api/v1/failovers/{id}/execute` → 202 | `failover.request` |
+| POST | `/api/v1/failovers/{id}/resume` e `/cancel` | `failover.request` |
+
+Evento novo no hub: `failoverChanged(id)`.
+
+### 16.10 Estratégia de testes
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | ciclo da operação (aprovar, executar, bloquear, retomar, cancelar), quatro olhos, aprovação expirada, troca planejada sem quórum mas com tail-log, reconstrução, geração e papéis |
+| Aplicação | pedido bloqueado sem quórum (CT014) ou sem fencing (CT015); orquestrador avança só com comando concluído; reinício no meio não repete a promoção (CT024); votos e quórum |
+| API | REST, 403 sem `failover.approve`, aprovador = solicitante recusado, gRPC com votos, migração |
+| Agente com SQL Server real | tail-log deixa o banco `RESTORING` e a posição vem do `redo_start_lsn`; promoção `WITH RECOVERY` idempotente; antigo primário `Fenced` fica `READ_ONLY` e recusa escrita (CT013); preservação + remoção; sonda TCP |
+| Ponta a ponta (laboratório) | parar o SQL-01 → quórum (BIM + SQL-02 + testemunha) → aprovação por outro usuário → SQL-02 promovido com os dados (CT016); SQL-01 volta e fica somente leitura (CT013); reconstrução e troca planejada de volta (CT017) |
+
+### 16.11 Decisões
+
+| Id | Decisão | Motivo |
+| --- | --- | --- |
+| D7 | Fencing não planejado declarado pelo operador com evidência + auto-isolamento do antigo primário | API do provedor varia; a declaração auditada com quatro olhos e a segunda barreira no agente cobrem a seção 8.4 até a integração |
+| D8 | Roteamento publicado pelo BIM, integração com DNS/proxy no sprint 7 | depende do cadastro de aplicações |
+| D9 | Testemunha = agente com papel `Witness` | reaproveita mTLS, cadastro e revogação; nenhum serviço novo para instalar |
+| D10 | Failover automático fora do sprint 6 | exige detecção madura e testes de desastre (sprint 8) |
+
+### 16.12 Achados da implementação e do laboratório
+
+| Achado | Correção | Teste |
+| --- | --- | --- |
+| `BACKUP LOG ... NORECOVERY` falha com "Exclusive access could not be obtained" enquanto há conexões (a aplicação e o pool) | tail-log em `SINGLE_USER WITH ROLLBACK IMMEDIATE`; se falhar, volta a `MULTI_USER`; a promoção sempre termina com `SET MULTI_USER` (a opção viaja no log) | `FailoverSqlTests` com duas instâncias |
+| O primeiro log do novo primário começa no fork antigo e termina no novo: o planejador recusava como `RecoveryForkMismatch` | manifesto e `BackupFileMetadata` levam `FirstRecoveryForkId`; um log que começa no fork atual atravessa para o novo | `RestorePlannerTests`, troca planejada ida e volta real |
+| Laço de sincronização e comando `RestoreLog` rodando juntos: durante um `RESTORE` o `redo_start_lsn` some e o comando concluía "sem restauração" | `RestoreWorker` serializa as execuções | `RestoreWorkerConcurrencyTests` |
+| Com o SQL do primário parado, listar backups lançava exceção antes do relatório: o BIM nunca votava | o primário relata `SqlReachable` antes de enviar arquivos e não envia sem SQL | `FailoverAgentLoopTests` |
+| Reconstrução depois de várias trocas: arquivos antigos na pasta de entrada (outra linhagem) inicializavam a réplica e a cadeia parava em `MissingLog` | `RebuildReplica` limpa a pasta de entrada do banco (mantém `rejected/`); `ValidateSynchronization` bloqueia na hora se a cadeia quebrar | `FailoverAgentLoopTests`, `FailoverServiceTests` |
+
+Resultado no laboratório (roteiro `deploy/lab/failover_e2e.py`): troca planejada ida e volta com RPO 0 e RTO de cerca de 40 s; failover não planejado com quórum 3/2 (BIM, SQL-02, testemunha), RTO de cerca de 25 s; SQL-01 religado fica `READ_ONLY` em segundos (CT013); reconstrução em cerca de 25 s e volta planejada ao SQL-01.
+
+Observações:
+- No failover não planejado o RPO mostrado é medido contra o último backup de log conhecido do primário. O que foi gravado depois dele não chegou à réplica e fica na cópia `preserved/*_DIVERGENTE_*.bak` feita na reconstrução (até um intervalo de log, 30 s no laboratório).
+- O endpoint de escrita muda junto com a geração, antes do `RECOVERY` terminar; a aplicação vê alguns segundos de "in the middle of a restore", nunca dois primários.
+- O RTO da troca planejada é dominado pelo intervalo de busca de comandos dos agentes; reduzir é trabalho do sprint 7.
+- O `IDENTITY` pula 1000 depois de cada troca (cache de identidade do SQL Server); não é perda de dados.

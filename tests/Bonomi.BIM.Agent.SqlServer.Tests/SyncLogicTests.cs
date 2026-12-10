@@ -107,14 +107,19 @@ internal sealed class FakeSyncGateway : ISyncGateway
 internal sealed class FakeShippingSource : IShippingSource
 {
     public Dictionary<string, List<ShippableBackup>> Backups { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Exception? Failure { get; set; }
     public Task<IReadOnlyList<ShippableBackup>> ListShippableAsync(string database, CancellationToken ct)
-        => Task.FromResult<IReadOnlyList<ShippableBackup>>(Backups.GetValueOrDefault(database) ?? []);
+        => Failure is not null ? Task.FromException<IReadOnlyList<ShippableBackup>>(Failure)
+            : Task.FromResult<IReadOnlyList<ShippableBackup>>(Backups.GetValueOrDefault(database) ?? []);
 }
 
 internal sealed class FakeRestorer : IReplicaRestorer
 {
     public List<(string Db, bool Paused)> Runs { get; } = new();
+    public List<string> Cleared { get; } = new();
     public Queue<SyncOperationReport> NextOperations { get; } = new();
+
+    public Task ClearInboxAsync(string sourceDatabase, CancellationToken ct) { Cleared.Add(sourceDatabase); return Task.CompletedTask; }
 
     public Task<ReplicaRun> RunAsync(string sourceDatabase, string targetDatabase, bool paused, CancellationToken ct)
     {

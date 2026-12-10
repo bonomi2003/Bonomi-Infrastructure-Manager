@@ -5,7 +5,8 @@ using Microsoft.Data.SqlClient;
 
 namespace Bonomi.BIM.Agent.SqlServer;
 
-public enum SqlBackupKind { Full, Log }
+/// <summary>TailLog: BACKUP LOG ... WITH NORECOVERY, o fencing da troca planejada (SDD §16.3).</summary>
+public enum SqlBackupKind { Full, Log, TailLog }
 
 public sealed record LastBackups(DateTimeOffset? Full, DateTimeOffset? Log);
 
@@ -46,10 +47,14 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
 
             await ExecAsync(conn, "EXEC master.sys.xp_create_subdir @d", ("@d", serverDir), ct);
             var quoted = "[" + canonical.Replace("]", "]]") + "]";
-            var backupSql = kind == SqlBackupKind.Full
-                ? $"BACKUP DATABASE {quoted} TO DISK = @p WITH CHECKSUM, INIT"
-                : $"BACKUP LOG {quoted} TO DISK = @p WITH CHECKSUM, INIT";
-            await ExecAsync(conn, backupSql, ("@p", serverPath), ct);
+            var backupSql = kind switch
+            {
+                SqlBackupKind.Full => $"BACKUP DATABASE {quoted} TO DISK = @p WITH CHECKSUM, INIT",
+                SqlBackupKind.TailLog => $"BACKUP LOG {quoted} TO DISK = @p WITH CHECKSUM, INIT, NORECOVERY",
+                _ => $"BACKUP LOG {quoted} TO DISK = @p WITH CHECKSUM, INIT"
+            };
+            if (kind == SqlBackupKind.TailLog) await TailLogAsync(conn, quoted, backupSql, serverPath, ct);
+            else await ExecAsync(conn, backupSql, ("@p", serverPath), ct);
             await ExecAsync(conn, "RESTORE VERIFYONLY FROM DISK = @p WITH CHECKSUM", ("@p", serverPath), ct);
 
             await using var meta = new SqlCommand("""
@@ -80,6 +85,39 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
         {
             return BackupReport.Failure(instance, database, type, ex.Message, started, commandId);
         }
+    }
+
+    /// <summary>
+    /// O tail-log com NORECOVERY precisa de acesso exclusivo: as conexões abertas são derrubadas (SINGLE_USER WITH ROLLBACK
+    /// IMMEDIATE, SDD §16.4). Se o backup falhar, o banco volta a MULTI_USER e continua sendo o primário.
+    /// </summary>
+    private static async Task TailLogAsync(SqlConnection conn, string quoted, string backupSql, string serverPath, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await ExecAsync(conn, $"ALTER DATABASE {quoted} SET SINGLE_USER WITH ROLLBACK IMMEDIATE", ("@x", 0), ct);
+                await ExecAsync(conn, backupSql, ("@p", serverPath), ct);
+                return;
+            }
+            catch (SqlException) when (attempt < 3)
+            {
+                await TryMultiUserAsync(conn, quoted, ct);
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+            catch (SqlException)
+            {
+                await TryMultiUserAsync(conn, quoted, ct);
+                throw;
+            }
+        }
+    }
+
+    private static async Task TryMultiUserAsync(SqlConnection conn, string quoted, CancellationToken ct)
+    {
+        try { await ExecAsync(conn, $"ALTER DATABASE {quoted} SET MULTI_USER", ("@x", 0), ct); } // falha se já virou RESTORING
+        catch (SqlException) { }
     }
 
     /// <summary>Último backup de cada tipo registrado no msdb (o agendamento continua certo depois de reiniciar).</summary>
@@ -115,17 +153,23 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
         await using var cmd = new SqlCommand("""
             WITH ours AS (
                 SELECT bs.backup_set_id, bs.type, bs.backup_set_uuid, bs.first_lsn, bs.last_lsn, bs.database_backup_lsn,
-                       bs.last_recovery_fork_guid, mf.physical_device_name,
+                       bs.last_recovery_fork_guid, bs.first_recovery_fork_guid, mf.physical_device_name,
                        DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), bs.backup_start_date) AS started,
                        DATEADD(minute, DATEDIFF(minute, GETDATE(), GETUTCDATE()), bs.backup_finish_date) AS finished
                 FROM msdb.dbo.backupset bs
                 JOIN msdb.dbo.backupmediafamily mf ON mf.media_set_id = bs.media_set_id
                 WHERE bs.database_name = @n AND bs.type IN ('D', 'L') AND bs.is_copy_only = 0 AND bs.is_damaged = 0
                   AND mf.physical_device_name LIKE @dir ESCAPE '|'
+            ), current_db AS (
+                -- Só a encarnação atual do banco: depois de DROP + RESTORE (reconstrução) o database_guid muda (SDD §16.8).
+                SELECT TOP 1 bs.database_guid FROM msdb.dbo.backupset bs JOIN ours o ON o.backup_set_id = bs.backup_set_id ORDER BY bs.backup_set_id DESC
+            ), mine AS (
+                SELECT o.* FROM ours o JOIN msdb.dbo.backupset bs ON bs.backup_set_id = o.backup_set_id
+                WHERE bs.database_guid = (SELECT database_guid FROM current_db)
             )
-            SELECT backup_set_id, type, backup_set_uuid, first_lsn, last_lsn, database_backup_lsn, last_recovery_fork_guid, physical_device_name, started, finished
-            FROM ours
-            WHERE backup_set_id >= ISNULL((SELECT MIN(backup_set_id) FROM (SELECT TOP 2 backup_set_id FROM ours WHERE type = 'D' ORDER BY backup_set_id DESC) f), 0)
+            SELECT backup_set_id, type, backup_set_uuid, first_lsn, last_lsn, database_backup_lsn, last_recovery_fork_guid, physical_device_name, started, finished, first_recovery_fork_guid
+            FROM mine
+            WHERE backup_set_id >= ISNULL((SELECT MIN(backup_set_id) FROM (SELECT TOP 2 backup_set_id FROM mine WHERE type = 'D' ORDER BY backup_set_id DESC) f), 0)
             ORDER BY backup_set_id
             """, conn);
         var folder = SafeName(database);
@@ -133,11 +177,11 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
         cmd.Parameters.AddWithValue("@n", database);
         cmd.Parameters.AddWithValue("@dir", prefix.Replace("|", "||").Replace("%", "|%").Replace("_", "|_").Replace("[", "|[") + "%");
 
-        var rows = new List<(string Type, Guid Uuid, decimal First, decimal Last, decimal DbLsn, Guid? Fork, string Path, DateTimeOffset Started, DateTimeOffset Finished)>();
+        var rows = new List<(string Type, Guid Uuid, decimal First, decimal Last, decimal DbLsn, Guid? Fork, string Path, DateTimeOffset Started, DateTimeOffset Finished, Guid? FirstFork)>();
         await using (var r = await cmd.ExecuteReaderAsync(ct))
             while (await r.ReadAsync(ct))
                 rows.Add((r.GetString(1), r.GetGuid(2), r.GetDecimal(3), r.GetDecimal(4), r.IsDBNull(5) ? 0 : r.GetDecimal(5),
-                    r.IsDBNull(6) ? null : r.GetGuid(6), r.GetString(7), Utc(r.GetDateTime(8)), Utc(r.GetDateTime(9))));
+                    r.IsDBNull(6) ? null : r.GetGuid(6), r.GetString(7), Utc(r.GetDateTime(8)), Utc(r.GetDateTime(9)), r.IsDBNull(10) ? null : r.GetGuid(10)));
 
         var result = new List<Sync.ShippableBackup>();
         foreach (var row in rows)
@@ -149,7 +193,7 @@ public sealed partial class SqlBackupExecutor(string connectionString, string se
             if (!_hashes.TryGetValue(local, out var h) || h.Size != info.Length || h.Modified != info.LastWriteTimeUtc)
                 _hashes[local] = h = (info.Length, info.LastWriteTimeUtc, await BackupHasher.ComputeSha256Async(local, ct));
             result.Add(new Sync.ShippableBackup(new Sync.BackupManifest(1, database, row.Type == "D" ? "Full" : "TransactionLog", fileName, info.Length, h.Sha,
-                row.Uuid, row.First, row.Last, row.DbLsn, row.Fork ?? Guid.Empty, row.Started, row.Finished), local));
+                row.Uuid, row.First, row.Last, row.DbLsn, row.Fork ?? Guid.Empty, row.Started, row.Finished, row.FirstFork), local));
         }
         return result;
     }

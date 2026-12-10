@@ -283,6 +283,121 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.ToTable("docker_containers", (string)null);
                 });
 
+            modelBuilder.Entity("Bonomi.BIM.Domain.Failover.FailoverExecution", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ApprovedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ApprovedByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ApproverRole")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<long>("BaseGeneration")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("FencingEvidence")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("FencingMethod")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTimeOffset?>("PrimaryLastBackupAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("RecoveryPoint")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ReplicationGroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RequestedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RequestedByName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("ShippingPath")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<DateTimeOffset?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<Guid>("TargetMemberId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("ReplicationGroupId", "RequestedAt");
+
+                    b.ToTable("failover_operations", (string)null);
+                });
+
+            modelBuilder.Entity("Bonomi.BIM.Domain.Failover.QuorumVoteRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ObservedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("PrimaryUnavailable")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("SubjectMemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("VoterId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupId", "VoterId")
+                        .IsUnique();
+
+                    b.ToTable("quorum_votes", (string)null);
+                });
+
             modelBuilder.Entity("Bonomi.BIM.Domain.Replication.BackupRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -484,6 +599,10 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("WarningLagSeconds")
                         .HasColumnType("integer");
+
+                    b.PrimitiveCollection<List<Guid>>("WitnessServerIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
 
                     b.HasKey("Id");
 
@@ -862,6 +981,59 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("Bonomi.BIM.Domain.Failover.FailoverExecution", b =>
+                {
+                    b.OwnsMany("Bonomi.BIM.Domain.Failover.FailoverStep", "Steps", b1 =>
+                        {
+                            b1.Property<Guid>("Id")
+                                .HasColumnType("uuid");
+
+                            b1.Property<int>("Attempts")
+                                .HasColumnType("integer");
+
+                            b1.Property<string>("Detail")
+                                .HasMaxLength(1000)
+                                .HasColumnType("character varying(1000)");
+
+                            b1.Property<string>("Error")
+                                .HasMaxLength(1000)
+                                .HasColumnType("character varying(1000)");
+
+                            b1.Property<DateTimeOffset?>("FinishedAt")
+                                .HasColumnType("timestamp with time zone");
+
+                            b1.Property<Guid>("OperationId")
+                                .HasColumnType("uuid");
+
+                            b1.Property<int>("Order")
+                                .HasColumnType("integer");
+
+                            b1.Property<DateTimeOffset?>("StartedAt")
+                                .HasColumnType("timestamp with time zone");
+
+                            b1.Property<string>("Status")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("character varying(20)");
+
+                            b1.Property<string>("Type")
+                                .IsRequired()
+                                .HasMaxLength(40)
+                                .HasColumnType("character varying(40)");
+
+                            b1.HasKey("Id");
+
+                            b1.HasIndex("OperationId");
+
+                            b1.ToTable("failover_steps", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("OperationId");
+                        });
+
+                    b.Navigation("Steps");
+                });
+
             modelBuilder.Entity("Bonomi.BIM.Domain.Replication.ReplicationGroup", b =>
                 {
                     b.OwnsMany("Bonomi.BIM.Domain.Replication.ReplicationMember", "Members", b1 =>
@@ -883,6 +1055,10 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                             b1.Property<string>("ShippingPath")
                                 .HasMaxLength(400)
                                 .HasColumnType("character varying(400)");
+
+                            b1.Property<string>("SqlEndpoint")
+                                .HasMaxLength(255)
+                                .HasColumnType("character varying(255)");
 
                             b1.HasKey("Id");
 
