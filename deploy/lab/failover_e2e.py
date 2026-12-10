@@ -167,4 +167,5 @@ def unplanned(admin, approver, gid, sid):
     log("failover não planejado, reconstrução e volta concluídos")
 
 
-main()
+if __name__ == "__main__":
+    main()

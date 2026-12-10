@@ -1495,4 +1495,4 @@ secundário, pelo mesmo tipo de canal mTLS que os agentes já usam com o BIM.
 | Agente | receptor grava atômico e confere hash; rejeita thumbprint desconhecido, geração antiga, banco fora do grupo e nome com caminho; `Has` evita reenvio; primário usa o envio direto quando há endpoint e a pasta quando não há; certificado sem `serverAuth` pede renovação |
 | Integração | dois agentes com certificados reais da CA trocando um backup por mTLS em `localhost` |
 | API | `agentEndpoint` no cadastro e nas configurações; atribuições com thumbprints |
-| Laboratório | grupo LAB no modo direto (sem pasta compartilhada entre sql01 e sql02), failover planejado e volta |
+| Laboratório | `deploy/lab/direct_shipping_e2e.py`: grupo LAB no modo direto, troca planejada ida e volta sem pasta. Passou em 2026-12-10 (RPO 0, RTO 38 s e 39 s). |
