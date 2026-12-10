@@ -1,8 +1,8 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY global.json Directory.Build.props ./
-COPY src/Bonomi.BIM.Contracts/ src/Bonomi.BIM.Contracts/
-COPY src/Bonomi.BIM.Agent/ src/Bonomi.BIM.Agent/
+# O agente referencia Contracts, Domain e Agent.SqlServer: copiar src/ inteiro evita esquecer um projeto.
+COPY src/ src/
 RUN dotnet publish src/Bonomi.BIM.Agent/Bonomi.BIM.Agent.csproj -c Release -o /app
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0

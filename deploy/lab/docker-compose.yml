@@ -1,0 +1,197 @@
+# Laboratório do BIM: control plane + dois SQL Server com agentes, tudo em containers.
+# Uso (na raiz do repositório):  docker compose -f deploy/lab/docker-compose.yml up -d --build
+# Roteiro de teste: deploy/lab/LAB.md
+name: bim-lab
+
+x-sql: &sql
+  image: mcr.microsoft.com/mssql/server:2022-latest
+  restart: unless-stopped
+  environment: &sqlenv
+    ACCEPT_EULA: "Y"
+    MSSQL_PID: Developer
+    MSSQL_SA_PASSWORD: ${LAB_SA_PASSWORD:-Lab!Sql-Senha-2026}
+  healthcheck:
+    test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+    interval: 5s
+    retries: 30
+    start_period: 20s
+
+x-agent: &agent
+  build:
+    context: ../..
+    dockerfile: deploy/agent/Dockerfile
+  image: bim-lab-agent
+  restart: unless-stopped
+  user: root
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: bim
+      POSTGRES_USER: bim
+      POSTGRES_PASSWORD: lab-postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bim -d bim"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/manager/Api.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Bim: Host=postgres;Database=bim;Username=bim;Password=lab-postgres
+      Database__Provider: Postgres
+      Database__ApplyMigrations: "true"
+      Security__RequireMfaForAdmins: "false"   # só no laboratório
+      Bootstrap__AdminEmail: ${LAB_ADMIN_EMAIL:-admin@lab.local}
+      Bootstrap__AdminPassword: ${LAB_ADMIN_PASSWORD:-Lab!Admin-Senha-2026}
+      Http__Port: "8080"
+      AgentGateway__Port: "8443"
+      AgentGateway__CaPath: /var/lib/bim/ca/agent-ca.pfx
+      AgentGateway__CaPassword: lab-ca
+      AgentGateway__ServerNames: api,localhost
+      DataProtection__KeysDirectory: /var/lib/bim/keys
+    volumes:
+      - bimca:/var/lib/bim/ca
+      - bimkeys:/var/lib/bim/keys
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: ../..
+      dockerfile: deploy/manager/Web.Dockerfile
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "8081:80"
+
+  # Cadastra SQL-01 e SQL-02 na API e grava os tokens de registro para os agentes.
+  bootstrap:
+    image: python:3.13-alpine
+    depends_on: [api]
+    environment:
+      BIM_ADMIN_EMAIL: ${LAB_ADMIN_EMAIL:-admin@lab.local}
+      BIM_ADMIN_PASSWORD: ${LAB_ADMIN_PASSWORD:-Lab!Admin-Senha-2026}
+    volumes:
+      - labstate:/lab/state
+      - ./bootstrap.py:/bootstrap.py:ro
+    command: ["python", "/bootstrap.py"]
+
+  # Pastas de backup e de entrada pertencem ao usuário mssql (uid 10001).
+  permissions:
+    image: alpine:3.22
+    volumes:
+      - backup01:/b01
+      - backup02:/b02
+      - inbox02:/inbox02
+    command: ["sh", "-c", "chown 10001:0 /b01 /b02 /inbox02 && chmod 2775 /b01 /b02 /inbox02"]
+
+  sql01:
+    <<: *sql
+    hostname: sql01
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    volumes:
+      - backup01:/var/opt/mssql/backup
+    ports:
+      - "14331:1433"
+
+  sql02:
+    <<: *sql
+    hostname: sql02
+    depends_on:
+      permissions:
+        condition: service_completed_successfully
+    volumes:
+      - backup02:/var/opt/mssql/backup
+      - inbox02:/var/opt/mssql/inbox
+    ports:
+      - "14332:1433"
+
+  # Cria o banco LabDb no SQL-01 e insere uma linha a cada 5 segundos.
+  writer:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    depends_on:
+      sql01:
+        condition: service_healthy
+    environment:
+      SA: ${LAB_SA_PASSWORD:-Lab!Sql-Senha-2026}
+    entrypoint:
+      - bash
+      - -c
+      - |
+        q() { /opt/mssql-tools18/bin/sqlcmd -C -S sql01 -U sa -P "$$SA" -b -Q "$$1"; }
+        q "IF DB_ID('LabDb') IS NULL BEGIN CREATE DATABASE LabDb; ALTER DATABASE LabDb SET RECOVERY FULL; ALTER DATABASE LabDb SET AUTO_CLOSE OFF; END"
+        q "USE LabDb; IF OBJECT_ID('dbo.Pedidos') IS NULL CREATE TABLE dbo.Pedidos (Id int IDENTITY PRIMARY KEY, CriadoEm datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), Valor decimal(10,2) NOT NULL)"
+        echo "LabDb pronto; inserindo uma linha a cada 5 s."
+        while true; do q "USE LabDb; INSERT dbo.Pedidos (Valor) VALUES (RAND() * 1000)" > /dev/null || echo "falha ao inserir"; sleep 5; done
+
+  agent01:
+    <<: *agent
+    hostname: sql01-agent
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      sql01:
+        condition: service_healthy
+    environment:
+      Agent__ServerUrl: http://api:8080/
+      Agent__GrpcUrl: https://api:8443
+      Agent__Docker__AllowOperations: "true"
+      Agent__SqlServer__ConnectionString: Server=sql01;User Id=sa;Password=${LAB_SA_PASSWORD:-Lab!Sql-Senha-2026};TrustServerCertificate=True
+      Agent__SqlServer__BackupDirectory: /var/opt/mssql/backup
+      Agent__SqlServer__LogIntervalSeconds: "30"
+      Agent__SqlServer__MonitorIntervalSeconds: "15"
+    volumes:
+      - labstate:/lab/state:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+      - agent01:/var/lib/bonomi-agent
+      - backup01:/var/opt/mssql/backup
+      - inbox02:/ship/sql02          # pasta de entrada do SQL-02, vista pelo primário
+    entrypoint: ["sh", "-c", ". /lab/state/SQL-01.env && exec dotnet Bonomi.BIM.Agent.dll"]
+
+  agent02:
+    <<: *agent
+    hostname: sql02-agent
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+      sql02:
+        condition: service_healthy
+    environment:
+      Agent__ServerUrl: http://api:8080/
+      Agent__GrpcUrl: https://api:8443
+      Agent__Docker__Enabled: "false"   # o inventário Docker já vem do agente do SQL-01
+      Agent__SqlServer__ConnectionString: Server=sql02;User Id=sa;Password=${LAB_SA_PASSWORD:-Lab!Sql-Senha-2026};TrustServerCertificate=True
+      Agent__SqlServer__BackupDirectory: /var/opt/mssql/backup
+      Agent__SqlServer__InboxDirectory: /var/opt/mssql/inbox
+      Agent__SqlServer__MonitorIntervalSeconds: "15"
+    volumes:
+      - labstate:/lab/state:ro
+      - agent02:/var/lib/bonomi-agent
+      - backup02:/var/opt/mssql/backup
+      - inbox02:/var/opt/mssql/inbox
+    entrypoint: ["sh", "-c", ". /lab/state/SQL-02.env && exec dotnet Bonomi.BIM.Agent.dll"]
+
+volumes:
+  pgdata:
+  bimca:
+  bimkeys:
+  labstate:
+  agent01:
+  agent02:
+  backup01:
+  backup02:
+  inbox02:
