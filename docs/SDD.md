@@ -1156,3 +1156,17 @@ S3 (RF071), recuperação para ponto no tempo pela tela (RF074), logs/volumes/re
 | API | rotas novas no teste de autorização; migração semeia o ambiente com o id antigo |
 | Agente SQL | diferencial e `COPY_ONLY` reais; limpeza apaga só o permitido |
 | Web | seletor de ambiente filtra listas; edição da política |
+
+### 19.7 Resultado e decisões de implementação
+
+- **Política no agente:** `BackupPolicySource` pede a política a cada minuto (`GetBackupPolicies`, mTLS) e grava a
+  última em `backup-policies.json` no diretório de estado. Um BIM antigo (sem a rpc) responde `Unimplemented` e o agente
+  segue com a política local. Os bancos sem política gravada recebem o padrão da seção 6.6.
+- **Limpeza (RF072):** liga por banco (`RetentionEnabled`, padrão desligado porque apagar é irreversível), roda de hora
+  em hora depois dos backups e passa pelo mesmo semáforo dos backups. Apaga com `xp_delete_file` e, se o SQL não puder,
+  pelo agente. Os registros dos backups apagados continuam no histórico do BIM (a limpeza dos registros fica para o
+  módulo de armazenamento externo).
+- **Teste semanal:** o `MonitoringWorker` confere a agenda a cada minuto; um teste por banco e por horário (chave de
+  idempotência com o horário). Réplicas `RESTORING` e bancos sem completo verificado ficam de fora.
+- **Alerta `restore.test.failed`:** alerta = crítico = 1 falha seguida; volta ao normal no próximo teste aprovado.
+- **R3/R4:** `BIM_AGENT_BIND` e `BIM_HSTS` no `.env`; validação no roteiro de homologação.
