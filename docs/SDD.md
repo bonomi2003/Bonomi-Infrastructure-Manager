@@ -1170,3 +1170,78 @@ S3 (RF071), recuperação para ponto no tempo pela tela (RF074), logs/volumes/re
   idempotência com o horário). Réplicas `RESTORING` e bancos sem completo verificado ficam de fora.
 - **Alerta `restore.test.failed`:** alerta = crítico = 1 falha seguida; volta ao normal no próximo teste aprovado.
 - **R3/R4:** `BIM_AGENT_BIND` e `BIM_HSTS` no `.env`; validação no roteiro de homologação.
+
+## 20. Sprint 10 — Restauração a ponto no tempo (RF074)
+
+Escolhida pelo usuário em 2026-12-10, depois do fechamento do MVP. O backup externo (RF071) ficou para depois: hoje a
+cópia fora do servidor é feita pelo Acronis, que deve incluir as pastas de backup dos agentes e os volumes do BIM.
+
+### 20.1 Escopo
+
+- Restaurar um banco **como estava em uma data e hora escolhidas**, em um **banco novo** no mesmo servidor
+  (ex.: `FiadoDigital_pit_20261210_0915`). O banco de produção nunca é sobrescrito nem tocado.
+- Uso típico: recuperar dados apagados ou alterados por engano, comparar com produção, auditar.
+- Fora do escopo: restaurar por cima do banco de produção (exige parar a aplicação e aprovação; o caminho é restaurar a
+  cópia e trocar pelo failover/procedimento manual), restaurar em outro servidor, restaurar de arquivos que estejam só
+  no Acronis.
+
+### 20.2 Janela recuperável e plano (domínio, funções puras)
+
+- `RecoveryWindow`: do completo verificado mais antigo ainda registrado até o ponto de recuperação atual da cadeia.
+- `PointInTimePlanner.Plan(backups, alvo)`:
+  1. Base: o completo verificado (diário ou mensal `COPY_ONLY`) mais novo com término ≤ alvo.
+  2. Diferencial opcional: o verificado mais novo com término ≤ alvo e `DatabaseBackupLsn` = `CheckpointLsn` da base
+     (encurta a fila de logs; o mensal não tem diferencial).
+  3. Logs contíguos por LSN a partir da base/diferencial (mesma regra e mesmo fork do `RestorePlanner`), até o primeiro
+     log com término ≥ alvo, que é aplicado com `STOPAT`.
+  4. Recusa com motivo claro: alvo antes do primeiro completo, alvo depois do último log ("o ponto mais recente
+     recuperável é …"), lacuna de log (com o intervalo da lacuna) ou mudança de fork.
+- O plano é mostrado ao usuário (pré-visualização) antes de executar: arquivos, tamanho total e tempo estimado.
+
+### 20.3 Execução no agente (comando `PointInTimeRestore`)
+
+- Payload: banco de origem, nome do banco novo, alvo em UTC e a lista ordenada de arquivos (nome, tipo, LSNs).
+  O agente só aceita nomes de arquivo sem caminho e os resolve na pasta de backup do banco.
+- Antes de começar: o banco novo não pode existir; espaço livre no volume de dados ≥ tamanho do banco de origem;
+  cada arquivo precisa existir (se a retenção apagou, erro com o nome do arquivo).
+- `RESTORE DATABASE … WITH NORECOVERY, CHECKSUM, MOVE` (arquivos próprios), diferencial e logs com `NORECOVERY`,
+  o último com `STOPAT` convertido para a hora local do SQL Server (`STOPAT` usa o relógio do servidor), depois
+  `RECOVERY`, `DBCC CHECKDB` e contagem de linhas. Em caso de erro, o banco parcial é apagado.
+- Validade do comando: 2 h. Um comando por vez por agente (fila existente).
+
+### 20.4 API, permissão e auditoria
+
+| Método | Rota | Permissão |
+| --- | --- | --- |
+| GET | `/databases/{id}/recovery-window` | `servers.read` |
+| POST | `/databases/{id}/point-in-time/preview` | `restores.run` |
+| POST | `/databases/{id}/point-in-time` (202, `Idempotency-Key`) | `restores.run` |
+| GET | `/databases/{id}/point-in-time` (histórico) | `servers.read` |
+
+- Permissão nova `restores.run` (SuperAdmin, InfrastructureAdmin, DatabaseAdmin): a cópia expõe todos os dados.
+- Auditoria `database.point-in-time` com alvo, banco novo e operação; resultado no comando.
+
+### 20.5 Tela
+
+Bancos → ação "Restaurar a ponto no tempo": mostra a janela recuperável, recebe data e hora (no fuso do navegador,
+convertidas para UTC) e o nome do banco novo (sugerido), pré-visualiza o plano e pede confirmação. O histórico mostra
+situação, ponto pedido, banco criado, CHECKDB, linhas e duração.
+
+### 20.6 Testes (TDD)
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | base mais nova antes do alvo; diferencial da base certa; mensal sem diferencial; log com `STOPAT`; alvo antes do primeiro completo, depois do último log, lacuna e fork recusados; janela |
+| Aplicação | pré-visualização; comando com payload e auditoria; nome inválido ou já existente recusado; idempotência |
+| API | permissões (DevOps não pode); rotas no teste de autorização |
+| Agente SQL (SQL Server real) | linhas inseridas antes do alvo existem e as depois não; diferencial usado; arquivo ausente e banco existente recusados; banco parcial apagado na falha |
+| Web | janela, sugestão de nome, pré-visualização e confirmação; histórico |
+
+### 20.7 Resultado
+
+- Planejador puro (`PointInTimePlanner`, 11 testes) e restaurador do agente testado em SQL Server 2022 real: linhas
+  inseridas antes do ponto existem e as depois não; diferencial aplicado; arquivo ausente e banco já existente recusados;
+  banco parcial apagado quando o SQL recusa um log fora de ordem.
+- `STOPAT` recebe a hora convertida para o relógio do SQL Server (`DATEDIFF(MINUTE, SYSUTCDATETIME(), SYSDATETIME())`).
+- Índice novo `backup_files (database_id, finished_at)` para buscar a base e os logs do intervalo.
+- Homologação: cenário H11 no `docs/HOMOLOGACAO.md`.

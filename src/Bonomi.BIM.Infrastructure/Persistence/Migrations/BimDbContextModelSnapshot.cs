@@ -923,6 +923,8 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("DatabaseId", "BackupSetUuid");
 
+                    b.HasIndex("DatabaseId", "FinishedAt");
+
                     b.HasIndex("DatabaseId", "RecordedAt");
 
                     b.ToTable("backup_files", (string)null);

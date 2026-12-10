@@ -111,6 +111,14 @@ internal sealed class DatabaseRepository(BimDbContext db) : IDatabaseRepository
         => await db.BackupFiles.Where(b => b.DatabaseId == databaseId)
             .OrderByDescending(b => b.RecordedAt).ThenByDescending(b => b.FinishedAt).Take(take).ToListAsync(ct);
 
+    public async Task<IReadOnlyList<BackupRecord>> ListBackupsBetweenAsync(Guid databaseId, DateTimeOffset from, DateTimeOffset to,
+        IReadOnlyCollection<BackupType>? types, CancellationToken ct)
+    {
+        var q = db.BackupFiles.Where(b => b.DatabaseId == databaseId && b.FinishedAt >= from && b.FinishedAt <= to);
+        if (types is not null) q = q.Where(b => types.Contains(b.BackupType));
+        return await q.OrderBy(b => b.FinishedAt).ToListAsync(ct);
+    }
+
     public Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct)
         => db.BackupFiles.AnyAsync(b => b.DatabaseId == databaseId && b.BackupSetUuid == backupSetUuid, ct);
 

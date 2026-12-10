@@ -78,6 +78,7 @@ Rode em janela combinada, com a equipe do Fiado Digital avisada. Anote horários
 | H7 | CT004/CT016/CT023 perda do primário | Desligar a VM do SQL-01 pelo provedor (fencing) | Quórum atingido; failover aprovado por outra pessoa; RTO ≤ 5 min; aplicação gravando no SQL-02 |
 | H8 | CT013 primário antigo volta | Religar o SQL-01 | O agente deixa o banco `READ_ONLY`; nenhuma gravação nele |
 | H9 | CT017 failback | Failover → Reconstruir SQL-01 e depois troca planejada de volta | SQL-01 primário de novo, sem perda de dados |
+| H11 | RF074 ponto no tempo | Anotar a hora, apagar uma linha de teste numa tabela de teste do `FiadoDigital`; Bancos → Restaurar a ponto no tempo, com a hora anotada | Banco novo com a linha; CHECKDB OK; `FiadoDigital` intacto. Apagar a cópia no fim |
 | H10 | Auditoria | Tela Auditoria, filtro do período dos testes, exportar CSV | Todas as ações acima registradas; cadeia válida |
 
 ## 6. Planilha de aceite
@@ -90,11 +91,12 @@ Rode em janela combinada, com a equipe do Fiado Digital avisada. Anote horários
 | RTO após decisão de promoção | ≤ 5 min | | | H7 (`RTO observado` na operação) |
 | Disponibilidade da aplicação | 99,9 % | | | Aplicações → disponibilidade 7 dias, após uma semana sem testes |
 | Restauração isolada | sucesso semanal | | | H6 |
+| Recuperação a ponto no tempo | segundo pedido | | | H11 |
 | Retenção de auditoria / métricas | 365 / 30 / 365 dias | n/a | testes automatizados | CI |
 
 | Cenário | Data/hora | Responsável | Resultado | Observações |
 | --- | --- | --- | --- | --- |
-| H1 a H10 | | | | |
+| H1 a H11 | | | | |
 
 Aceite: ______________________ (Bonomi)   Data: ___/___/______
 

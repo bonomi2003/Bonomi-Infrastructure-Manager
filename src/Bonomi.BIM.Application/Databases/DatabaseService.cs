@@ -20,13 +20,16 @@ public interface IDatabaseRepository
     void RemoveRange(IEnumerable<SqlDatabase> databases);
     Task AddBackupAsync(BackupRecord backup, CancellationToken ct);
     Task<IReadOnlyList<BackupRecord>> ListBackupsAsync(Guid databaseId, int take, CancellationToken ct);
+    /// <summary>Backups com término no intervalo, dos tipos pedidos (todos se nulo). Para a restauração a ponto no tempo.</summary>
+    Task<IReadOnlyList<BackupRecord>> ListBackupsBetweenAsync(Guid databaseId, DateTimeOffset from, DateTimeOffset to,
+        IReadOnlyCollection<BackupType>? types, CancellationToken ct);
     Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct);
     Task<IReadOnlyList<BackupPolicySettings>> ListPoliciesAsync(Guid? serverId, CancellationToken ct);
     Task AddPolicyAsync(BackupPolicySettings policy, CancellationToken ct);
 }
 
 /// <summary>Bancos SQL Server e backups (MOD-05, MOD-06, SDD §14).</summary>
-public sealed class DatabaseService(
+public sealed partial class DatabaseService(
     IServerRepository servers, IDatabaseRepository databases, IAgentCommandRepository commands, IAuditLog audit, IClock clock,
     IRealtimeNotifier? notifier = null)
 {
@@ -168,6 +171,108 @@ public sealed class DatabaseService(
             command.Target, command.RequestedByName, command.CreatedAt, null, null, null), ct);
         return new(command.Id, command.Status.ToString(), command.CommandType.ToString(), "Teste de restauração encaminhado.");
     }
+
+    // ---------- Restauração a ponto no tempo (RF074, SDD §20) ----------
+
+    public static readonly TimeSpan PointInTimeTtl = TimeSpan.FromHours(2);
+    private static readonly BackupType[] Bases = [BackupType.Full, BackupType.Monthly];
+    private static readonly BackupType[] BasesAndDiffs = [BackupType.Full, BackupType.Monthly, BackupType.Differential];
+
+    public async Task<RecoveryWindowDto> GetRecoveryWindowAsync(Guid databaseId, CancellationToken ct)
+    {
+        var db = await databases.GetAsync(databaseId, ct) ?? throw new NotFoundException("Banco não encontrado.");
+        var bases = await databases.ListBackupsBetweenAsync(db.Id, DateTimeOffset.MinValue, DateTimeOffset.MaxValue, Bases, ct);
+        var window = PointInTimePlanner.Window([.. bases, .. await databases.ListBackupsAsync(db.Id, ChainWindow, ct)]);
+        return new(window?.Earliest, window?.Latest);
+    }
+
+    public async Task<PointInTimePlanDto> PreviewPointInTimeAsync(Guid databaseId, PointInTimeRestoreRequest r, CancellationToken ct)
+    {
+        var db = await databases.GetAsync(databaseId, ct) ?? throw new NotFoundException("Banco não encontrado.");
+        var (plan, target) = await PlanAsync(db, r, ct);
+        return ToPlanDto(plan, target);
+    }
+
+    public async Task<OperationAcceptedDto> RequestPointInTimeAsync(Guid databaseId, PointInTimeRestoreRequest r, string? idempotencyKey, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var db = await databases.GetAsync(databaseId, ct) ?? throw new NotFoundException("Banco não encontrado.");
+        var server = await servers.GetAsync(db.ServerId, ct) ?? throw new NotFoundException("Servidor não encontrado.");
+        if (server.Agent is not { IsRevoked: false, CertificateThumbprint: not null } agent)
+            throw new ConflictException("O agente deste servidor não está apto a receber comandos.");
+        var key = string.IsNullOrWhiteSpace(idempotencyKey) ? Guid.CreateVersion7(now).ToString() : idempotencyKey.Trim();
+        if (key.Length > 100) throw new DomainException("Idempotency-Key deve ter até 100 caracteres.");
+        if (await commands.FindByIdempotencyKeyAsync(agent.Id, key, ct) is { } existing)
+            return new(existing.Id, existing.Status.ToString(), existing.CommandType.ToString(), "Restauração encaminhada.");
+
+        var (plan, target) = await PlanAsync(db, r, ct);
+        var payload = JsonSerializer.Serialize(new
+        {
+            database = db.Name, targetDatabase = target, stopAtUtc = plan.StopAt,
+            files = plan.Files.Select(f => new { fileName = f.FileName, type = f.BackupType.ToString() }),
+            pointInTime = plan.Target,
+        }, PayloadJson);
+        var command = AgentCommand.Create(agent.Id, AgentCommandType.PointInTimeRestore, payload, key, Guid.CreateVersion7(now), now, PointInTimeTtl,
+            requestedByName: actor.Name, target: $"database/{db.Name}");
+        await commands.AddAsync(command, ct);
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "database.point-in-time", $"server/{server.Id}/database/{db.Name}", "Requested",
+            $"ponto={plan.Target:O} banco_novo={target} arquivos={plan.Files.Count} operation={command.Id}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.OperationChangedAsync(new OperationDto(command.Id, server.Id, command.CommandType.ToString(), command.Status.ToString(),
+            command.Target, command.RequestedByName, command.CreatedAt, null, null, null), ct);
+        return new(command.Id, command.Status.ToString(), command.CommandType.ToString(), $"Restauração em {target} encaminhada.");
+    }
+
+    public async Task<IReadOnlyList<PointInTimeRestoreDto>> ListPointInTimeRestoresAsync(Guid databaseId, CancellationToken ct)
+    {
+        var db = await databases.GetAsync(databaseId, ct) ?? throw new NotFoundException("Banco não encontrado.");
+        var server = await servers.GetAsync(db.ServerId, ct);
+        if (server?.Agent is not { } agent) return [];
+        return (await commands.ListByTypeAsync(agent.Id, AgentCommandType.PointInTimeRestore, $"database/{db.Name}", 50, ct)).Select(c =>
+        {
+            PitPayload? p = null;
+            PitResult? res = null;
+            try { p = JsonSerializer.Deserialize<PitPayload>(c.Payload, PayloadJson); } catch (JsonException) { }
+            if (c.Status == AgentCommandStatus.Succeeded && !string.IsNullOrEmpty(c.Result))
+                try { res = JsonSerializer.Deserialize<PitResult>(c.Result, PayloadJson); } catch (JsonException) { }
+            return new PointInTimeRestoreDto(c.Id, c.Status.ToString(), c.RequestedByName, c.CreatedAt, c.FinishedAt, p?.PointInTime ?? p?.StopAtUtc,
+                p?.TargetDatabase, res?.FilesRestored, res?.CheckDb, res?.Rows, res?.DurationMs, c.ErrorMessage);
+        }).ToList();
+    }
+
+    private static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web);
+    private sealed record PitPayload(string? TargetDatabase, DateTimeOffset? StopAtUtc, DateTimeOffset? PointInTime);
+    private sealed record PitResult(int? FilesRestored, string? CheckDb, long? Rows, int? DurationMs);
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_\-]{1,128}$")]
+    private static partial System.Text.RegularExpressions.Regex SafeTargetName();
+
+    public static string SuggestTargetName(string database, DateTimeOffset point)
+    {
+        var safe = new string(database.Select(ch => char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' ? ch : '_').ToArray());
+        var suffix = $"_pit_{point.UtcDateTime:yyyyMMdd_HHmm}";
+        return (safe.Length + suffix.Length > 128 ? safe[..(128 - suffix.Length)] : safe) + suffix;
+    }
+
+    private async Task<(PointInTimePlan Plan, string Target)> PlanAsync(SqlDatabase db, PointInTimeRestoreRequest r, CancellationToken ct)
+    {
+        var target = string.IsNullOrWhiteSpace(r.TargetDatabase) ? SuggestTargetName(db.Name, r.PointInTime) : r.TargetDatabase.Trim();
+        if (!SafeTargetName().IsMatch(target)) throw new DomainException("Nome do banco novo inválido: use letras, números, _ ou - (até 128).");
+        if ((await databases.ListAsync(db.ServerId, ct)).Any(d => string.Equals(d.Name, target, StringComparison.OrdinalIgnoreCase)))
+            throw new ConflictException($"O banco {target} já existe neste servidor: escolha outro nome.");
+        if (r.PointInTime > clock.UtcNow) throw new DomainException("O ponto pedido está no futuro.");
+
+        var basesAndDiffs = await databases.ListBackupsBetweenAsync(db.Id, DateTimeOffset.MinValue, r.PointInTime, BasesAndDiffs, ct);
+        var start = basesAndDiffs.Where(b => b.Status == BackupRecordStatus.Verified && b.BackupType is BackupType.Full or BackupType.Monthly)
+            .Select(b => (DateTimeOffset?)b.StartedAt).Max() ?? DateTimeOffset.MinValue;
+        // Logs do início da base até um dia depois do ponto (o log que contém o ponto termina depois dele).
+        var logs = await databases.ListBackupsBetweenAsync(db.Id, start, r.PointInTime.AddDays(1), [BackupType.TransactionLog], ct);
+        return (PointInTimePlanner.Plan([.. basesAndDiffs, .. logs], r.PointInTime), target);
+    }
+
+    private static PointInTimePlanDto ToPlanDto(PointInTimePlan plan, string target)
+        => new(plan.Target, target, plan.StopAt is not null,
+            plan.Files.Select(f => new PointInTimeFileDto(f.FileName, f.BackupType.ToString(), f.FinishedAt, f.SizeBytes)).ToList(), plan.TotalBytes);
 
     // ---------- Política de backup por banco (SDD §19.2) e teste de restauração semanal (§19.3) ----------
 

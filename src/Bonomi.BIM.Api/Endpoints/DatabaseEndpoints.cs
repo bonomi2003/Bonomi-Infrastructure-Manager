@@ -38,6 +38,22 @@ internal static class DatabaseEndpoints
             => Results.Ok(await svc.SaveBackupPolicyAsync(id, req, http.ToActor(), ct)))
             .RequireAuthorization(Permissions.BackupsRun);
 
+        // Restauração a ponto no tempo em banco novo (RF074, SDD §20).
+        g.MapGet("/{id:guid}/recovery-window", async (Guid id, DatabaseService svc, CancellationToken ct)
+            => Results.Ok(await svc.GetRecoveryWindowAsync(id, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        g.MapGet("/{id:guid}/point-in-time", async (Guid id, DatabaseService svc, CancellationToken ct)
+            => Results.Ok(await svc.ListPointInTimeRestoresAsync(id, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        g.MapPost("/{id:guid}/point-in-time/preview", async (Guid id, PointInTimeRestoreRequest req, DatabaseService svc, CancellationToken ct)
+            => Results.Ok(await svc.PreviewPointInTimeAsync(id, req, ct)))
+            .RequireAuthorization(Permissions.RestoresRun);
+        g.MapPost("/{id:guid}/point-in-time", async (Guid id, PointInTimeRestoreRequest req, DatabaseService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var accepted = await svc.RequestPointInTimeAsync(id, req, http.Request.Headers["Idempotency-Key"].ToString(), http.ToActor(), ct);
+            return Results.Accepted($"/api/v1/operations/{accepted.OperationId}", accepted);
+        }).RequireAuthorization(Permissions.RestoresRun);
+
         // CT019: teste de restauração em banco isolado (SDD §18.4).
         g.MapGet("/{id:guid}/restore-tests", async (Guid id, int? take, DatabaseService svc, CancellationToken ct)
             => Results.Ok(await svc.ListRestoreTestsAsync(id, take ?? 20, ct)))

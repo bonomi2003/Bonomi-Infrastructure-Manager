@@ -111,7 +111,8 @@ export default function App() {
           <DatabasesPage loadDatabases={api.listDatabases} loadBackups={api.listBackups} requestBackup={api.requestBackup}
             canRunBackups={user.permissions.includes('backups.run')} realtime={realtime}
             loadRestoreTests={api.listRestoreTests} requestRestoreTest={api.requestRestoreTest}
-            loadBackupPolicy={api.getBackupPolicy} saveBackupPolicy={api.saveBackupPolicy} />
+            loadBackupPolicy={api.getBackupPolicy} saveBackupPolicy={api.saveBackupPolicy}
+            pointInTime={api} canRestore={user.permissions.includes('restores.run')} />
         )}
         {page === 'Sincronização' && (
           <SyncPage loadGroups={api.listSyncGroups} loadOperations={api.listSyncOperations} pause={api.pauseSyncGroup}

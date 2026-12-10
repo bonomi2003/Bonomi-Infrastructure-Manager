@@ -553,3 +553,28 @@ export interface BackupPolicy extends SaveBackupPolicy {
   updatedAt: string | null;
   updatedBy: string | null;
 }
+
+/** Restauração a ponto no tempo (SDD §20). */
+export interface PointInTimeRequest { pointInTime: string; targetDatabase: string | null }
+export interface RecoveryWindow { earliest: string | null; latest: string | null }
+export interface PointInTimePlan {
+  pointInTime: string;
+  targetDatabase: string;
+  usesStopAt: boolean;
+  files: { fileName: string; type: string; finishedAt: string; sizeBytes: number }[];
+  totalBytes: number;
+}
+export interface PointInTimeRestore {
+  id: string;
+  status: string;
+  requestedBy: string | null;
+  requestedAt: string;
+  finishedAt: string | null;
+  pointInTime: string | null;
+  targetDatabase: string | null;
+  filesRestored: number | null;
+  checkDb: string | null;
+  rows: number | null;
+  durationMs: number | null;
+  error: string | null;
+}
