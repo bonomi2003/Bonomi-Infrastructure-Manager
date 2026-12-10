@@ -8,6 +8,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { ContainersPage } from './pages/ContainersPage';
 import { DatabasesPage } from './pages/DatabasesPage';
 import { SyncPage } from './pages/SyncPage';
+import { FailoverPage } from './pages/FailoverPage';
 import Typography from '@mui/material/Typography';
 import Paper from '@mui/material/Paper';
 import { LoginPage } from './pages/LoginPage';
@@ -87,7 +88,11 @@ export default function App() {
             resume={api.resumeSyncGroup} canManage={user.permissions.includes('sync.manage')} loadServers={api.listServers}
             loadDatabases={api.listDatabases} createGroup={api.createSyncGroup} realtime={realtime} />
         )}
-        {!['Visão geral', 'Containers', 'Bancos', 'Sincronização'].includes(page) && (
+        {page === 'Failover' && (
+          <FailoverPage api={{ ...api, loadGroups: api.listSyncGroups, loadServers: api.listServers }} userEmail={user.email} canRequest={user.permissions.includes('failover.request')}
+            canApprove={user.permissions.includes('failover.approve')} canManage={user.permissions.includes('sync.manage')} realtime={realtime} />
+        )}
+        {!['Visão geral', 'Containers', 'Bancos', 'Sincronização', 'Failover'].includes(page) && (
           <Paper sx={{ p: 3 }}>
             <Typography variant="h6" sx={{ fontWeight: 700 }}>{page}</Typography>
             <Typography variant="body2" color="text.secondary">Módulo previsto no plano de sprints (docs/SDD.md §9).</Typography>

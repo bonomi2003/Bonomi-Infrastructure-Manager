@@ -1,6 +1,6 @@
 import type {
   Backup, Container, ContainerAction, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
-  ServerSummary, SyncGroup, SyncOperation,
+  ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
 } from './types';
 
 export interface ApiClientOptions {
@@ -59,6 +59,18 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     createSyncGroup: (body: CreateSyncGroup) => request<SyncGroup>('POST', '/api/v1/sync-groups', body),
     pauseSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/pause`),
     resumeSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/resume`),
+    saveFailoverSettings: (groupId: string, body: FailoverSettings) =>
+      request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/failover-settings`, body),
+    getQuorum: (groupId: string) => request<Quorum>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/quorum`),
+    validateFailover: (groupId: string, targetServerId: string, planned: boolean) =>
+      request<FailoverValidation>('POST', '/api/v1/failovers/validate', { groupId, targetServerId, planned }),
+    requestFailover: (body: CreateFailover) => request<Failover>('POST', '/api/v1/failovers', body),
+    requestRebuild: (groupId: string, serverId: string, shippingPath: string) =>
+      request<Failover>('POST', '/api/v1/failbacks', { groupId, serverId, shippingPath }),
+    listFailovers: (groupId?: string) =>
+      request<Failover[]>('GET', `/api/v1/failovers?take=50${groupId ? `&groupId=${encodeURIComponent(groupId)}` : ''}`),
+    failoverAction: (id: string, action: 'approve' | 'execute' | 'resume' | 'cancel') =>
+      request<Failover>('POST', `/api/v1/failovers/${encodeURIComponent(id)}/${action}`),
     listOperations: (serverId?: string) =>
       request<Operation[]>('GET', `/api/v1/docker/operations${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
     getSharedKey: async () => (await request<{ sharedKey: string }>('POST', '/api/v1/auth/manage/2fa', {})).sharedKey,

@@ -15,6 +15,7 @@ import DashboardIcon from '@mui/icons-material/DashboardOutlined';
 import DnsIcon from '@mui/icons-material/DnsOutlined';
 import ViewInArIcon from '@mui/icons-material/ViewInArOutlined';
 import StorageIcon from '@mui/icons-material/StorageOutlined';
+import SwapIcon from '@mui/icons-material/SwapHorizOutlined';
 import SyncIcon from '@mui/icons-material/SyncOutlined';
 import BackupIcon from '@mui/icons-material/BackupOutlined';
 import AppsIcon from '@mui/icons-material/AppsOutlined';
@@ -36,6 +37,7 @@ export const menuItems = [
   { label: 'Containers', icon: <ViewInArIcon fontSize="small" /> },
   { label: 'Bancos', icon: <StorageIcon fontSize="small" /> },
   { label: 'Sincronização', icon: <SyncIcon fontSize="small" /> },
+  { label: 'Failover', icon: <SwapIcon fontSize="small" /> },
   { label: 'Backups', icon: <BackupIcon fontSize="small" /> },
   { label: 'Aplicações', icon: <AppsIcon fontSize="small" /> },
   { label: 'Incidentes', icon: <WarningIcon fontSize="small" /> },
