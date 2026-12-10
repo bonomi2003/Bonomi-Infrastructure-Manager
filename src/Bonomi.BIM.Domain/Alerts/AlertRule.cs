@@ -54,6 +54,7 @@ public sealed class AlertRule
         public const string SqlExpress = "sqlexpress.usage";
         public const string BackupFailure = "backup.failure";
         public const string RestoreTestFailed = "restore.test.failed";
+        public const string ContainerRestartLoop = "container.restart-loop";
     }
 
     /// <summary>Valores iniciais da seção 10 da especificação.</summary>
@@ -69,6 +70,7 @@ public sealed class AlertRule
         Create(Keys.SqlExpress, "Banco Express perto do limite (%)", 70, 90, 1, false),
         Create(Keys.BackupFailure, "Backups com falha seguidos", 1, 3, 1, false),
         Create(Keys.RestoreTestFailed, "Testes de restauração com falha seguidos", 1, 1, 1, false),
+        Create(Keys.ContainerRestartLoop, "Reinícios de container em 10 min", 3, 5, 1, false),
     ];
 }
 

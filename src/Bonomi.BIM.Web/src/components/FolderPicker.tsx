@@ -13,6 +13,7 @@ import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { waitForOperation } from '../lib/operations';
 import type { Operation, OperationAccepted } from '../api/types';
 
 export interface FolderApi {
@@ -24,19 +25,8 @@ export interface FolderApi {
 interface FolderNode { name: string; path: string; children: FolderNode[]; error?: string | null }
 interface FolderTree { roots: FolderNode[]; truncated: boolean; error?: string | null }
 
-const FINISHED = ['Succeeded', 'Failed', 'Expired', 'Cancelled'];
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-/** Espera o agente responder (o comando sai no próximo heartbeat, ~10 s). */
-async function waitFor(api: FolderApi, id: string, pollMs: number, timeoutMs = 90_000): Promise<Operation> {
-  const until = Date.now() + timeoutMs;
-  for (;;) {
-    const op = await api.getOperation(id);
-    if (FINISHED.includes(op.status)) return op;
-    if (Date.now() > until) throw new Error('O agente não respondeu a tempo. Ele está online?');
-    await new Promise((r) => setTimeout(r, pollMs));
-  }
-}
+const waitFor = (api: FolderApi, id: string, pollMs: number) => waitForOperation(api.getOperation, id, pollMs);
 
 interface Props {
   serverId: string;

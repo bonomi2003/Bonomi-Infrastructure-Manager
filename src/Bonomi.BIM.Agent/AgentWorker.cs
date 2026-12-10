@@ -48,7 +48,11 @@ public sealed class AgentWorker(
         {
             var engine = CreateDockerEngine(o.Docker);
             var handlers = new List<IAgentCommandHandler>();
-            if (engine is not null) handlers.AddRange(ContainerCommandHandler.All(engine, o.Docker.AllowOperations));
+            if (engine is not null)
+            {
+                handlers.AddRange(ContainerCommandHandler.All(engine, o.Docker.AllowOperations));
+                handlers.AddRange(DockerToolsCommandHandler.All(engine, o.Docker.AllowOperations, () => DateTimeOffset.UtcNow));
+            }
             var (sqlLoopInstance, coordinator, syncLoop, actions) = CreateSqlServer(o.SqlServer);
             var loops = new List<Task>();
             if (sqlLoopInstance is not null)

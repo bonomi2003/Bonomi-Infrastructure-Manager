@@ -53,6 +53,38 @@ export interface Container {
   cpuPercent?: number | null;
   memoryBytes?: number | null;
   reportedAt: string;
+  restartCount?: number | null;
+  restartsInWindow?: number;
+  restartLoop?: boolean;
+  restartPolicy?: string | null;
+  composeProject?: string | null;
+  composeService?: string | null;
+  ports?: string | null;
+  networks?: string | null;
+  mounts?: string | null;
+  cpuLimit?: number | null;
+  memoryLimitBytes?: number | null;
+}
+
+/** Stack do Compose (SDD §24, D25). */
+export interface DockerStack {
+  serverId: string;
+  serverName: string;
+  project: string;
+  state: 'Running' | 'Partial' | 'Stopped' | string;
+  containers: Container[];
+}
+
+/** Volumes e redes lidos na hora pelo agente (SDD §24, D24). */
+export interface DockerResources {
+  volumes: { name: string; driver?: string | null; mountpoint?: string | null; usedBy: string[] }[];
+  networks: { name: string; driver?: string | null; scope?: string | null; subnet?: string | null; containers: string[] }[];
+}
+
+export interface ContainerSettings {
+  cpus: number | null;
+  memoryMb: number | null;
+  restartPolicy: string | null;
 }
 
 export type ContainerAction = 'start' | 'stop' | 'restart' | 'remove';

@@ -133,3 +133,26 @@ com o laboratório no ar e o primário no SQL-01 (leva cerca de 25 min por causa
 docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
   -v ./deploy/lab:/suite:ro bootstrap python -u /suite/auto_failover_e2e.py
 ```
+
+## Docker completo (sprint 14, SDD §24)
+
+Na tela **Containers**:
+- O botão **Logs** traz as últimas linhas pedidas ao agente. Dá para escolher 200, 500 ou 2000 linhas e o período, e procurar no texto.
+- O botão **Editar** muda CPUs, memória e a política de reinício sem recriar o container.
+- O chip **Em loop** aparece quando o container reinicia 3 vezes ou mais em 10 minutos, ou fica em `restarting`. Ele também abre um incidente no servidor.
+- Aba **Stacks**: os projetos do Compose. Aqui aparece o `bim-lab`, com iniciar, parar e reiniciar a stack toda.
+- Aba **Volumes e redes**: escolha o servidor e clique em Consultar.
+
+Roteiro automático. Ele edita o `writer` (deixa 1 CPU e 512 MB) e cria e apaga um container `bim-lab-crashloop`:
+
+```
+docker compose -f deploy/lab/docker-compose.yml run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v ./deploy/lab:/suite:ro bootstrap python -u /suite/docker_e2e.py
+```
+
+Resultado na nuvem (2026-12-10):
+- logs em 6 s;
+- 16 volumes e 4 redes;
+- edição conferida no `docker inspect`;
+- o loop detectado 30 s depois de criado;
+- incidente crítico no SQL-01 em 40 s, fechado 20 s depois da remoção do container.

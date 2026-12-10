@@ -145,7 +145,9 @@ public class AlertServiceTests
     }
 
     private AlertService NewService() => new(_alerts, _servers, _dbs, _apps, new SyncService(_servers, _dbs, _sync, _commands, _audit, _clock),
-        _applications, [_webhook, _telegram], new FakeSecretProtector(), _audit, _clock, _notifier, _commands);
+        _applications, [_webhook, _telegram], new FakeSecretProtector(), _audit, _clock, _notifier, _commands, _docker);
+
+    private readonly InMemoryDockerRepository _docker = new();
 
     private async Task ServerAsync()
     {
@@ -179,7 +181,7 @@ public class AlertServiceTests
     public async Task Default_rules_are_created_and_editable_with_audit()
     {
         var rules = await _sut.ListRulesAsync(default);
-        Assert.Equal(10, rules.Count);
+        Assert.Equal(11, rules.Count);
         var updated = await _sut.UpdateRuleAsync("cpu.sustained", new UpdateAlertRuleRequest(70, 85, 3, true), Ops, default);
         Assert.Equal(70, updated.Warning);
         Assert.Contains(_audit.Entries, e => e.Action == "alert.rule.update" && e.Details!.Contains("antes=75/90/4"));
@@ -229,6 +231,45 @@ public class AlertServiceTests
         Assert.Equal(IncidentStatus.Resolved, incident.Status);
         Assert.True(incident.AutoResolved);
         Assert.Equal(2, _alerts.Deliveries.Count(d => d.Event == NotificationEvent.Resolved));
+    }
+
+    [Fact, Trait("Req", "RF042")]
+    public async Task Container_in_restart_loop_opens_an_incident_on_its_server_and_clears()
+    {
+        await ServerAsync();
+        Bonomi.BIM.Domain.Docker.ContainerSnapshot Snap(int restarts) => new(new string('c', 64), "crashloop", "busybox", "running", "Up 1 second",
+            _clock.UtcNow, 0, 0, new Bonomi.BIM.Domain.Docker.ContainerDetails(restarts, "always", null, null, null, null, null, null, null));
+        _docker.Containers.AddRange(Bonomi.BIM.Domain.Docker.DockerInventory.Reconcile(_server.Id, [], [Snap(0)], _clock.UtcNow).Added);
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(2);
+        Bonomi.BIM.Domain.Docker.DockerInventory.Reconcile(_server.Id, _docker.Containers, [Snap(5)], _clock.UtcNow);
+        await StepAsync();
+
+        var incident = Assert.Single(_alerts.Incidents);
+        Assert.Equal($"server/{_server.Id}", incident.RootResource);
+        Assert.Equal(AlertLevel.Critical, incident.Severity);
+        Assert.Contains(_alerts.States, s => s.RuleKey == "container.restart-loop" && s.Message.Contains("crashloop") && s.Message.Contains("5 reinício"));
+
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(11);
+        Bonomi.BIM.Domain.Docker.DockerInventory.Reconcile(_server.Id, _docker.Containers, [Snap(5)], _clock.UtcNow);
+        await StepAsync();
+        Assert.False(_alerts.Incidents.Single().IsOpen);
+    }
+
+    [Fact, Trait("Req", "RF042")]
+    public async Task Removed_container_closes_its_restart_loop_alert()
+    {
+        await ServerAsync();
+        var snap = new Bonomi.BIM.Domain.Docker.ContainerSnapshot(new string('d', 64), "crashloop", "busybox", "restarting", "Restarting (1)",
+            _clock.UtcNow, 0, 0, new Bonomi.BIM.Domain.Docker.ContainerDetails(9, "always", null, null, null, null, null, null, null));
+        _docker.Containers.AddRange(Bonomi.BIM.Domain.Docker.DockerInventory.Reconcile(_server.Id, [], [snap], _clock.UtcNow).Added);
+        await StepAsync();
+        Assert.True(Assert.Single(_alerts.Incidents).IsOpen);
+
+        _docker.Containers.Clear(); // docker rm: some do inventário
+        await StepAsync();
+
+        Assert.False(_alerts.Incidents.Single().IsOpen);
+        Assert.Contains(_alerts.States, s => s.RuleKey == "container.restart-loop" && s.Message.Contains("removido"));
     }
 
     [Fact]

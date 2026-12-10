@@ -1452,7 +1452,7 @@ stacks do Compose, e ajustar limites de CPU/memória e a política de reinício 
 
 | # | Decisão |
 | --- | --- |
-| D20 | **Logs sob demanda**, nunca coletados continuamente: comando `ContainerLogs` com `tail` (1–2000 linhas, padrão 200) e `sinceMinutes` opcional. O agente lê `GET /containers/{id}/logs` com stdout+stderr e timestamps, separa o fluxo multiplexado (cabeçalho de 8 bytes quando não há TTY) e devolve até 256 KB de texto, do fim para o começo. Leitura não exige `Agent:Docker:AllowOperations`. |
+| D20 | **Logs sob demanda**, nunca coletados continuamente: comando `ContainerLogs` com `tail` (1–2000 linhas, padrão 200) e `sinceMinutes` opcional. O agente lê `GET /containers/{id}/logs` com stdout+stderr e timestamps, separa o fluxo multiplexado (cabeçalho de 8 bytes quando não há TTY) e devolve as últimas linhas até 60 000 caracteres (o limite do resultado de uma operação). Leitura não exige `Agent:Docker:AllowOperations`. |
 | D21 | Logs podem ter dados sensíveis: nova permissão `docker.logs` (Super admin, Admin de infraestrutura, DevOps e Operador). Cada leitura é auditada (`docker.container.logs`), sem guardar o conteúdo na auditoria. O resultado fica só na operação, que expira com a retenção de operações. |
 | D22 | **Inventário detalhado** no mesmo ciclo de 15 s: o agente faz `inspect` de cada container (no máximo 4 em paralelo) e envia número de reinícios, política de reinício, projeto e serviço do Compose (labels `com.docker.compose.*`), portas publicadas, redes, montagens e limites de CPU (`NanoCpus`) e memória. |
 | D23 | **Loop de reinício**: o BIM conta os reinícios numa janela fixa de 10 min por container. Estado `restarting` ou 3+ reinícios na janela = em loop. A regra de alerta `container.restart-loop` (alerta 3, crítico 5 reinícios) abre incidente no servidor raiz e entra na mesma deduplicação da §17. |
@@ -1492,7 +1492,10 @@ stacks do Compose, e ajustar limites de CPU/memória e a política de reinício 
 | Camada | Testes |
 | --- | --- |
 | Domínio | janela de reinícios (conta, reinicia após 10 min, `restarting` = loop); validação de CPUs, memória e política; ações da stack só em containers elegíveis |
-| Agente | separação do fluxo multiplexado (stdout/stderr, quadros quebrados, TTY); corte em 256 KB; `inspect` → campos do inventário; `update` monta o corpo certo; logs funcionam com `AllowOperations=false`, update não |
+| Agente | separação do fluxo multiplexado (stdout/stderr, quadros quebrados, TTY); corte em 60 000 caracteres mantendo o fim; `inspect` → campos do inventário; `update` monta o corpo certo; logs funcionam com `AllowOperations=false`, update não |
 | Aplicação/API | permissões (`docker.logs`, `docker.operate`); auditoria; stacks agrupadas; alerta de loop abre incidente |
 | Web | abas, chip de loop, diálogo de logs, edição, ações da stack |
-| Laboratório | container `crashloop` (sai com erro e `restart: always`) dispara o alerta; logs do `writer`; edição de limites do `writer` conferida por `inspect` |
+| Laboratório | `deploy/lab/docker_e2e.py`: logs do `writer`, volumes e redes, edição conferida no `docker inspect`, container `crashloop` (sai com erro, `restart: always`) em loop em 30 s, incidente crítico em 40 s e fechado 20 s depois da remoção. Passou em 2026-12-10. |
+
+Achado no laboratório: um container removido não é mais observado, então o alerta dele ficaria aberto para sempre. O
+avaliador agora devolve ao normal os alertas de `container.restart-loop` de containers que sumiram do inventário.

@@ -31,7 +31,13 @@ public enum AgentCommandType
     /// <summary>Grava e apaga um arquivo de teste na pasta de entrega (SDD §21.5).</summary>
     TestShippingPath,
     /// <summary>Remove um container parado, sem force (SDD §21.6).</summary>
-    RemoveContainer
+    RemoveContainer,
+    /// <summary>Últimas linhas do log de um container, sob demanda (SDD §24, D20).</summary>
+    ContainerLogs,
+    /// <summary>Volumes e redes do Docker do servidor (SDD §24, D24).</summary>
+    ListDockerResources,
+    /// <summary>Limites de CPU/memória e política de reinício (SDD §24, D26).</summary>
+    UpdateContainer
 }
 
 public static class AgentCommandTypeExtensions
