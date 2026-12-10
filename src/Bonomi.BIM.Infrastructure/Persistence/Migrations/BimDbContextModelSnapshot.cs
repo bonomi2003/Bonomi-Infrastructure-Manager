@@ -593,6 +593,9 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("AutomaticEnabled")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("DatabaseName")
                         .IsRequired()
                         .HasMaxLength(128)

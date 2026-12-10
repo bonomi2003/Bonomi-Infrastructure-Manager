@@ -40,6 +40,7 @@ describe('BackupPolicyDialog', () => {
     await userEvent.clear(log);
     await userEvent.type(log, '60');
     await userEvent.click(screen.getByLabelText('Limpeza automática dos backups vencidos'));
+    await userEvent.click(screen.getByLabelText('Backup automático pelo BIM'));
     await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
 
     await waitFor(() => expect(save).toHaveBeenCalled());
@@ -47,6 +48,7 @@ describe('BackupPolicyDialog', () => {
     expect(id).toBe('d1');
     expect(body.logIntervalSeconds).toBe(60);
     expect(body.retentionEnabled).toBe(true);
+    expect(body.automaticEnabled).toBe(true); // opt-in por banco (SDD §30, D55)
     expect(body.restoreTestDay).toBe('Sunday');
     expect(onClose).toHaveBeenCalled();
   });

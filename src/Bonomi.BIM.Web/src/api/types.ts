@@ -144,6 +144,8 @@ export interface Database {
   optionWarnings?: string[];
   blockedSessions?: number | null;
   longestBlockSeconds?: number | null;
+  /** Backup automático ligado no painel (SDD §30, D55). */
+  automaticEnabled?: boolean;
 }
 
 export type DiagnosticsKind = 'queries' | 'blocking' | 'deadlocks';
@@ -613,6 +615,8 @@ export interface SaveEnvironment { projectId: string; name: string; kind: string
 
 /** Política de backup de um banco (SDD §19.2). Horários "HH:mm" em UTC; restoreTestDay em inglês (Sunday…) ou nulo. */
 export interface SaveBackupPolicy {
+  /** Backup automático pelo agente (SDD §30, D55); desligado por padrão. */
+  automaticEnabled?: boolean;
   fullAtUtc: string;
   fullEnabled: boolean;
   logIntervalSeconds: number;

@@ -153,12 +153,12 @@ public static class GrpcMapping
         InstanceName = p.InstanceName, DatabaseName = p.DatabaseName, FullAtUtc = p.FullAtUtc, FullEnabled = p.FullEnabled,
         LogIntervalSeconds = p.LogIntervalSeconds, DifferentialIntervalHours = p.DifferentialIntervalHours, MonthlyDay = p.MonthlyDay,
         MonthlyAtUtc = p.MonthlyAtUtc, FullRetentionDays = p.FullRetentionDays, DifferentialRetentionDays = p.DifferentialRetentionDays,
-        LogRetentionDays = p.LogRetentionDays, MonthlyRetentionMonths = p.MonthlyRetentionMonths, RetentionEnabled = p.RetentionEnabled
+        LogRetentionDays = p.LogRetentionDays, MonthlyRetentionMonths = p.MonthlyRetentionMonths, RetentionEnabled = p.RetentionEnabled, AutomaticEnabled = p.AutomaticEnabled
     };
 
     public static Databases.AgentBackupPolicy ToPolicy(this BackupPolicyMessage m) => new(
         m.InstanceName, m.DatabaseName, m.FullAtUtc, m.FullEnabled, m.LogIntervalSeconds, m.DifferentialIntervalHours, m.MonthlyDay, m.MonthlyAtUtc,
-        m.FullRetentionDays, m.DifferentialRetentionDays, m.LogRetentionDays, m.MonthlyRetentionMonths, m.RetentionEnabled);
+        m.FullRetentionDays, m.DifferentialRetentionDays, m.LogRetentionDays, m.MonthlyRetentionMonths, m.RetentionEnabled, m.AutomaticEnabled);
 
     public static SyncStatusMessage ToMessage(this Sync.SyncStatusReport r)
     {

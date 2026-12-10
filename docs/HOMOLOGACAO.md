@@ -68,34 +68,25 @@ servidores dedicados Windows Server (IIS + SQL Server) de outro provedor. O pain
 2. No servidor, abra o **PowerShell como Administrador** e cole o comando. O instalador baixa o pacote do BIM, confere o SHA-256,
    instala em `C:\Program Files\Bonomi\Agent`, grava `C:\ProgramData\Bonomi\Agent\agent.json` (só SYSTEM e Administradores)
    e cria o serviço **Bonomi Infrastructure Agent** (LocalSystem, automático, reinicia sozinho). Em poucos segundos o servidor fica **Online**.
-3. Nos servidores com SQL Server, crie antes as pastas e dê à conta do SQL Server permissão de escrita (o agente cria a
-   subpasta de cada banco herdando essa permissão):
+3. Nos servidores com SQL Server, marque **Servidor com SQL Server** antes de copiar o comando (acrescenta `-SqlServer`). Um
+   comando só (SDD §30, D59): detecta a instância, usa a autenticação do Windows do serviço (sem senha), cria `C:\BIM\Backups`
+   e `C:\BIM\Inbox` com escrita para a conta do SQL Server, libera o envio direto (8444) só para a rede do túnel e aplica as
+   permissões do agente no SQL (seção 3.1) com o seu usuário. Se você não for administrador do SQL, ele avisa e deixa o script
+   em `C:\ProgramData\Bonomi\Agent\sql-setup.sql` para rodar no SSMS. Outro disco: `-DataRoot D:\BIM`; instância nomeada:
+   `-SqlInstance NOME`.
+4. Na tela **Bancos**, marque "Mostrar outros bancos do servidor", abra a **Política** do banco que o BIM vai proteger e ligue
+   **Backup automático pelo BIM** (D55). Os demais bancos ficam só monitorados e ocultos por padrão.
 
-```powershell
-mkdir D:\BIM\Backups, D:\BIM\Inbox -Force; icacls D:\BIM /grant "NT SERVICE\MSSQLSERVER:(OI)(CI)M"
-```
-
-   e rode o mesmo comando de novo acrescentando (o que já estava configurado é mantido):
-
-```powershell
-... -SqlConnection "Server=localhost;Integrated Security=True;TrustServerCertificate=True" `
-    -BackupDirectory D:\BIM\Backups -InboxDirectory D:\BIM\Inbox -ShippingRoots D:\BIM -PeerPort 8444 -PeerAllowFrom 10.8.0.0/24 `
-    -Databases FiadoDigital
-```
-
-   `-Databases` lista os bancos com **backup automático** (SDD §30, D55). Sem a lista, o agente só monitora (os outros bancos
-   do servidor continuam visíveis e com backup manual pelo painel); `*` liga para todos, o que num servidor com bancos grandes
-   pode lotar o disco. Banco de grupo de sincronização entra na lista **dos dois** servidores.
-   `-PeerPort` liga o envio direto de backups entre os agentes pela rede privada (SDD §23) e abre a porta no firewall do
-   Windows só para o túnel. Para atualizar o agente depois, basta rodar o comando sem `-Token`. Para remover: `-Uninstall`.
-   `-DryRun` mostra o que seria feito sem alterar nada.
+   Para atualizar o agente depois, basta rodar o comando sem `-Token`. Para remover: `-Uninstall`. `-DryRun` mostra o que seria
+   feito sem alterar nada. Cada opção também pode ser passada à mão (`-SqlConnection`, `-BackupDirectory`, `-InboxDirectory`,
+   `-ShippingRoots`, `-PeerPort`, `-PeerAllowFrom`, `-Databases`).
 
 Linux (se houver): aba **Linux** da mesma tela (`curl ... | sudo sh -s -- ...`, serviço systemd `bonomi-agent`, configuração em
 `/etc/bonomi-agent/agent.json`; bancos com `--database Nome`, uma vez por banco).
 
 ### 3.1 Login do agente no SQL Server (privilégio mínimo)
 
-O agente não precisa de `sysadmin` (SDD §30, D57). No Windows, o recomendado é a autenticação integrada do serviço do agente
+O `-SqlServer` aplica isto sozinho; o script fica aqui para conferência ou para rodar à mão. O agente não precisa de `sysadmin` (SDD §30, D57). No Windows, o recomendado é a autenticação integrada do serviço do agente
 (LocalSystem), sem senha gravada e funcionando mesmo com o SQL Server só em "Autenticação do Windows" (D58). Rode como
 administrador do SQL Server:
 

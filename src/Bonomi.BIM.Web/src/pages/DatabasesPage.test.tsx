@@ -41,9 +41,9 @@ const backups: Backup[] = [
 const accepted: OperationAccepted = { operationId: 'op', status: 'Pending', operationType: 'BackupFull', message: 'ok' };
 type Request = (id: string, type: 'Full' | 'Log', key: string) => Promise<OperationAccepted>;
 
-function renderPage(canRun = true) {
+function renderPage(canRun = true, list: Database[] = dbs) {
   const realtime = createFakeRealtime();
-  const load = vi.fn(() => Promise.resolve(dbs));
+  const load = vi.fn(() => Promise.resolve(list));
   const loadBackups = vi.fn((_: string) => Promise.resolve(backups));
   const request = vi.fn<Request>(() => Promise.resolve(accepted));
   render(
@@ -54,7 +54,24 @@ function renderPage(canRun = true) {
   return { realtime, load, loadBackups, request };
 }
 
+const unmanaged: Database = { ...dbs[1], id: 'd9', name: 'Transparencia', backupChain: chain('NoFullBackup', { lastFullAt: null }) };
+
 describe('DatabasesPage', () => {
+  it('esconde os bancos que o BIM não protege, com opção para mostrar (SDD §30, D55)', async () => {
+    renderPage(true, [...dbs, unmanaged]);
+    await screen.findByText('FiadoDigital');
+    expect(screen.queryByText('Transparencia')).not.toBeInTheDocument();
+    expect(screen.getByText(/1 outro banco do servidor oculto/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('checkbox', { name: /Mostrar outros bancos do servidor/ }));
+    expect(await screen.findByText('Transparencia')).toBeInTheDocument();
+  });
+
+  it('sem banco protegido, explica como escolher', async () => {
+    renderPage(true, [unmanaged]);
+    expect(await screen.findByText(/Nenhum banco protegido pelo BIM/)).toBeInTheDocument();
+  });
+
   it('lista bancos com edição, tamanho, uso do Express, conexões e cadeia (RF050–RF055, RF062, RF076)', async () => {
     renderPage();
     const row = (await screen.findByText('FiadoDigital')).closest('tr')!;

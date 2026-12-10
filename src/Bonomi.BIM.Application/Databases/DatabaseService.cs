@@ -95,16 +95,19 @@ public sealed partial class DatabaseService(
     {
         var names = new Dictionary<Guid, string>();
         var result = new List<DatabaseDto>();
+        var policies = await databases.ListPoliciesAsync(serverId, ct);
         foreach (var d in await databases.ListAsync(serverId, ct))
         {
             if (!names.TryGetValue(d.ServerId, out var name)) names[d.ServerId] = name = (await servers.GetAsync(d.ServerId, ct))?.Name ?? "";
-            result.Add(await ToDtoAsync(d, name, ct));
+            result.Add(await ToDtoAsync(d, name, ct, policies));
         }
         return result.OrderBy(d => d.ServerName).ThenBy(d => d.Name).ToList();
     }
 
     public async Task<DatabaseDto?> GetDatabaseAsync(Guid id, CancellationToken ct)
-        => await databases.GetAsync(id, ct) is { } d ? await ToDtoAsync(d, (await servers.GetAsync(d.ServerId, ct))?.Name ?? "", ct) : null;
+        => await databases.GetAsync(id, ct) is { } d
+            ? await ToDtoAsync(d, (await servers.GetAsync(d.ServerId, ct))?.Name ?? "", ct, await databases.ListPoliciesAsync(d.ServerId, ct))
+            : null;
 
     public async Task<IReadOnlyList<BackupDto>> ListBackupsAsync(Guid databaseId, int take, CancellationToken ct)
     {
@@ -300,7 +303,7 @@ public sealed partial class DatabaseService(
         await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "database.backup-policy", $"server/{db.ServerId}/database/{db.Name}", "Success",
             $"full={(values.FullEnabled ? values.FullAtUtc.ToString("HH:mm", CultureInfo.InvariantCulture) : "off")} log={values.LogIntervalSeconds} " +
             $"diff={values.DifferentialIntervalHours}h mensal={values.MonthlyDay} retencao={(values.RetentionEnabled ? "on" : "off")} " +
-            $"teste={values.RestoreTestDay?.ToString() ?? "off"}", now), ct);
+            $"teste={values.RestoreTestDay?.ToString() ?? "off"} automatico={(values.AutomaticEnabled ? "sim" : "nao")}", now), ct);
         await servers.SaveChangesAsync(ct);
         return ToPolicyDto(db, policy);
     }
@@ -315,7 +318,7 @@ public sealed partial class DatabaseService(
             var v = Match(stored, db)?.Values ?? BackupPolicyValues.Default;
             return new AgentBackupPolicy(db.InstanceName, db.Name, Time(v.FullAtUtc), v.FullEnabled, v.LogIntervalSeconds, v.DifferentialIntervalHours,
                 v.MonthlyDay, Time(v.MonthlyAtUtc), v.FullRetentionDays, v.DifferentialRetentionDays, v.LogRetentionDays, v.MonthlyRetentionMonths,
-                v.RetentionEnabled);
+                v.RetentionEnabled, v.AutomaticEnabled);
         }).ToList();
     }
 
@@ -366,7 +369,7 @@ public sealed partial class DatabaseService(
                 : throw new DomainException("Dia do teste de restauração inválido.");
         var v = new BackupPolicyValues(ParseTime(r.FullAtUtc, "Horário do completo"), r.FullEnabled, r.LogIntervalSeconds, r.DifferentialIntervalHours,
             r.MonthlyDay, ParseTime(r.MonthlyAtUtc, "Horário do mensal"), r.FullRetentionDays, r.DifferentialRetentionDays, r.LogRetentionDays,
-            r.MonthlyRetentionMonths, r.RetentionEnabled, day, ParseTime(r.RestoreTestAtUtc, "Horário do teste de restauração"));
+            r.MonthlyRetentionMonths, r.RetentionEnabled, day, ParseTime(r.RestoreTestAtUtc, "Horário do teste de restauração"), r.AutomaticEnabled);
         v.Validate();
         return v;
     }
@@ -376,7 +379,7 @@ public sealed partial class DatabaseService(
         var v = p?.Values ?? BackupPolicyValues.Default;
         return new BackupPolicyDto(db.Id, db.Name, p is null, Time(v.FullAtUtc), v.FullEnabled, v.LogIntervalSeconds, v.DifferentialIntervalHours,
             v.MonthlyDay, Time(v.MonthlyAtUtc), v.FullRetentionDays, v.DifferentialRetentionDays, v.LogRetentionDays, v.MonthlyRetentionMonths,
-            v.RetentionEnabled, v.RestoreTestDay?.ToString(), Time(v.RestoreTestAtUtc), p?.UpdatedAt, p?.UpdatedBy);
+            v.RetentionEnabled, v.RestoreTestDay?.ToString(), Time(v.RestoreTestAtUtc), p?.UpdatedAt, p?.UpdatedBy, v.AutomaticEnabled);
     }
 
     public async Task<IReadOnlyList<RestoreTestDto>> ListRestoreTestsAsync(Guid databaseId, int take, CancellationToken ct)
@@ -400,7 +403,7 @@ public sealed partial class DatabaseService(
             r?.CheckDb, r?.Rows, r?.DurationMs, c.ErrorMessage);
     }
 
-    private async Task<DatabaseDto> ToDtoAsync(SqlDatabase d, string serverName, CancellationToken ct)
+    private async Task<DatabaseDto> ToDtoAsync(SqlDatabase d, string serverName, CancellationToken ct, IEnumerable<BackupPolicySettings> policies)
     {
         var chain = BackupChainAnalyzer.Analyze(await databases.ListBackupsAsync(d.Id, ChainWindow, ct));
         var limit = d.ExpressLimit;
@@ -408,7 +411,8 @@ public sealed partial class DatabaseService(
             d.RecoveryModel.ToString(), d.DataSizeBytes, d.LogSizeBytes, d.LogUsedBytes, d.ActiveConnections, limit.Status.ToString(), limit.UsagePercent,
             new BackupChainDto(chain.State.ToString(), chain.RecoveryPoint, chain.BrokenAfterLsn is { } b ? Lsn(b) : null, chain.LogsSinceFull,
                 chain.LastFullAt, chain.LastLogAt), d.ReportedAt,
-            d.AutoClose, d.AutoShrink, d.PageVerify, d.OptionWarnings, d.BlockedSessions, d.LongestBlockSeconds);
+            d.AutoClose, d.AutoShrink, d.PageVerify, d.OptionWarnings, d.BlockedSessions, d.LongestBlockSeconds,
+            Match(policies, d)?.AutomaticEnabled ?? false);
     }
 
     // ---------- Sprint 15 (SDD §25) ----------

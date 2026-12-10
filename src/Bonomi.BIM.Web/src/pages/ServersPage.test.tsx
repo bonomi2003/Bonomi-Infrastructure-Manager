@@ -63,6 +63,9 @@ describe('ServersPage', () => {
     const command = await screen.findByTestId('install-command');
     expect(command.textContent).toContain('/agent/install.ps1');
     expect(command.textContent).toContain("-Grpc 'https://10.8.0.10:8443' -ServerId 's9' -Token 'tok-123'");
+    expect(command.textContent).not.toContain('-SqlServer');
+    await userEvent.click(screen.getByRole('checkbox', { name: /Servidor com SQL Server/ }));
+    expect(screen.getByTestId('install-command').textContent).toContain("-Token 'tok-123' -SqlServer");
     await userEvent.click(screen.getByRole('tab', { name: 'Linux' }));
     expect(screen.getByTestId('install-command').textContent).toContain("| sudo sh -s -- --bim");
     await userEvent.click(screen.getByRole('tab', { name: 'Manual' }));

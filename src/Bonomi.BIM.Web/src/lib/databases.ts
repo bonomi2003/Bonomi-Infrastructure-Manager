@@ -10,6 +10,13 @@ const chainLabels: Record<string, string> = {
 /** Banco de réplica (log shipping): fica em RESTORING e não tem cadeia de backups própria. */
 export const isReplica = (d: { state: string }): boolean => d.state.toUpperCase() === 'RESTORING';
 
+/**
+ * Banco gerenciado pelo BIM (SDD §30, D55): backup automático ligado no painel, já com backup completo do BIM ou réplica.
+ * Os outros bancos do servidor continuam monitorados, mas ficam ocultos por padrão na tela Bancos.
+ */
+export const isManaged = (d: { state: string; automaticEnabled?: boolean; backupChain: { lastFullAt?: string | null } }): boolean =>
+  !!d.automaticEnabled || isReplica(d) || !!d.backupChain.lastFullAt;
+
 export const chainLabel = (state: string): string => chainLabels[state] ?? state;
 
 export function chainTone(state: string): Tone {

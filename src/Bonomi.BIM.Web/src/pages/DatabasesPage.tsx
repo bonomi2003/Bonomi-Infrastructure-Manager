@@ -37,7 +37,9 @@ import { NewDatabaseDialog } from '../components/NewDatabaseDialog';
 import type { Backup, BackupPolicy, CreateDatabase, Database, Operation, OperationAccepted, RestoreTest, SaveBackupPolicy } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatBytes } from '../lib/docker';
-import { blockingLabel, chainLabel, isReplica, chainTone, formatDateTime, formatDuration, optionFixes } from '../lib/databases';
+import { blockingLabel, chainLabel, isManaged, isReplica, chainTone, formatDateTime, formatDuration, optionFixes } from '../lib/databases';
+import Checkbox from '@mui/material/Checkbox';
+import FormControlLabel from '@mui/material/FormControlLabel';
 
 type BackupKind = 'Full' | 'Log';
 
@@ -87,6 +89,9 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
   const [pitRefresh, setPitRefresh] = useState(0);
   const [restoreTests, setRestoreTests] = useState<{ db: Database; items: RestoreTest[] | null } | null>(null);
   const [databases, setDatabases] = useState<Database[] | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const visible = (databases ?? []).filter((d) => showAll || isManaged(d));
+  const hiddenCount = (databases?.length ?? 0) - (databases ?? []).filter(isManaged).length;
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ db: Database; kind: BackupKind } | null>(null);
   const [history, setHistory] = useState<{ db: Database; items: Backup[] | null } | null>(null);
@@ -214,6 +219,18 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>Não foi possível carregar os bancos ({error}).</Alert>}
 
+      {databases && databases.length > 0 && (
+        <Stack direction="row" spacing={2} sx={{ mb: 1, alignItems: 'center' }}>
+          <FormControlLabel control={<Checkbox size="small" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />}
+            label="Mostrar outros bancos do servidor" />
+          {!showAll && hiddenCount > 0 && (
+            <Typography variant="caption" color="text.secondary">
+              {hiddenCount === 1 ? '1 outro banco do servidor oculto' : `${hiddenCount} outros bancos do servidor ocultos`} (só monitorados, sem backup do BIM)
+            </Typography>
+          )}
+        </Stack>
+      )}
+
       <TableContainer component={Paper}>
         <Table size="small" aria-label="bancos">
           <TableHead>
@@ -233,7 +250,12 @@ export function DatabasesPage({ loadDatabases, loadBackups, requestBackup, canRu
             {databases?.length === 0 && (
               <TableRow><TableCell colSpan={9}><Typography variant="body2" color="text.secondary">Nenhum banco reportado pelos agentes.</Typography></TableCell></TableRow>
             )}
-            {databases?.map((d) => (
+            {databases && databases.length > 0 && visible.length === 0 && (
+              <TableRow><TableCell colSpan={9}><Typography variant="body2" color="text.secondary">
+                Nenhum banco protegido pelo BIM. Marque "Mostrar outros bancos do servidor" e ligue "Backup automático pelo BIM" na política do banco.
+              </Typography></TableCell></TableRow>
+            )}
+            {visible.map((d) => (
               <TableRow key={d.id} hover>
                 <TableCell>
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>{d.name}</Typography>
