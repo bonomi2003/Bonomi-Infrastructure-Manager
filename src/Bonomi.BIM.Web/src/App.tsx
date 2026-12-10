@@ -102,7 +102,8 @@ export default function App() {
       <AppShell mode={mode} onToggleMode={toggle} userEmail={user.email} onLogout={logout} selected={page} onSelect={setPage}
         environments={environments} environmentId={environmentId} onEnvironmentChange={changeEnvironment}>
         {page === 'Visão geral' && (
-          <DashboardPage key={environmentId ?? 'todos'} loadSummary={loadSummary} environmentLabel={environmentLabel(currentEnvironment)} realtime={realtime} />
+          <DashboardPage key={environmentId ?? 'todos'} loadSummary={loadSummary} environmentLabel={environmentLabel(currentEnvironment)} realtime={realtime}
+            loadSyncGroups={api.listSyncGroups} loadApplications={appsApi.listApplications} loadIncidents={api.listIncidents} />
         )}
         {page === 'Servidores' && (
           <ServersPage key={environmentId ?? 'todos'} api={api} environments={environments} environmentId={environmentId}

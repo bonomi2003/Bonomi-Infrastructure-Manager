@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '@mui/material/styles';
 import { DashboardPage } from './DashboardPage';
 import { buildTheme } from '../theme';
-import type { DashboardSummary } from '../api/types';
+import type { DashboardSummary, Incident, MonitoredApplication, SyncGroup } from '../api/types';
 import { createFakeRealtime } from '../api/realtime';
 
 const summary: DashboardSummary = {
@@ -94,5 +94,39 @@ describe('DashboardPage', () => {
       </ThemeProvider>,
     );
     expect(await screen.findByText('Ao vivo')).toBeInTheDocument();
+  });
+
+  it('mostra sincronização, disponibilidade e incidentes reais em vez de textos provisórios', async () => {
+    const group = { id: 'g1', name: 'SQL-02', primaryServerId: '1', primaryServerName: 'APP-01', databases: ['LabDb'], state: 'Healthy',
+      isPaused: false, synchronizationIntervalSeconds: 30, warningLagSeconds: 120, criticalLagSeconds: 600, maxLagSeconds: 12,
+      lastSuccessfulRestoreAt: null, createdAt: '', replicas: [{ serverName: 'SQL-02' }] } as unknown as SyncGroup;
+    const other = { ...group, id: 'g2', name: 'OUTRO-AMBIENTE', primaryServerId: '99' } as SyncGroup;
+    const apps = [{ availability24h: 99.5 }, { availability24h: 98.5 }, { availability24h: null }] as unknown as MonitoredApplication[];
+    const incidents = [
+      { id: 'i1', number: 7, title: 'SQL-02 offline', status: 'Open', severity: 'Critical', openedAt: '2026-12-10T11:00:00Z' },
+      { id: 'i2', number: 6, title: 'API lenta', status: 'Resolved', severity: 'Warning', openedAt: '2026-12-10T10:00:00Z' },
+    ] as unknown as Incident[];
+    render(
+      <ThemeProvider theme={buildTheme('dark')}>
+        <DashboardPage loadSummary={() => Promise.resolve(summary)} environmentLabel="Lab"
+          loadSyncGroups={() => Promise.resolve([group, other])} loadApplications={() => Promise.resolve(apps)}
+          loadIncidents={() => Promise.resolve(incidents)} />
+      </ThemeProvider>,
+    );
+    expect(await screen.findByText('LabDb')).toBeInTheDocument();
+    expect(screen.queryByText(/sprint/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('OUTRO-AMBIENTE')).not.toBeInTheDocument();
+    expect(await screen.findByText('99%')).toBeInTheDocument();
+    expect(screen.getByTestId('kpi-incidents')).toHaveTextContent('1');
+    expect(screen.getByText(/#7 SQL-02 offline/)).toBeInTheDocument();
+  });
+
+  it('sem grupos, diz que não há sincronização configurada', async () => {
+    render(
+      <ThemeProvider theme={buildTheme('dark')}>
+        <DashboardPage loadSummary={() => Promise.resolve(summary)} environmentLabel="Lab" loadSyncGroups={() => Promise.resolve([])} />
+      </ThemeProvider>,
+    );
+    expect(await screen.findByText(/Nenhum grupo de sincronização/)).toBeInTheDocument();
   });
 });

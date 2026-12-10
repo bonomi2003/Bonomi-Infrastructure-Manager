@@ -6,7 +6,9 @@ import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import CircleIcon from '@mui/icons-material/Circle';
-import type { DashboardSummary, Server } from '../api/types';
+import type { DashboardSummary, Incident, MonitoredApplication, Server, SyncGroup } from '../api/types';
+import { formatLag, syncStateLabel, syncStateTone } from '../lib/sync';
+import { formatDateTime } from '../lib/databases';
 import type { RealtimeSource, RealtimeStatus } from '../api/realtime';
 import Chip from '@mui/material/Chip';
 import { formatPercent, serverStatusLabel, serverStatusTone, serversOnlineLabel, type Tone } from '../lib/format';
@@ -16,13 +18,16 @@ interface Props {
   environmentLabel: string;
   refreshMs?: number;
   realtime?: RealtimeSource;
+  loadSyncGroups?: () => Promise<SyncGroup[]>;
+  loadApplications?: () => Promise<MonitoredApplication[]>;
+  loadIncidents?: () => Promise<Incident[]>;
 }
 
-function Kpi({ label, value, tone, caption }: { label: string; value: string; tone?: Tone; caption?: string }) {
+function Kpi({ label, value, tone, caption, testId }: { label: string; value: string; tone?: Tone; caption?: string; testId?: string }) {
   return (
     <Paper sx={{ p: 2 }}>
       <Typography variant="body2" color="text.secondary">{label}</Typography>
-      <Typography variant="h5" sx={{ fontWeight: 700, color: tone ? `${tone}.main` : 'text.primary' }}>{value}</Typography>
+      <Typography variant="h5" data-testid={testId} sx={{ fontWeight: 700, color: tone ? `${tone}.main` : 'text.primary' }}>{value}</Typography>
       {caption && <Typography variant="caption" color="text.secondary">{caption}</Typography>}
     </Paper>
   );
@@ -54,7 +59,10 @@ function ServerRow({ server }: { server: Server }) {
   );
 }
 
-export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000, realtime }: Props) {
+export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000, realtime, loadSyncGroups, loadApplications, loadIncidents }: Props) {
+  const [groups, setGroups] = useState<SyncGroup[] | null>(null);
+  const [apps, setApps] = useState<MonitoredApplication[] | null>(null);
+  const [incidents, setIncidents] = useState<Incident[] | null>(null);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState<RealtimeStatus>(() => realtime?.status() ?? 'disconnected');
@@ -66,7 +74,18 @@ export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [loadSummary]);
+    // Cada bloco é independente: uma falha (ou falta de permissão) não derruba o painel.
+    if (loadSyncGroups) void loadSyncGroups().then(setGroups).catch(() => setGroups(null));
+    if (loadApplications) void loadApplications().then(setApps).catch(() => setApps(null));
+    if (loadIncidents) void loadIncidents().then(setIncidents).catch(() => setIncidents(null));
+  }, [loadSummary, loadSyncGroups, loadApplications, loadIncidents]);
+
+  const serverIds = new Set(summary?.servers.map((s) => s.id) ?? []);
+  const visibleGroups = groups?.filter((g) => !summary || serverIds.has(g.primaryServerId)) ?? null;
+  const measured = apps?.filter((a) => a.availability24h !== null && a.availability24h !== undefined) ?? [];
+  const availability = measured.length ? measured.reduce((n, a) => n + (a.availability24h ?? 0), 0) / measured.length : null;
+  const open = incidents?.filter((i) => i.status !== 'Resolved') ?? null;
+  const critical = open?.filter((i) => i.severity === 'Critical').length ?? 0;
 
   useEffect(() => {
     void refresh();
@@ -80,6 +99,7 @@ export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000
     const offs = [
       realtime.subscribe('serverChanged', () => void refresh()),
       realtime.subscribe('containersChanged', () => void refresh()),
+      realtime.subscribe('syncChanged', () => void refresh()),
       realtime.onStatus(setLive),
     ];
     setLive(realtime.status());
@@ -105,9 +125,12 @@ export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000
           tone={summary && summary.serversOnline === summary.serversTotal ? 'success' : 'warning'} />
         <Kpi label="Containers ativos" value={summary?.containersRunning !== undefined ? String(summary.containersRunning) : '—'} tone="info"
           caption={summary?.containersStopped !== undefined ? `${summary.containersStopped} parados` : undefined} />
-        <Kpi label="Disponibilidade" value="—" tone="success" />
-        {/* Disponibilidade e incidentes chegam no sprint 7. */}
-        <Kpi label="Incidentes abertos" value="—" />
+        <Kpi label="Disponibilidade (24 h)" value={availability === null ? '—' : formatPercent(availability)}
+          tone={availability === null ? undefined : availability >= 99 ? 'success' : 'warning'}
+          caption={apps ? `${measured.length} de ${apps.length} aplicações medidas` : undefined} />
+        <Kpi label="Incidentes abertos" value={open ? String(open.length) : '—'} testId="kpi-incidents"
+          tone={open && open.length > 0 ? (critical > 0 ? 'error' : 'warning') : open ? 'success' : undefined}
+          caption={open && critical > 0 ? `${critical} críticos` : undefined} />
       </Box>
 
       <Paper sx={{ p: 2, mb: 1.5 }}>
@@ -120,14 +143,35 @@ export function DashboardPage({ loadSummary, environmentLabel, refreshMs = 15000
 
       <Paper sx={{ p: 2, mb: 1.5 }}>
         <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Sincronização SQL</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-          Módulo de sincronização disponível no sprint 5.
-        </Typography>
+        {visibleGroups?.length === 0 && (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Nenhum grupo de sincronização neste ambiente.</Typography>
+        )}
+        {visibleGroups?.map((g) => (
+          <Stack key={g.id} direction="row" spacing={1} sx={{ alignItems: 'center', py: 1, borderBottom: 1, borderColor: 'divider', '&:last-child': { borderBottom: 0 } }}>
+            <Box sx={{ flexGrow: 1 }}>
+              <Typography variant="body2" sx={{ fontWeight: 600 }}>{g.name}</Typography>
+              <Typography variant="caption" color="text.secondary">
+                {`${g.primaryServerName} → ${[...new Set(g.replicas.map((r) => r.serverName))].join(', ')}`}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>{g.databases.join(', ')}</Typography>
+            </Box>
+            <Typography variant="caption" color="text.secondary">{`atraso ${formatLag(g.maxLagSeconds)}`}</Typography>
+            <Chip size="small" variant="outlined" color={syncStateTone(g.state)} label={syncStateLabel(g.state)} />
+          </Stack>
+        ))}
+        {!loadSyncGroups && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>—</Typography>}
       </Paper>
 
       <Paper sx={{ p: 2 }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Eventos recentes</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Sem eventos.</Typography>
+        <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Incidentes recentes</Typography>
+        {(!incidents || incidents.length === 0) && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Sem incidentes.</Typography>}
+        {incidents?.slice(0, 5).map((i) => (
+          <Stack key={i.id} direction="row" spacing={1} sx={{ alignItems: 'center', py: 0.75 }}>
+            <CircleIcon sx={{ fontSize: 8 }} color={i.status === 'Resolved' ? 'disabled' : i.severity === 'Critical' ? 'error' : 'warning'} />
+            <Typography variant="body2" sx={{ flexGrow: 1 }}>{`#${i.number} ${i.title}`}</Typography>
+            <Typography variant="caption" color="text.secondary">{i.status === 'Resolved' ? 'resolvido' : formatDateTime(i.openedAt)}</Typography>
+          </Stack>
+        ))}
       </Paper>
     </Box>
   );
