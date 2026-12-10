@@ -146,19 +146,21 @@ public sealed class SyncSqlTests(SqlServerFixture sql)
     public async Task A_newer_full_backup_reinitializes_a_replica_whose_chain_is_broken()
     {
         // Suíte de desastre (sprint 8): a réplica começou por um completo antigo e a lacuna nunca vai ser preenchida
-        // (o log não existe mais na origem). Quando chega um completo mais novo, ela recomeça por ele.
+        // (o log não chega mais). Quando chega um completo mais novo, ela recomeça por ele.
         var (src, target) = await SourceWithFullAsync();
         await LogAsync(src, 2);
         var gone = await LogAsync(src, 3);
         await LogAsync(src, 4);
-        File.Delete(Backups().LocalPathOf(gone));
-        await ShipAsync(src);
+        var withoutGone = async () => (await Backups().ListShippableAsync(src, default)).Where(b => b.Manifest.FileName != gone.FileName).ToList();
+        Directory.CreateDirectory(LocalInbox);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(LocalInbox, (UnixFileMode)0b111_111_111);
+        await new BackupShipper().ShipAsync(src, await withoutGone(), LocalInbox, default);
         var broken = await Worker().RunAsync(src, target, false, default);
         Assert.Equal(ReplicaBlockReasons.MissingLog, broken.Status.BlockReason);
 
         Assert.True((await Backups().BackupAsync(src, SqlBackupKind.Full, default)).Succeeded);
         var after = await LogAsync(src, 5);
-        await ShipAsync(src);
+        await new BackupShipper().ShipAsync(src, await withoutGone(), LocalInbox, default);
         var healed = await Worker().RunAsync(src, target, false, default);
 
         Assert.Null(healed.Status.BlockReason);
