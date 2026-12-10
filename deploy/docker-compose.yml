@@ -61,14 +61,15 @@ services:
       - "${BIM_WEB_BIND:-127.0.0.1}:8081:80"
 
   # HTTPS do painel (D53). Ligue com: docker compose --profile https up -d  (use se as portas 80/443 da VPS estão livres)
+  # Defina BIM_DOMAIN e BIM_TLS no .env antes de ligar; sem o perfil eles não são usados (padrão localhost/internal).
   caddy:
     image: caddy:2-alpine
     profiles: [https]
     restart: unless-stopped
     depends_on: [web]
     environment:
-      BIM_DOMAIN: ${BIM_DOMAIN:?defina BIM_DOMAIN no .env}
-      BIM_TLS: ${BIM_TLS:?defina BIM_TLS no .env}
+      BIM_DOMAIN: ${BIM_DOMAIN:-localhost}
+      BIM_TLS: ${BIM_TLS:-internal}
       BIM_TRUSTED_PROXIES: ${BIM_TRUSTED_PROXIES:-private_ranges}
     volumes:
       - ./manager/Caddyfile:/etc/caddy/Caddyfile:ro
