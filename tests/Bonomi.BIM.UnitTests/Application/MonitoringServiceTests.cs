@@ -1,0 +1,365 @@
+using Bonomi.BIM.Application.Abstractions;
+using Bonomi.BIM.Application.Databases;
+using Bonomi.BIM.Application.Monitoring;
+using Bonomi.BIM.Application.Servers;
+using Bonomi.BIM.Application.Sync;
+using Bonomi.BIM.Contracts.Monitoring;
+using Bonomi.BIM.Contracts.Servers;
+using Bonomi.BIM.Domain;
+using Bonomi.BIM.Domain.Alerts;
+using Bonomi.BIM.Domain.Servers;
+
+namespace Bonomi.BIM.UnitTests.Application;
+
+[Trait("Module", "MOD-09")]
+public class ApplicationServiceTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+    private static readonly Actor Ops = new("ops@bonomi", "10.0.0.9");
+    private readonly FakeClock _clock = new(Now);
+    private readonly InMemoryApplicationRepository _repo = new();
+    private readonly InMemoryAuditLog _audit = new();
+    private readonly FakeHealthProbe _probe;
+    private readonly ApplicationService _sut;
+    private readonly Dictionary<Guid, DateTimeOffset> _lastRun = new();
+
+    public ApplicationServiceTests()
+    {
+        _probe = new FakeHealthProbe(_clock);
+        _sut = new ApplicationService(_repo, _audit, _clock);
+    }
+
+    internal static SaveApplicationRequest Fiado(int interval = 15) => new("Fiado Digital API", Guid.NewGuid(), "API", null, ["LabDb"],
+        [new HealthEndpointRequest("Live", "https://api.fiado.app/health/live", IntervalSeconds: interval),
+         new HealthEndpointRequest("Ready", "https://api.fiado.app/health/ready", IntervalSeconds: interval)]);
+
+    private async Task TickAsync(int seconds = 15)
+    {
+        await _sut.RunDueChecksAsync(_probe, _lastRun, default);
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(seconds);
+    }
+
+    [Fact, Trait("Req", "RF115"), Trait("Req", "RF116")]
+    public async Task Creates_application_with_endpoints_and_audits()
+    {
+        var app = await _sut.CreateAsync(Fiado(), Ops, default);
+        Assert.Equal(2, app.Endpoints.Count);
+        Assert.Equal("Unknown", app.Health);
+        Assert.Contains(_audit.Entries, e => e.Action == "application.create");
+        await Assert.ThrowsAsync<DomainException>(() => _sut.CreateAsync(Fiado() with { Endpoints = [new HealthEndpointRequest("Bogus", "https://x/h")] }, Ops, default));
+    }
+
+    [Fact, Trait("Req", "RF117"), Trait("Req", "RF118")]
+    public async Task Checks_each_endpoint_on_its_interval_and_reports_status()
+    {
+        var app = await _sut.CreateAsync(Fiado(), Ops, default);
+        await _sut.RunDueChecksAsync(_probe, _lastRun, default);
+        await _sut.RunDueChecksAsync(_probe, _lastRun, default); // ainda dentro do intervalo
+        Assert.Equal(2, _probe.Calls);
+
+        var dto = (await _sut.GetAsync(app.Id, default))!;
+        Assert.Equal("Healthy", dto.Health);
+        Assert.All(dto.Endpoints, e => Assert.Equal(40, e.LastDurationMs));
+    }
+
+    [Fact, Trait("Req", "RF121"), Trait("Req", "RF124")]
+    public async Task Failures_turn_into_down_outage_and_lower_availability()
+    {
+        var app = await _sut.CreateAsync(Fiado(), Ops, default);
+        for (var i = 0; i < 4; i++) await TickAsync();
+        _probe.Up = false;
+        for (var i = 0; i < 4; i++) await TickAsync();
+
+        var dto = (await _sut.GetAsync(app.Id, default))!;
+        Assert.Equal("Down", dto.Health);
+        Assert.All(dto.Endpoints, e => Assert.Equal(4, e.ConsecutiveFailures));
+        var outages = await _sut.ListOutagesAsync(app.Id, default);
+        Assert.Equal(2, outages.Count);
+        Assert.All(outages, o => Assert.Null(o.EndedAt));
+        var availability = await _sut.AvailabilityAsync(app.Id, 1, default);
+        Assert.Equal(50, availability.Percent!.Value, 0);
+    }
+
+    [Fact, Trait("Req", "RF123")]
+    public async Task Maintenance_shows_and_ends()
+    {
+        var app = await _sut.CreateAsync(Fiado(), Ops, default);
+        var dto = await _sut.ScheduleMaintenanceAsync(app.Id, new ScheduleMaintenanceRequest(Now, Now.AddHours(1), "deploy"), Ops, default);
+        Assert.Equal("Maintenance", dto.Health);
+        dto = await _sut.EndMaintenanceAsync(app.Id, dto.Maintenance.Single().Id, Ops, default);
+        Assert.Empty(dto.Maintenance);
+    }
+
+    [Fact]
+    public async Task Old_results_are_purged_after_seven_days()
+    {
+        var app = await _sut.CreateAsync(Fiado(), Ops, default);
+        await TickAsync();
+        _clock.UtcNow = Now.AddDays(8);
+        Assert.Equal(2, await _sut.PurgeAsync(default));
+    }
+}
+
+[Trait("Module", "MOD-10")]
+public class AlertServiceTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+    private static readonly Actor Ops = new("ops@bonomi", "10.0.0.9");
+    private readonly FakeClock _clock = new(Now);
+    private readonly InMemoryServerRepository _servers = new();
+    private readonly InMemoryDatabaseRepository _dbs = new();
+    private readonly InMemorySyncRepository _sync = new();
+    private readonly InMemoryAgentCommandRepository _commands = new();
+    private readonly InMemoryApplicationRepository _apps = new();
+    private readonly InMemoryAlertRepository _alerts = new();
+    private readonly InMemoryAuditLog _audit = new();
+    private readonly RecordingNotifier _notifier = new();
+    private readonly RecordingSender _webhook = new(NotificationChannelKind.Webhook);
+    private readonly RecordingSender _telegram = new(NotificationChannelKind.Telegram);
+    private readonly ApplicationService _applications;
+    private readonly FakeHealthProbe _probe;
+    private AlertService _sut;
+    private Server _server = null!;
+
+    public AlertServiceTests()
+    {
+        _applications = new ApplicationService(_apps, _audit, _clock);
+        _probe = new FakeHealthProbe(_clock);
+        _sut = NewService();
+    }
+
+    private AlertService NewService() => new(_alerts, _servers, _dbs, _apps, new SyncService(_servers, _dbs, _sync, _commands, _audit, _clock),
+        _applications, [_webhook, _telegram], new FakeSecretProtector(), _audit, _clock, _notifier);
+
+    private async Task ServerAsync()
+    {
+        var svc = new ServerService(_servers, _audit, _clock, new FakeCertificateAuthority(), _commands);
+        var reg = await svc.RegisterAsync(new CreateServerRequest("SQL-01", null, "10.8.0.11", null, Guid.NewGuid(), null, null, null), Ops, default);
+        await svc.EnrollAgentAsync(new Bonomi.BIM.Contracts.Agents.EnrollAgentRequest(reg.Server.Id, reg.EnrollmentToken, "1.7.0", "CSR"), "ip", default);
+        _server = _servers.Servers.Single();
+        _server.RecordHeartbeat(Heartbeat.Empty, _clock.UtcNow);
+    }
+
+    private async Task ChannelsAsync()
+    {
+        await _sut.SaveChannelAsync("webhook", new SaveNotificationChannelRequest(true, new Dictionary<string, string> { ["url"] = "https://hooks.example/bim" }, "s3gredo"), Ops, default);
+        await _sut.SaveChannelAsync("telegram", new SaveNotificationChannelRequest(true, new Dictionary<string, string> { ["chatId"] = "-100123" }, "bot:token"), Ops, default);
+    }
+
+    private void Metrics(double cpu, double mem = 40, double disk = 50, int count = 4)
+    {
+        for (var i = 0; i < count; i++)
+            _servers.Metrics.Add(new ServerMetricSample(Guid.NewGuid(), _server.Id, _clock.UtcNow.AddSeconds(-10 * (count - i)), cpu, mem, disk, 0, 0));
+    }
+
+    private async Task StepAsync(int seconds = 15)
+    {
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(seconds);
+        _server.RecordHeartbeat(Heartbeat.Empty, _clock.UtcNow);
+        await _sut.EvaluateAsync(default);
+    }
+
+    [Fact, Trait("Req", "RF126")]
+    public async Task Default_rules_are_created_and_editable_with_audit()
+    {
+        var rules = await _sut.ListRulesAsync(default);
+        Assert.Equal(9, rules.Count);
+        var updated = await _sut.UpdateRuleAsync("cpu.sustained", new UpdateAlertRuleRequest(70, 85, 3, true), Ops, default);
+        Assert.Equal(70, updated.Warning);
+        Assert.Contains(_audit.Entries, e => e.Action == "alert.rule.update" && e.Details!.Contains("antes=75/90/4"));
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.UpdateRuleAsync("nope", new UpdateAlertRuleRequest(1, 2, 1, true), Ops, default));
+    }
+
+    [Fact, Trait("Req", "RF134"), Trait("Req", "RF133"), Trait("Req", "RF128")]
+    public async Task Sustained_cpu_opens_one_incident_and_notifies_each_channel_once()
+    {
+        await ServerAsync();
+        await ChannelsAsync();
+        Metrics(cpu: 95);
+        await StepAsync();
+        await StepAsync();
+        _sut = NewService(); // API reiniciada
+        await StepAsync();
+
+        var incident = Assert.Single(_alerts.Incidents);
+        Assert.Equal(AlertLevel.Critical, incident.Severity);
+        Assert.Equal(1, incident.Number);
+        Assert.Equal(2, _alerts.Deliveries.Count);
+        Assert.All(_alerts.Deliveries, d => Assert.Equal(NotificationEvent.Opened, d.Event));
+        Assert.Contains("[BIM] Crítico: SQL-01: CPU em 95 %", _alerts.Deliveries[0].Subject);
+        Assert.Contains($"incident:{incident.Id}", _notifier.Events);
+        Assert.Contains(_audit.Entries, e => e.Action == "incident.open");
+    }
+
+    [Fact, Trait("Req", "RF132"), Trait("Req", "RF137")]
+    public async Task Related_alerts_share_the_incident_and_recovery_is_notified()
+    {
+        await ServerAsync();
+        await ChannelsAsync();
+        Metrics(cpu: 80, disk: 80);
+        await StepAsync();
+        Assert.Single(_alerts.Incidents);
+        Assert.Equal(2, _alerts.Incidents[0].Alerts.Count);
+
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(60); // amostras novas, mais recentes que as anteriores
+        Metrics(cpu: 92, disk: 80);
+        await StepAsync();
+        Assert.Contains(_alerts.Deliveries, d => d.Event == NotificationEvent.Escalated);
+
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(60);
+        Metrics(cpu: 20, disk: 40);
+        await StepAsync();
+        var incident = Assert.Single(_alerts.Incidents);
+        Assert.Equal(IncidentStatus.Resolved, incident.Status);
+        Assert.True(incident.AutoResolved);
+        Assert.Equal(2, _alerts.Deliveries.Count(d => d.Event == NotificationEvent.Resolved));
+    }
+
+    [Fact]
+    public async Task Silent_agent_is_critical_after_sixty_seconds()
+    {
+        await ServerAsync();
+        _clock.UtcNow = Now.AddSeconds(70);
+        await _sut.EvaluateAsync(default);
+        var state = Assert.Single(_alerts.States, s => s.RuleKey == "agent.silence");
+        Assert.Equal(AlertLevel.Critical, state.Level);
+        Assert.Contains("70 s", state.Message);
+    }
+
+    [Fact]
+    public async Task Server_in_maintenance_raises_nothing()
+    {
+        await ServerAsync();
+        _server.SetMaintenance(true, Now);
+        Metrics(cpu: 99, disk: 99);
+        _clock.UtcNow = Now.AddSeconds(200);
+        await _sut.EvaluateAsync(default);
+        Assert.Empty(_alerts.Incidents);
+    }
+
+    [Fact, Trait("Req", "RF117"), Trait("Req", "RF119")]
+    public async Task Failing_health_check_and_expiring_certificate_open_an_application_incident()
+    {
+        var app = await _applications.CreateAsync(ApplicationServiceTests.Fiado(), Ops, default);
+        var lastRun = new Dictionary<Guid, DateTimeOffset>();
+        _probe.CertificateExpiresAt = Now.AddDays(5);
+        _probe.Up = false;
+        for (var i = 0; i < 3; i++)
+        {
+            await _applications.RunDueChecksAsync(_probe, lastRun, default);
+            _clock.UtcNow = _clock.UtcNow.AddSeconds(15);
+        }
+        await _sut.EvaluateAsync(default);
+
+        var incident = Assert.Single(_alerts.Incidents);
+        Assert.Equal($"application/{app.Id}", incident.RootResource);
+        Assert.Equal(AlertLevel.Critical, incident.Severity);
+        Assert.Contains(incident.Alerts, a => a.RuleKey == "ssl.expiry");
+        Assert.Equal(2, incident.Alerts.Count(a => a.RuleKey == "health.failures"));
+    }
+
+    [Fact, Trait("Req", "RF123")]
+    public async Task Application_in_maintenance_raises_nothing()
+    {
+        var app = await _applications.CreateAsync(ApplicationServiceTests.Fiado(), Ops, default);
+        await _applications.ScheduleMaintenanceAsync(app.Id, new ScheduleMaintenanceRequest(Now, Now.AddHours(1), "deploy"), Ops, default);
+        _probe.Up = false;
+        var lastRun = new Dictionary<Guid, DateTimeOffset>();
+        for (var i = 0; i < 3; i++) { await _applications.RunDueChecksAsync(_probe, lastRun, default); _clock.UtcNow = _clock.UtcNow.AddSeconds(15); }
+        await _sut.EvaluateAsync(default);
+        Assert.Empty(_alerts.Incidents);
+    }
+
+    [Fact, Trait("Req", "RF135"), Trait("Req", "RF136"), Trait("Req", "RF138")]
+    public async Task Operator_acknowledges_notes_and_resolves_with_root_cause()
+    {
+        await ServerAsync();
+        await ChannelsAsync();
+        Metrics(cpu: 95);
+        await StepAsync();
+        var id = _alerts.Incidents.Single().Id;
+
+        await _sut.AcknowledgeAsync(id, Ops, default);
+        await _sut.AssignAsync(id, "dba@bonomi", Ops, default);
+        await _sut.AddNoteAsync(id, "processo de relatório travado", Ops, default);
+        await Assert.ThrowsAsync<DomainException>(() => _sut.ResolveAsync(id, " ", Ops, default));
+        var resolved = await _sut.ResolveAsync(id, "relatório reiniciado", Ops, default);
+
+        Assert.Equal("Resolved", resolved.Status);
+        Assert.Equal("dba@bonomi", resolved.Assignee);
+        Assert.Equal(["opened", "acknowledged", "assigned", "note", "resolved"], resolved.Timeline.Select(e => e.Kind));
+        Assert.Contains(_alerts.Deliveries, d => d.Event == NotificationEvent.Resolved);
+        Assert.Contains("relatório reiniciado", await _sut.ReportAsync(id, default));
+        Assert.Equal(["incident.acknowledge", "incident.assign", "incident.note", "incident.resolve"],
+            _audit.Entries.Where(e => e.Action.StartsWith("incident.") && e.Action != "incident.open").Select(e => e.Action));
+
+        // Estado zerado: CPU ainda alta reabre como incidente novo.
+        await StepAsync();
+        Assert.Equal(2, _alerts.Incidents.Count);
+    }
+
+    [Fact, Trait("Req", "RF131"), Trait("Req", "RF133")]
+    public async Task Outbox_retries_failures_and_gives_up_after_five_attempts()
+    {
+        await ServerAsync();
+        await ChannelsAsync();
+        Metrics(cpu: 95);
+        await StepAsync();
+        _webhook.FailNext = 1;
+
+        await _sut.DispatchAsync(default);
+        Assert.Single(_telegram.Sent);
+        Assert.Empty(_webhook.Sent);
+        var webhook = _alerts.Deliveries.Single(d => d.Channel == NotificationChannelKind.Webhook);
+        Assert.Equal(DeliveryStatus.Pending, webhook.Status);
+
+        await _sut.DispatchAsync(default); // antes da espera: nada
+        Assert.Empty(_webhook.Sent);
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(16);
+        await _sut.DispatchAsync(default);
+        Assert.Equal("s3gredo", Assert.Single(_webhook.Sent).Secret);
+        Assert.Equal(DeliveryStatus.Sent, webhook.Status);
+
+        _webhook.FailNext = 99;
+        var d = NotificationDelivery.Create(null, NotificationChannelKind.Webhook, NotificationEvent.Opened, "s", "b", "{}", _clock.UtcNow);
+        _alerts.Deliveries.Add(d);
+        for (var i = 0; i < 5; i++) { _clock.UtcNow = _clock.UtcNow.AddMinutes(5); await _sut.DispatchAsync(default); }
+        Assert.Equal(DeliveryStatus.Failed, d.Status);
+        Assert.Equal(5, d.Attempts);
+    }
+
+    [Fact, Trait("Req", "RF128")]
+    public async Task Channel_secret_is_never_returned_and_test_reports_errors()
+    {
+        var dto = await _sut.SaveChannelAsync("webhook", new SaveNotificationChannelRequest(true, new Dictionary<string, string> { ["url"] = "https://hooks.example/bim", ["evil"] = "x" }, "s3gredo"), Ops, default);
+        Assert.True(dto.SecretConfigured);
+        Assert.False(dto.Settings.ContainsKey("evil"));
+        Assert.Equal("enc:s3gredo", _alerts.Channels.Single().ProtectedSecret);
+        Assert.DoesNotContain(_audit.Entries, e => e.Details?.Contains("s3gredo") == true);
+
+        await _sut.SaveChannelAsync("webhook", new SaveNotificationChannelRequest(true, new Dictionary<string, string> { ["url"] = "https://hooks.example/v2" }, null), Ops, default);
+        Assert.Equal("enc:s3gredo", _alerts.Channels.Single().ProtectedSecret); // mantido
+
+        _webhook.FailNext = 1;
+        Assert.Contains("503", await _sut.TestChannelAsync("webhook", Ops, default));
+        Assert.Null(await _sut.TestChannelAsync("webhook", Ops, default));
+        await Assert.ThrowsAsync<DomainException>(() => _sut.SaveChannelAsync("webhook",
+            new SaveNotificationChannelRequest(true, new Dictionary<string, string> { ["url"] = "http://hooks.example" }, null), Ops, default));
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.TestChannelAsync("email", Ops, default));
+    }
+
+    [Fact, Trait("Req", "RF139")]
+    public async Task Metrics_cover_the_period()
+    {
+        await ServerAsync();
+        Metrics(cpu: 95);
+        await StepAsync();
+        var id = _alerts.Incidents.Single().Id;
+        _clock.UtcNow = _clock.UtcNow.AddMinutes(2);
+        await _sut.AcknowledgeAsync(id, Ops, default);
+        var m = await _sut.MetricsAsync(7, default);
+        Assert.Equal(1, m.Total);
+        Assert.Equal(1, m.Open);
+        Assert.Equal(120, m.MeanTimeToAcknowledgeSeconds);
+    }
+}

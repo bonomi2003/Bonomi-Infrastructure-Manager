@@ -90,6 +90,22 @@ public class RolePermissionsTests
         Assert.Contains(Permissions.ServersWrite, p);
     }
 
+    [Theory, Trait("Req", "RF126"), Trait("Req", "RF135")]
+    [InlineData("SuperAdmin", true, true, true)]
+    [InlineData("InfrastructureAdmin", true, true, true)]
+    [InlineData("DatabaseAdmin", false, false, true)]
+    [InlineData("DevOps", true, false, true)]
+    [InlineData("Operator", false, false, true)]
+    [InlineData("Viewer", false, false, false)]
+    [InlineData("Auditor", false, false, false)]
+    public void Monitoring_permissions_follow_sdd_17_6(string role, bool apps, bool alerts, bool incidents)
+    {
+        var p = RolePermissions.For([role]);
+        Assert.Equal(apps, p.Contains(Permissions.AppsManage));
+        Assert.Equal(alerts, p.Contains(Permissions.AlertsManage));
+        Assert.Equal(incidents, p.Contains(Permissions.IncidentsManage));
+    }
+
     [Fact]
     public void No_roles_means_no_permissions()
         => Assert.Empty(RolePermissions.For([]));

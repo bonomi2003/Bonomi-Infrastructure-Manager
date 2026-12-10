@@ -920,7 +920,7 @@ Tela com filtros (ator, ação, alvo, período), paginação por sequência, sel
 | POST | `/api/v1/incidents/{id}/acknowledge`, `/assign`, `/notes`, `/resolve` | `incidents.manage` |
 | GET | `/api/v1/audit?actor=&action=&target=&from=&to=&before=&take=`, `/api/v1/audit/export` (CSV) | `audit.read` |
 
-Permissões novas: `apps.manage` (SuperAdmin, InfrastructureAdmin, ApplicationAdmin), `alerts.manage` (SuperAdmin, InfrastructureAdmin), `incidents.manage` (SuperAdmin, InfrastructureAdmin, DatabaseAdmin, ApplicationAdmin, Operator). Eventos novos no hub: `applicationChanged`, `incidentChanged`.
+Permissões novas: `apps.manage` (SuperAdmin, InfrastructureAdmin, DevOps), `alerts.manage` (SuperAdmin, InfrastructureAdmin), `incidents.manage` (SuperAdmin, InfrastructureAdmin, DatabaseAdmin, DevOps, Operator). Eventos novos no hub: `applicationChanged`, `incidentChanged`.
 
 ### 17.7 Estratégia de testes
 

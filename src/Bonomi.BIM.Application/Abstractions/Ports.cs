@@ -49,6 +49,8 @@ public interface IRealtimeNotifier
     Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct);
     Task SyncChangedAsync(Guid groupId, CancellationToken ct);
     Task FailoverChangedAsync(Guid failoverId, CancellationToken ct);
+    Task ApplicationChangedAsync(Guid applicationId, CancellationToken ct);
+    Task IncidentChangedAsync(Guid incidentId, CancellationToken ct);
 }
 
 public sealed class NullRealtimeNotifier : IRealtimeNotifier
@@ -61,4 +63,6 @@ public sealed class NullRealtimeNotifier : IRealtimeNotifier
     public Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct) => Task.CompletedTask;
     public Task SyncChangedAsync(Guid groupId, CancellationToken ct) => Task.CompletedTask;
     public Task FailoverChangedAsync(Guid failoverId, CancellationToken ct) => Task.CompletedTask;
+    public Task ApplicationChangedAsync(Guid applicationId, CancellationToken ct) => Task.CompletedTask;
+    public Task IncidentChangedAsync(Guid incidentId, CancellationToken ct) => Task.CompletedTask;
 }

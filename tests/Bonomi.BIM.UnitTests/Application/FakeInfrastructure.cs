@@ -80,6 +80,8 @@ internal sealed class RecordingNotifier : Bonomi.BIM.Application.Abstractions.IR
     public Task BackupRecordedAsync(Bonomi.BIM.Contracts.Databases.BackupDto backup, CancellationToken ct) { Events.Add($"backup:{backup.Status}"); return Task.CompletedTask; }
     public Task SyncChangedAsync(Guid groupId, CancellationToken ct) { Events.Add($"sync:{groupId}"); return Task.CompletedTask; }
     public Task FailoverChangedAsync(Guid id, CancellationToken ct) { Events.Add($"failover:{id}"); return Task.CompletedTask; }
+    public Task ApplicationChangedAsync(Guid id, CancellationToken ct) { Events.Add($"application:{id}"); return Task.CompletedTask; }
+    public Task IncidentChangedAsync(Guid id, CancellationToken ct) { Events.Add($"incident:{id}"); return Task.CompletedTask; }
     public Task OperationChangedAsync(Bonomi.BIM.Contracts.Docker.OperationDto operation, CancellationToken ct)
     {
         Events.Add($"operation:{operation.Status}");
@@ -140,4 +142,96 @@ internal sealed class InMemoryFailoverRepository : Bonomi.BIM.Application.Failov
     public Task<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverExecution>> ListByStatusAsync(Bonomi.BIM.Domain.Failover.FailoverExecutionStatus status, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Failover.FailoverExecution>>(Operations.Where(o => o.Status == status).ToList());
     public Task<bool> HasActiveAsync(Guid groupId, CancellationToken ct) => Task.FromResult(Operations.Any(o => o.ReplicationGroupId == groupId && o.IsActive));
+}
+
+internal sealed class InMemoryApplicationRepository : Bonomi.BIM.Application.Monitoring.IApplicationRepository
+{
+    public List<Bonomi.BIM.Domain.Applications.MonitoredApplication> Apps { get; } = new();
+    public List<Bonomi.BIM.Application.Monitoring.StoredHealthCheck> Results { get; } = new();
+
+    public Task AddAsync(Bonomi.BIM.Domain.Applications.MonitoredApplication app, CancellationToken ct) { Apps.Add(app); return Task.CompletedTask; }
+    public Task<Bonomi.BIM.Domain.Applications.MonitoredApplication?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult(Apps.FirstOrDefault(a => a.Id == id));
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Applications.MonitoredApplication>> ListAsync(CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Applications.MonitoredApplication>>(Apps.ToList());
+    public void Remove(Bonomi.BIM.Domain.Applications.MonitoredApplication app) => Apps.Remove(app);
+    public Task AddResultAsync(Bonomi.BIM.Application.Monitoring.StoredHealthCheck result, CancellationToken ct) { Results.Add(result); return Task.CompletedTask; }
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Applications.HealthCheckResult>> ListResultsAsync(Guid endpointId, DateTimeOffset since, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Applications.HealthCheckResult>>(Results.Where(r => r.EndpointId == endpointId && r.Result.At >= since)
+            .OrderByDescending(r => r.Result.At).Take(take).OrderBy(r => r.Result.At).Select(r => r.Result).ToList());
+    public Task<int> DeleteResultsBeforeAsync(DateTimeOffset before, CancellationToken ct) => Task.FromResult(Results.RemoveAll(r => r.Result.At < before));
+    public Task SaveChangesAsync(CancellationToken ct) => Task.CompletedTask;
+}
+
+internal sealed class InMemoryAlertRepository : Bonomi.BIM.Application.Monitoring.IAlertRepository
+{
+    public List<Bonomi.BIM.Domain.Alerts.AlertRule> Rules { get; } = new();
+    public List<Bonomi.BIM.Domain.Alerts.AlertState> States { get; } = new();
+    public List<Bonomi.BIM.Domain.Alerts.Incident> Incidents { get; } = new();
+    public List<Bonomi.BIM.Domain.Alerts.NotificationChannel> Channels { get; } = new();
+    public List<Bonomi.BIM.Domain.Alerts.NotificationDelivery> Deliveries { get; } = new();
+
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.AlertRule>> ListRulesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Alerts.AlertRule>>(Rules.ToList());
+    public Task AddRuleAsync(Bonomi.BIM.Domain.Alerts.AlertRule rule, CancellationToken ct) { Rules.Add(rule); return Task.CompletedTask; }
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.AlertState>> ListStatesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Alerts.AlertState>>(States.ToList());
+    public Task AddStateAsync(Bonomi.BIM.Domain.Alerts.AlertState state, CancellationToken ct) { States.Add(state); return Task.CompletedTask; }
+    public Task<Bonomi.BIM.Domain.Alerts.Incident?> GetOpenIncidentAsync(string rootResource, CancellationToken ct)
+        => Task.FromResult(Incidents.FirstOrDefault(i => i.IsOpen && i.RootResource == rootResource));
+    public Task<Bonomi.BIM.Domain.Alerts.Incident?> GetIncidentAsync(Guid id, CancellationToken ct) => Task.FromResult(Incidents.FirstOrDefault(i => i.Id == id));
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.Incident>> ListIncidentsAsync(bool? open, DateTimeOffset? since, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Alerts.Incident>>(Incidents.Where(i => (open is null || i.IsOpen == open) && (since is null || i.OpenedAt >= since))
+            .OrderByDescending(i => i.OpenedAt).Take(take).ToList());
+    public Task AddIncidentAsync(Bonomi.BIM.Domain.Alerts.Incident incident, CancellationToken ct)
+    {
+        incident.AssignNumber(Incidents.Count + 1);
+        Incidents.Add(incident);
+        return Task.CompletedTask;
+    }
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.NotificationChannel>> ListChannelsAsync(CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Alerts.NotificationChannel>>(Channels.ToList());
+    public Task AddChannelAsync(Bonomi.BIM.Domain.Alerts.NotificationChannel channel, CancellationToken ct) { Channels.Add(channel); return Task.CompletedTask; }
+    public Task AddDeliveryAsync(Bonomi.BIM.Domain.Alerts.NotificationDelivery delivery, CancellationToken ct) { Deliveries.Add(delivery); return Task.CompletedTask; }
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.NotificationDelivery>> ListDueDeliveriesAsync(DateTimeOffset now, int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Alerts.NotificationDelivery>>(Deliveries
+            .Where(d => d.Status == Bonomi.BIM.Domain.Alerts.DeliveryStatus.Pending && d.NextAttemptAt <= now).OrderBy(d => d.CreatedAt).Take(take).ToList());
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Alerts.NotificationDelivery>> ListDeliveriesAsync(int take, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Alerts.NotificationDelivery>>(Deliveries.OrderByDescending(d => d.CreatedAt).Take(take).ToList());
+    public Task SaveChangesAsync(CancellationToken ct) => Task.CompletedTask;
+}
+
+internal sealed class FakeSecretProtector : Bonomi.BIM.Application.Monitoring.ISecretProtector
+{
+    public string Protect(string plain) => "enc:" + plain;
+    public string Unprotect(string protectedValue) => protectedValue["enc:".Length..];
+}
+
+internal sealed class RecordingSender(Bonomi.BIM.Domain.Alerts.NotificationChannelKind kind) : Bonomi.BIM.Application.Monitoring.INotificationSender
+{
+    public Bonomi.BIM.Domain.Alerts.NotificationChannelKind Kind { get; } = kind;
+    public List<(IReadOnlyDictionary<string, string> Settings, string? Secret, Bonomi.BIM.Application.Monitoring.OutgoingNotification Message)> Sent { get; } = new();
+    public int FailNext { get; set; }
+
+    public Task SendAsync(IReadOnlyDictionary<string, string> settings, string? secret, Bonomi.BIM.Application.Monitoring.OutgoingNotification message, CancellationToken ct)
+    {
+        if (FailNext > 0) { FailNext--; throw new HttpRequestException("503 Service Unavailable"); }
+        Sent.Add((settings, secret, message));
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class FakeHealthProbe : Bonomi.BIM.Application.Monitoring.IHealthProbe
+{
+    private readonly IClock _clock;
+    public FakeHealthProbe(IClock clock) => _clock = clock;
+    public Func<Bonomi.BIM.Domain.Applications.HealthEndpoint, Bonomi.BIM.Domain.Applications.HealthCheckResult?>? Next { get; set; }
+    public bool Up { get; set; } = true;
+    public int DurationMs { get; set; } = 40;
+    public DateTimeOffset? CertificateExpiresAt { get; set; }
+    public int Calls { get; private set; }
+
+    public Task<Bonomi.BIM.Domain.Applications.HealthCheckResult> CheckAsync(Bonomi.BIM.Domain.Applications.HealthEndpoint endpoint, CancellationToken ct)
+    {
+        Calls++;
+        return Task.FromResult(Next?.Invoke(endpoint) ?? new Bonomi.BIM.Domain.Applications.HealthCheckResult(_clock.UtcNow, Up, Up ? 200 : 503, DurationMs,
+            Up ? null : "HTTP 503", CertificateExpiresAt));
+    }
 }
