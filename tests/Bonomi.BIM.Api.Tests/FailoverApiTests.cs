@@ -85,6 +85,39 @@ public sealed class FailoverApiTests : IClassFixture<KestrelBimFactory>, IDispos
             new CreateFailoverRequest(Guid.NewGuid(), Guid.NewGuid(), false, "ProviderPowerOff", "VPS desligada no painel", null))).StatusCode);
     }
 
+    [Fact, Trait("Req", "RF102")]
+    public async Task Automatic_failover_needs_approver_rights_and_reaches_the_primary_agent()
+    {
+        using var lab = await LabAsync("A");
+        var url = $"api/v1/sync-groups/{lab.Group.Id}/automatic-failover";
+        var dba = await UserAsync($"dba-auto-{Guid.NewGuid():N}@bim.test", "DatabaseAdmin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await dba.PutAsJsonAsync(url, new AutomaticFailoverRequest(true))).StatusCode);
+
+        var admin = await _f.RestClientAsync();
+        var off = (await admin.GetFromJsonAsync<AutomaticFailoverDto>(url))!;
+        Assert.False(off.Enabled);
+        Assert.Equal("Disabled", off.State);
+
+        var on = await admin.PutAsJsonAsync(url, new AutomaticFailoverRequest(true, 120, 600, 30, lab.Secondary));
+        Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+        var dto = (await on.Content.ReadFromJsonAsync<AutomaticFailoverDto>())!;
+        Assert.True(dto.Enabled);
+        Assert.Equal(120, dto.DetectionSeconds);
+        Assert.Equal(lab.Secondary, dto.PreferredTargetServerId);
+
+        var assignment = Assert.Single(await lab.P.GetSyncAssignmentsAsync(default));
+        Assert.True(assignment.Automatic);
+        Assert.False(assignment.FenceRequested);
+        Assert.Equal(["sql-s:1433"], assignment.PeerEndpoints);
+
+        var invalid = await admin.PutAsJsonAsync(url, new AutomaticFailoverRequest(true, 5));
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+        var disabled = (await (await admin.PutAsJsonAsync(url, new AutomaticFailoverRequest(false))).Content.ReadFromJsonAsync<AutomaticFailoverDto>())!;
+        Assert.False(disabled.Enabled);
+        Assert.False(Assert.Single(await lab.P.GetSyncAssignmentsAsync(default)).Automatic);
+    }
+
     [Fact, Trait("Req", "CT014")]
     public async Task Request_without_quorum_returns_409_with_the_reasons()
     {

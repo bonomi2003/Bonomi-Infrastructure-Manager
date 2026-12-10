@@ -176,4 +176,30 @@ public class AutomaticFailoverTests
         _g.ClearSuspect();
         Assert.Null(_g.SuspectedSince);
     }
+
+    [Fact]
+    public void Automatic_operation_starts_running_without_approval()
+    {
+        var op = FailoverExecution.StartAutomatic(_g.Id, Member(_sql02), _g.Generation, "votos 4/4; primário calado há 95 s", Now);
+        Assert.Equal(FailoverExecutionStatus.Running, op.Status);
+        Assert.True(op.IsAutomatic);
+        Assert.Equal(FencingMethod.LeaseSelfFence, op.FencingMethod);
+        Assert.Equal(Now, op.StartedAt);
+        Assert.Equal(FailoverStepType.ValidateConditions, op.NextStep);
+        Assert.Throws<DomainException>(() => op.Approve(Guid.NewGuid(), "x", AccessRole.Approver, Now));
+    }
+
+    [Fact]
+    public void Primary_self_fence_is_recorded_and_cleared_with_the_suspicion()
+    {
+        _g.MarkSuspect(Now);
+        _g.RecordPrimarySelfFence(true, Now.AddSeconds(5));
+        Assert.Equal(Now.AddSeconds(5), _g.PrimarySelfFencedAt);
+        _g.RecordPrimarySelfFence(false, Now.AddSeconds(6));
+        Assert.Null(_g.PrimarySelfFencedAt);
+        _g.RecordPrimarySelfFence(true, Now.AddSeconds(7));
+        _g.ClearSuspect();
+        Assert.Null(_g.PrimarySelfFencedAt);
+    }
 }
+

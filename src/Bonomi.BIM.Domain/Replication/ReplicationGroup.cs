@@ -112,8 +112,19 @@ public sealed class ReplicationGroup
     public void DisableAutomaticFailover(DateTimeOffset now)
     {
         FailoverMode = FailoverMode.Manual;
-        SuspectedSince = null;
+        ClearSuspect();
+        AutomaticLastState = null;
         UpdatedAt = now;
+    }
+
+    /// <summary>Último estado do decisor, para auditar só as mudanças (SDD §22.3).</summary>
+    public string? AutomaticLastState { get; private set; }
+
+    public bool SetAutomaticState(string state)
+    {
+        if (AutomaticLastState == state) return false;
+        AutomaticLastState = state;
+        return true;
     }
 
     /// <summary>Marca o início da suspeita (mantém o primeiro instante). Devolve true se começou agora.</summary>
@@ -126,9 +137,19 @@ public sealed class ReplicationGroup
 
     public bool ClearSuspect()
     {
+        PrimarySelfFencedAt = null;
         if (SuspectedSince is null) return false;
         SuspectedSince = null;
         return true;
+    }
+
+    /// <summary>Quando o agente do primário confirmou o auto-isolamento (SDD §22.1, barreira 3).</summary>
+    public DateTimeOffset? PrimarySelfFencedAt { get; private set; }
+
+    public void RecordPrimarySelfFence(bool fenced, DateTimeOffset now)
+    {
+        if (!fenced) PrimarySelfFencedAt = null;
+        else PrimarySelfFencedAt ??= now;
     }
 
     public static ReplicationGroup Create(ReplicationGroupDefinition d, DateTimeOffset now)

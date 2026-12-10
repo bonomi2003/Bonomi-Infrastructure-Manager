@@ -16,6 +16,12 @@ internal static class FailoverEndpoints
             await svc.ConfigureAsync(id, req, http.ToActor(), ct);
             return Results.NoContent();
         }).RequireAuthorization(Permissions.SyncManage);
+        // Failover automático (SDD §22.2): ligar é pré-aprovar, por isso exige também failover.approve.
+        groups.MapGet("/{id:guid}/automatic-failover", async (Guid id, FailoverService svc, CancellationToken ct) => Results.Ok(await svc.GetAutomaticAsync(id, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        groups.MapPut("/{id:guid}/automatic-failover", async (Guid id, AutomaticFailoverRequest req, FailoverService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.ConfigureAutomaticAsync(id, req, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.SyncManage, Permissions.FailoverApprove);
         groups.MapGet("/{id:guid}/quorum", async (Guid id, FailoverService svc, CancellationToken ct) => Results.Ok(await svc.GetQuorumAsync(id, ct)))
             .RequireAuthorization(Permissions.ServersRead);
 
@@ -80,6 +86,37 @@ internal sealed class FailoverOrchestrator(IServiceScopeFactory scopes, ILogger<
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { logger.LogError(ex, "Falha ao avançar operações de failover."); }
+        }
+    }
+}
+
+/// <summary>
+/// Monitor do failover automático (SDD §22.3): a cada 5 s reavalia os grupos em modo automático.
+/// Quem executa a operação disparada continua sendo o <see cref="FailoverOrchestrator"/>.
+/// </summary>
+internal sealed class AutomaticFailoverMonitor(IServiceScopeFactory scopes, ILogger<AutomaticFailoverMonitor> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(FailoverService.AutomaticInterval);
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                var ids = await scope.ServiceProvider.GetRequiredService<FailoverService>().ListAutomaticGroupsAsync(stoppingToken);
+                foreach (var id in ids)
+                {
+                    try
+                    {
+                        using var groupScope = scopes.CreateScope();
+                        await groupScope.ServiceProvider.GetRequiredService<FailoverService>().EvaluateAutomaticAsync(id, stoppingToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogError(ex, "Falha ao avaliar o failover automático do grupo {Group}.", id); }
+                }
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (Exception ex) { logger.LogError(ex, "Falha no monitor de failover automático."); }
         }
     }
 }

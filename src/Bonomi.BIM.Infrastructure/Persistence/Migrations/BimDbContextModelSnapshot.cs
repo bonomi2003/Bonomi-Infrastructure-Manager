@@ -757,6 +757,9 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("FinishedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("IsAutomatic")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -990,6 +993,29 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("AutoCooldownMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AutoDetectionSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AutoMaxDataLossSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("AutoPreferredTargetMemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("AutomaticEnabledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AutomaticEnabledBy")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("AutomaticLastState")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1028,6 +1054,9 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("PrimaryMemberId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("PrimarySelfFencedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("RemovalReason")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
@@ -1039,6 +1068,9 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
+
+                    b.Property<DateTimeOffset?>("SuspectedSince")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("SynchronizationIntervalSeconds")
                         .HasColumnType("integer");

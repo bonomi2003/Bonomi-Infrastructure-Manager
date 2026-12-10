@@ -16,7 +16,7 @@ using Bonomi.BIM.Domain.Servers;
 namespace Bonomi.BIM.UnitTests.Application;
 
 [Trait("Module", "MOD-08")]
-public class FailoverServiceTests
+public partial class FailoverServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
     private static readonly Actor Dba = new("dba@bonomi", "10.0.0.7", Guid.NewGuid(), ["DatabaseAdmin"]);
