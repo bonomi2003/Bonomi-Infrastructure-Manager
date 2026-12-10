@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <Protobuf Include="Protos\agent_gateway.proto" GrpcServices="Both" />
+    <Protobuf Include="Protos\peer_shipping.proto" GrpcServices="Both" />
   </ItemGroup>
 
 </Project>

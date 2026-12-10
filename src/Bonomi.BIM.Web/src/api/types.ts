@@ -171,6 +171,8 @@ export interface SyncMember {
   role: 'Primary' | 'Secondary' | 'Fenced' | 'Rebuilding' | string;
   sqlEndpoint: string | null;
   shippingPath: string | null;
+  /** Envio direto entre agentes (SDD §23): host:porta do recebedor mTLS do agente deste membro. */
+  agentEndpoint?: string | null;
 }
 
 export interface QuorumVoter {
@@ -274,7 +276,7 @@ export interface CreateFailover {
 }
 
 export interface FailoverSettings {
-  endpoints: { serverId: string; sqlEndpoint: string }[];
+  endpoints: { serverId: string; sqlEndpoint: string; agentEndpoint?: string | null }[];
   witnessServerIds: string[];
 }
 
@@ -296,7 +298,7 @@ export interface CreateSyncGroup {
   name: string;
   primaryServerId: string;
   databases: string[];
-  secondaries: { serverId: string; shippingPath: string }[];
+  secondaries: { serverId: string; shippingPath: string; agentEndpoint?: string | null }[];
   synchronizationIntervalSeconds?: number;
   warningLagSeconds?: number;
   criticalLagSeconds?: number;

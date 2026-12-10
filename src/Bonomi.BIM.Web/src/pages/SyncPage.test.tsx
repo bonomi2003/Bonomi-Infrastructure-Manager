@@ -49,7 +49,7 @@ function renderPage({ groups = [group()], canManage = true }: { groups?: SyncGro
   const loadServers = vi.fn(() => Promise.resolve(servers));
   const loadDatabases = vi.fn((_: string) => Promise.resolve([db('FiadoDigital'), db('Relatorios'), db('Simples', 'Simple')]));
   const createGroup = vi.fn((_: CreateSyncGroup) => Promise.resolve(group()));
-  const changeShippingPath = vi.fn((_g: string, _m: string, _p: string) => Promise.resolve(group()));
+  const changeShippingPath = vi.fn((_g: string, _m: string, _p: string, _a: string | null) => Promise.resolve(group()));
   const removeGroup = vi.fn((_g: string, _r: string) => Promise.resolve());
   const folders = {
     browseFolders: vi.fn((_: string) => Promise.resolve({ operationId: 'op1', status: 'Pending', operationType: 'BrowseFolders', message: '' })),
@@ -154,7 +154,45 @@ describe('SyncPage', () => {
     await userEvent.clear(field);
     await userEvent.type(field, '/ship/sql02');
     await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
-    expect(changeShippingPath).toHaveBeenCalledWith('g1', 'm2', '/ship/sql02');
+    expect(changeShippingPath).toHaveBeenCalledWith('g1', 'm2', '/ship/sql02', null);
+  });
+
+  it('cadastra um grupo com envio direto entre agentes, sem pasta (SDD §23)', async () => {
+    const { createGroup } = renderPage({ groups: [] });
+    await userEvent.click(await screen.findByRole('button', { name: /novo grupo/i }));
+    await userEvent.type(screen.getByLabelText(/nome do grupo/i), 'LAB');
+    await userEvent.selectOptions(screen.getByLabelText(/servidor primário/i), 's1');
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'FiadoDigital' }));
+    await userEvent.selectOptions(screen.getByLabelText(/servidor secundário/i), 's2');
+    await userEvent.selectOptions(screen.getByLabelText(/forma de envio/i), 'direct');
+    expect(screen.queryByLabelText(/pasta de entrega/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^criar$/i })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/endereço do agente/i), 'agent02:8444');
+    await userEvent.click(screen.getByRole('button', { name: /^criar$/i }));
+
+    expect(createGroup).toHaveBeenCalledWith(expect.objectContaining({
+      secondaries: [{ serverId: 's2', shippingPath: '', agentEndpoint: 'agent02:8444' }],
+    }));
+  });
+
+  it('troca um secundário para envio direto e mostra o modo na lista (SDD §23)', async () => {
+    const members = [
+      { memberId: 'm1', serverId: 's1', serverName: 'SQL-01', role: 'Primary', sqlEndpoint: null, shippingPath: null },
+      { memberId: 'm2', serverId: 's2', serverName: 'SQL-02', role: 'Secondary', sqlEndpoint: null, shippingPath: '/ship/sql02' },
+    ];
+    const { changeShippingPath } = renderPage({ groups: [group({ members })] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar SQL-FIADO-01' }));
+    await userEvent.selectOptions(screen.getByLabelText(/forma de envio para SQL-02/i), 'direct');
+    await userEvent.type(screen.getByLabelText(/endereço do agente de SQL-02/i), 'agent02:8444');
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    expect(changeShippingPath).toHaveBeenCalledWith('g1', 'm2', '', 'agent02:8444');
+  });
+
+  it('mostra que a réplica recebe direto do agente', async () => {
+    renderPage({ groups: [group({ replicas: [replica({ shippingPath: '' })], members: [
+      { memberId: 'm2', serverId: 's2', serverName: 'SQL-02', role: 'Secondary', sqlEndpoint: null, shippingPath: null, agentEndpoint: 'agent02:8444' },
+    ] })] });
+    expect(await screen.findByText(/direto: agent02:8444/i)).toBeInTheDocument();
   });
 
   it('exclui o grupo com motivo (SDD §21.4)', async () => {

@@ -65,4 +65,55 @@ public class FailoverTopologyTests
         Assert.Equal("/ship/sql01", _d.Group.Members.Single(m => m.Id == oldPrimary).ShippingPath);
         _d.Group.Rebuild(oldPrimary, "/ship/sql01", Now); // idempotente
     }
+
+    private void ConfigureDirect() => _d.Group.ConfigureFailover(
+        new Dictionary<Guid, string> { [_d.Sql01] = "sql01:1433", [_d.Sql02] = "sql02:1433" }, [], Now,
+        new Dictionary<Guid, string?> { [_d.Sql01] = "agent01:8444", [_d.Sql02] = "agent02:8444" });
+
+    [Fact, Trait("Req", "RF085")]
+    public void Planned_switchover_in_direct_mode_keeps_the_former_primary_as_secondary_without_folder()
+    {
+        ConfigureDirect();
+        var oldPrimary = _d.PrimaryMemberId;
+        var validation = FailoverValidator.Validate(_d.ValidRequest() with { Quorum = _d.Quorum(), Fencing = null, Planned = true });
+
+        _d.Group.Promote(_d.SecondaryMemberId, validation, 1, Now, formerPrimaryShippingPath: null, planned: true);
+
+        var former = _d.Group.Members.Single(m => m.Id == oldPrimary);
+        Assert.Equal(MemberRole.Secondary, former.Role);
+        Assert.Null(former.ShippingPath);
+        Assert.Equal("agent01:8444", former.AgentEndpoint);
+    }
+
+    [Fact, Trait("Req", "RF085")]
+    public void Unplanned_failover_fences_the_former_primary_even_with_agent_endpoint()
+    {
+        ConfigureDirect();
+        var oldPrimary = _d.PrimaryMemberId;
+
+        _d.Group.Promote(_d.SecondaryMemberId, FailoverValidator.Validate(_d.ValidRequest()), 1, Now);
+
+        Assert.Equal(MemberRole.Fenced, _d.Group.Members.Single(m => m.Id == oldPrimary).Role);
+    }
+
+    [Fact, Trait("Req", "RF085")]
+    public void Planned_switchover_without_folder_or_agent_endpoint_fences_nothing_silently()
+    {
+        var validation = FailoverValidator.Validate(_d.ValidRequest() with { Quorum = _d.Quorum(), Fencing = null, Planned = true });
+
+        Assert.Throws<DomainException>(() => _d.Group.Promote(_d.SecondaryMemberId, validation, 1, Now, formerPrimaryShippingPath: null, planned: true));
+    }
+
+    [Fact, Trait("Req", "RF085")]
+    public void Rebuild_in_direct_mode_needs_no_folder()
+    {
+        ConfigureDirect();
+        var oldPrimary = _d.PrimaryMemberId;
+        _d.Group.Promote(_d.SecondaryMemberId, FailoverValidator.Validate(_d.ValidRequest()), 1, Now);
+
+        _d.Group.Rebuild(oldPrimary, "", Now);
+
+        Assert.True(_d.Group.IsSecondary(oldPrimary));
+        _d.Group.Rebuild(oldPrimary, "", Now); // idempotente
+    }
 }

@@ -1456,7 +1456,7 @@ secundário, pelo mesmo tipo de canal mTLS que os agentes já usam com o BIM.
 | D14 | O agente pode abrir um **receptor** gRPC (HTTP/2 + TLS) na porta `Agent:Peer:Port` (padrão 8444, 0 = desligado), em `Agent:Peer:Bind`. Certificado de cliente obrigatório nos dois sentidos. |
 | D15 | Confiança entre agentes = cadeia até a CA do BIM **e** thumbprint vigente fixado pelo BIM. O BIM manda, na atribuição, o thumbprint de quem pode enviar (para o secundário) e de quem recebe (para o primário). Agente revogado ou com certificado trocado perde o acesso no próximo ciclo. |
 | D16 | O receptor só aceita do primário da **geração atual** do grupo. Um antigo primário isolado (geração menor) não consegue entregar nada: barreira extra contra split-brain. |
-| D17 | O formato no destino é o mesmo da pasta de entrega: `{pasta}/{banco}/{arquivo}` + manifesto, `.partial`, SHA-256 conferido, rename e manifesto por último. O `RestoreWorker` não muda. A pasta passa a ser **local** do secundário. |
+| D17 | O formato no destino é o mesmo da pasta de entrega: `{pasta}/{banco}/{arquivo}` + manifesto, `.partial`, SHA-256 conferido, rename e manifesto por último. O `RestoreWorker` não muda. O receptor grava na pasta de entrada **local** do próprio secundário (`Agent:SqlServer:InboxDirectory`, ou `LocalInboxDirectory` quando o agente a vê em outro caminho). |
 | D18 | Certificados de agente passam a ter EKU `clientAuth` + `serverAuth`. Agente com certificado antigo (só `clientAuth`) renova sozinho no próximo ciclo e só então liga o receptor. |
 | D19 | O modo é por membro: com `AgentEndpoint` preenchido, o envio para aquele membro é direto; sem, continua pela pasta (compatível com os grupos existentes). |
 
@@ -1478,7 +1478,14 @@ secundário, pelo mesmo tipo de canal mTLS que os agentes já usam com o BIM.
 - Atribuição do primário: `Targets` = [{membro, pasta, `agentEndpoint`, servidor, thumbprint}].
   Atribuição do secundário: `AllowedSenders` = [{servidor, thumbprint}] (o primário atual).
 - Tela Sincronização: no cadastro/edição da réplica, "Envio: pasta compartilhada | direto entre agentes" com o
-  endpoint do agente. A pasta, no modo direto, é escolhida no próprio servidor do secundário.
+  endpoint do agente. No modo direto não há pasta: o secundário recebe na sua pasta de entrada local.
+- Troca planejada no modo direto: o passo `FencePrimary` manda ao antigo primário o alvo (`ShippingTarget` com
+  thumbprint e geração base) e o tail-log vai pelo receptor do alvo. Sem pasta informada, o antigo primário vira
+  secundário se tiver `AgentEndpoint`; sem pasta e sem endpoint a promoção planejada é recusada.
+- Reconstrução (failback) no modo direto não pede pasta. Failover não planejado continua isolando o antigo primário
+  (Fenced), com ou sem endpoint.
+- Tela Failover: endereço do agente de cada membro nas configurações; reconstrução sem pasta quando o membro tem
+  envio direto.
 
 ### 23.5 Testes
 

@@ -267,6 +267,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
                 m.Property(x => x.Role).HasConversion<string>().HasMaxLength(20);
                 m.Property(x => x.ShippingPath).HasMaxLength(ReplicationGroup.MaxPathLength);
                 m.Property(x => x.SqlEndpoint).HasMaxLength(255);
+                m.Property(x => x.AgentEndpoint).HasMaxLength(255);
                 m.HasIndex(x => x.ServerId);
             });
             e.Navigation(x => x.Members).HasField("_members").UsePropertyAccessMode(PropertyAccessMode.Field);

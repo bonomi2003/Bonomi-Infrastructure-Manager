@@ -16,6 +16,16 @@ public sealed class AgentOptions
 
     public DockerAgentOptions Docker { get; set; } = new();
     public SqlServerAgentOptions SqlServer { get; set; } = new();
+    public PeerAgentOptions Peer { get; set; } = new();
+}
+
+/// <summary>Agent:Peer (SDD §23): recebedor mTLS de backups enviados direto pelo agente do primário.</summary>
+public sealed class PeerAgentOptions
+{
+    /// <summary>Porta do recebedor; 0 = desligado.</summary>
+    public int Port { get; set; }
+    /// <summary>Endereço de escuta (padrão: todas as interfaces).</summary>
+    public string? Bind { get; set; }
 }
 
 /// <summary>Agent:SqlServer (SDD §14). Sem ConnectionString o módulo fica desligado.</summary>

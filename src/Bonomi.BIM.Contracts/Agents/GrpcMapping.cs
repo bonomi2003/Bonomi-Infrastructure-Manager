@@ -109,12 +109,21 @@ public static class GrpcMapping
         m.PeerEndpoints.AddRange(a.PeerEndpoints ?? []);
         m.Databases.AddRange(a.Databases);
         m.Destinations.AddRange(a.Destinations);
+        m.Targets.AddRange((a.Targets ?? []).Select(t => new ShippingTargetMessage
+        {
+            ServerId = t.ServerId.ToString(), ShippingPath = t.ShippingPath ?? "", AgentEndpoint = t.AgentEndpoint ?? "",
+            PeerAgentId = t.PeerAgentId?.ToString() ?? "", PeerThumbprint = t.PeerThumbprint ?? ""
+        }));
+        m.AllowedSenders.AddRange((a.AllowedSenders ?? []).Select(p => new PeerSenderMessage { AgentId = p.AgentId.ToString(), Thumbprint = p.Thumbprint }));
         return m;
     }
 
     public static Sync.SyncAssignment ToAssignment(this SyncAssignmentMessage m) => new(
         ParseGuid(m.GroupId) ?? Guid.Empty, m.GroupName, m.Role, m.Databases.ToList(), m.Destinations.ToList(), m.IsPaused, m.SynchronizationIntervalSeconds,
-        m.Generation, Empty(m.PrimaryEndpoint), m.Automatic, m.FenceRequested, m.PeerEndpoints.ToList());
+        m.Generation, Empty(m.PrimaryEndpoint), m.Automatic, m.FenceRequested, m.PeerEndpoints.ToList(),
+        m.Targets.Select(t => new Sync.ShippingTarget(ParseGuid(t.ServerId) ?? Guid.Empty, Empty(t.ShippingPath), Empty(t.AgentEndpoint),
+            ParseGuid(t.PeerAgentId), Empty(t.PeerThumbprint))).ToList(),
+        m.AllowedSenders.Where(p => ParseGuid(p.AgentId) is not null).Select(p => new Sync.PeerSender(ParseGuid(p.AgentId)!.Value, p.Thumbprint)).ToList());
 
     public static BackupPolicyMessage ToMessage(this Databases.AgentBackupPolicy p) => new()
     {

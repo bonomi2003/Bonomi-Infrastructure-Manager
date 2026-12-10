@@ -184,6 +184,29 @@ describe('FailoverPage', () => {
     expect(api.requestRebuild).toHaveBeenCalledWith('g1', 's1', '/ship/sql01');
   });
 
+  it('reconstrói sem pasta quando o envio é direto (SDD §23)', async () => {
+    const fenced = group({ members: [
+      { memberId: 'm1', serverId: 's1', serverName: 'SQL-01', role: 'Fenced', sqlEndpoint: 'sql01:1433', shippingPath: null, agentEndpoint: 'agent01:8444' },
+      { memberId: 'm2', serverId: 's2', serverName: 'SQL-02', role: 'Primary', sqlEndpoint: 'sql02:1433', shippingPath: null, agentEndpoint: 'agent02:8444' },
+    ], primaryServerId: 's2', primaryServerName: 'SQL-02' });
+    const { api } = renderPage({ groups: [fenced] });
+    await userEvent.click(await screen.findByRole('button', { name: /reconstruir sql-01/i }));
+    expect(screen.getByText(/direto para agent01:8444/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^reconstruir$/i }));
+    expect(api.requestRebuild).toHaveBeenCalledWith('g1', 's1', '');
+  });
+
+  it('configura o endereço do agente para o envio direto (SDD §23)', async () => {
+    const { api } = renderPage({ groups: [group({ witnesses: [] })] });
+    await userEvent.click(await screen.findByRole('button', { name: /configurar/i }));
+    await userEvent.type(screen.getByLabelText(/endereço do agente de SQL-01/i), 'agent01:8444');
+    await userEvent.click(screen.getByRole('button', { name: /^salvar$/i }));
+    expect(api.saveFailoverSettings).toHaveBeenCalledWith('g1', {
+      endpoints: [{ serverId: 's1', sqlEndpoint: 'sql01:1433', agentEndpoint: 'agent01:8444' }, { serverId: 's2', sqlEndpoint: 'sql02:1433' }],
+      witnessServerIds: [],
+    });
+  });
+
   it('configura testemunha e endpoints (sync.manage)', async () => {
     const { api } = renderPage({ groups: [group({ witnesses: [] })] });
     await userEvent.click(await screen.findByRole('button', { name: /configurar/i }));
