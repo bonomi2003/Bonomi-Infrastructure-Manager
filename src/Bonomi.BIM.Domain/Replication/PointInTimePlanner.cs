@@ -38,8 +38,9 @@ public static class PointInTimePlanner
         var current = (diff ?? baseFull).LastLsn;
         var fork = (diff ?? baseFull).RecoveryForkId;
         var pointReached = (diff ?? baseFull).FinishedAt;
-        var logs = verified.Where(b => b.BackupType == BackupType.TransactionLog && b.LastLsn > current)
-            .DistinctBy(b => (b.FirstLsn, b.LastLsn)).OrderBy(b => b.FirstLsn).ThenBy(b => b.LastLsn).ToList();
+        // Logs anteriores à base são de outra encarnação do banco (recriado) e não entram, mesmo com LSN maior.
+        var logs = verified.Where(b => b.BackupType == BackupType.TransactionLog && b.LastLsn > current && b.FinishedAt >= pointReached)
+            .DistinctBy(b => (b.FirstLsn, b.LastLsn, b.RecoveryForkId)).OrderBy(b => b.FirstLsn).ThenBy(b => b.LastLsn).ToList();
         foreach (var log in logs)
         {
             if (log.LastLsn <= current) continue;

@@ -97,6 +97,17 @@ public class PointInTimePlannerTests
     }
 
     [Fact]
+    public void Logs_of_a_recreated_database_are_ignored()
+    {
+        // Banco recriado (laboratório): logs da encarnação antiga, de outro fork e anteriores ao completo, com LSNs altos.
+        var old = Guid.NewGuid();
+        var plan = PointInTimePlanner.Plan([Log(25, 35, 10, old), Log(35, 45, 20, old), Full(10, 20, 60), Log(15, 30, 61), Log(30, 40, 62)],
+            T0.AddMinutes(62));
+        Assert.Equal(3, plan.Files.Count);
+        Assert.All(plan.Files.Skip(1), f => Assert.Equal(Fork, f.RecoveryForkId));
+    }
+
+    [Fact]
     public void Log_from_another_fork_is_refused()
     {
         var ex = Assert.Throws<DomainException>(() => PointInTimePlanner.Plan([Full(10, 20, 0), Log(15, 30, 1, Guid.NewGuid())], T0.AddMinutes(0.5)));
