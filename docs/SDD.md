@@ -1496,3 +1496,13 @@ O ensaio fica `Pronto` quando nenhuma etapa bloqueia.
 | API | permissões; ensaio de grupo inexistente; verificação ok e depois de adulterar um registro direto no banco |
 | Web | tela de ensaio (etapas e estimativas); verificação da auditoria; retenção na tela Aplicações |
 | Laboratório | `deploy/lab/rehearsal_e2e.py`: ensaio pronto com a réplica saudável; com o agent02 parado, o ensaio bloqueia e nada muda no grupo; checkpoint criado e verificação ok |
+
+### 26.6 Resultados (2026-12-10)
+
+- Testes: Unit 496, Agent 60, Api 119 e web 181, todos verdes.
+- Laboratório (`deploy/lab/rehearsal_e2e.py`, nuvem): todos os cenários passaram.
+  - Com a réplica saudável, o ensaio de troca planejada ficou pronto, com as 7 etapas. Geração, primário e operações não mudaram.
+  - Com o agent02 parado, o ensaio passou a bloquear em 30 s ("o agente do alvo está fora do ar"). Ficou pronto de novo 10 s depois de o agente voltar.
+  - O ensaio de failover com o primário no ar ficou pronto, com "Atenção" no isolamento (D33).
+  - O checkpoint foi assinado e a verificação conferiu 40 registros e 2 checkpoints (um do trabalho de fundo ao subir, outro pedido). O arquivo `checkpoints.jsonl` está no volume de chaves e a chave tem permissão 600.
+- Achado no laboratório: o grupo continua "saudável" por alguns segundos depois de o agente da réplica parar, porque vale o último relatório. O ensaio usa o heartbeat do agente, então bloqueia antes da tela de Sincronização mudar.
