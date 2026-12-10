@@ -1030,6 +1030,42 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.ToTable("servers", (string)null);
                 });
 
+            modelBuilder.Entity("Bonomi.BIM.Domain.Servers.ServerMetricHourly", b =>
+                {
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("Hour")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double>("CpuAvg")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("CpuMax")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("DiskAvg")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("DiskMax")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("MemoryAvg")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("MemoryMax")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("Samples")
+                        .HasColumnType("integer");
+
+                    b.HasKey("ServerId", "Hour");
+
+                    b.HasIndex("Hour");
+
+                    b.ToTable("server_metrics_hourly", (string)null);
+                });
+
             modelBuilder.Entity("Bonomi.BIM.Domain.Servers.ServerMetricSample", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1058,6 +1094,8 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CollectedAt");
 
                     b.HasIndex("ServerId", "CollectedAt");
 

@@ -62,6 +62,22 @@ public class ApplicationServiceTests
         Assert.All(dto.Endpoints, e => Assert.Equal(40, e.LastDurationMs));
     }
 
+    [Fact, Trait("Req", "Sec23")]
+    public async Task Round_reports_failures_and_state_changes_so_alerts_can_be_evaluated_at_once()
+    {
+        await _sut.CreateAsync(Fiado(), Ops, default);
+        var first = await _sut.RunDueChecksAsync(_probe, _lastRun, default);
+        Assert.Equal(new HealthCheckRound(2, 0, 1), first); // Unknown -> Healthy
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(15);
+        Assert.Equal(new HealthCheckRound(2, 0, 0), await _sut.RunDueChecksAsync(_probe, _lastRun, default));
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(15);
+        _probe.Up = false;
+        var failing = await _sut.RunDueChecksAsync(_probe, _lastRun, default);
+        Assert.Equal(2, failing.Failed);
+        Assert.True(failing.NeedsEvaluation);
+        Assert.False(new HealthCheckRound(2, 0, 0).NeedsEvaluation);
+    }
+
     [Fact, Trait("Req", "RF121"), Trait("Req", "RF124")]
     public async Task Failures_turn_into_down_outage_and_lower_availability()
     {

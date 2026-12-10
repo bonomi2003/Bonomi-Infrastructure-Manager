@@ -245,3 +245,48 @@ internal sealed class AlertRepository(BimDbContext db) : Bonomi.BIM.Application.
     public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
 }
 
+
+/// <summary>Retenção (SDD §18.2). ExecuteDelete no PostgreSQL; RemoveRange no provedor em memória dos testes.</summary>
+internal sealed class RetentionRepository(BimDbContext db) : Bonomi.BIM.Application.Retention.IRetentionRepository
+{
+    public async Task<DateTimeOffset?> GetLatestRollupHourAsync(CancellationToken ct)
+        => await db.ServerMetricsHourly.AnyAsync(ct) ? await db.ServerMetricsHourly.MaxAsync(r => r.Hour, ct) : null;
+
+    public async Task<DateTimeOffset?> GetOldestSampleAsync(CancellationToken ct)
+        => await db.ServerMetrics.AnyAsync(ct) ? await db.ServerMetrics.MinAsync(s => s.CollectedAt, ct) : null;
+
+    public async Task<IReadOnlyList<ServerMetricSample>> ListSamplesAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken ct)
+        => await db.ServerMetrics.AsNoTracking().Where(s => s.CollectedAt >= from && s.CollectedAt < to).ToListAsync(ct);
+
+    public async Task UpsertRollupsAsync(IReadOnlyList<ServerMetricHourly> rollups, CancellationToken ct)
+    {
+        if (rollups.Count == 0) return;
+        var min = rollups.Min(r => r.Hour);
+        var max = rollups.Max(r => r.Hour);
+        var servers = rollups.Select(r => r.ServerId).Distinct().ToList();
+        await DeleteAsync(db.ServerMetricsHourly.Where(r => r.Hour >= min && r.Hour <= max && servers.Contains(r.ServerId)), ct);
+        db.ServerMetricsHourly.AddRange(rollups);
+        await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
+    }
+
+    public Task<int> DeleteSamplesBeforeAsync(DateTimeOffset before, CancellationToken ct)
+        => DeleteAsync(db.ServerMetrics.Where(s => s.CollectedAt < before), ct);
+
+    public Task<int> DeleteRollupsBeforeAsync(DateTimeOffset before, CancellationToken ct)
+        => DeleteAsync(db.ServerMetricsHourly.Where(r => r.Hour < before), ct);
+
+    public async Task<int> DeleteOperationsBeforeAsync(DateTimeOffset before, CancellationToken ct)
+        => await DeleteAsync(db.AgentCommands.Where(c => c.FinishedAt != null && c.FinishedAt < before), ct)
+           + await DeleteAsync(db.ReplicationOperations.Where(o => o.OccurredAt < before), ct)
+           + await DeleteAsync(db.NotificationDeliveries.Where(d => d.Status != Bonomi.BIM.Domain.Alerts.DeliveryStatus.Pending && d.CreatedAt < before), ct);
+
+    private async Task<int> DeleteAsync<T>(IQueryable<T> query, CancellationToken ct) where T : class
+    {
+        if (db.Database.IsRelational()) return await query.ExecuteDeleteAsync(ct);
+        var items = await query.ToListAsync(ct);
+        db.RemoveRange(items);
+        await db.SaveChangesAsync(ct);
+        return items.Count;
+    }
+}

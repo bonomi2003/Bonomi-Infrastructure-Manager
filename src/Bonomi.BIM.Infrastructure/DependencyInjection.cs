@@ -55,6 +55,11 @@ public static class DependencyInjection
             sp.GetRequiredService<Bonomi.BIM.Application.Sync.ISyncRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Failover.IFailoverRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(), sp.GetRequiredService<IAuditLog>(),
             sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
+        services.AddScoped<Bonomi.BIM.Application.Retention.IRetentionRepository, RetentionRepository>();
+        var retention = config.GetSection("Retention").Get<Bonomi.BIM.Application.Retention.RetentionOptions>() ?? new();
+        retention.Validate();
+        services.AddSingleton(retention);
+        services.AddScoped<Bonomi.BIM.Application.Retention.RetentionService>();
         services.AddScoped<Bonomi.BIM.Application.Monitoring.IApplicationRepository, ApplicationRepository>();
         services.AddScoped<Bonomi.BIM.Application.Monitoring.IAlertRepository, AlertRepository>();
         services.AddSingleton<Bonomi.BIM.Application.Monitoring.ISecretProtector, Monitoring.DataProtectionSecretProtector>();

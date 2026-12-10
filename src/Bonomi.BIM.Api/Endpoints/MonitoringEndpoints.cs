@@ -98,7 +98,7 @@ internal static class MonitoringEndpoints
 
 /// <summary>
 /// Laços do monitoramento (SDD §17.1–17.4): health checks a cada 5 s (cada endpoint no seu intervalo), avaliação de alertas
-/// a cada 15 s, envio da caixa de saída a cada 5 s e limpeza diária dos resultados com mais de 7 dias.
+/// a cada 15 s (ou logo após uma falha), envio da caixa de saída a cada 5 s e, de hora em hora, retenção (SDD §18.2).
 /// Monitoring:WorkersEnabled=false desliga (testes de API que controlam o tempo).
 /// </summary>
 internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe probe, ILogger<MonitoringWorker> logger) : BackgroundService
@@ -110,19 +110,27 @@ internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe
     {
         await Safe("regras", async sp => await sp.GetRequiredService<AlertService>().EnsureRulesAsync(stoppingToken));
         var tick = 0L;
-        var lastPurge = DateTimeOffset.MinValue;
+        var lastRetention = DateTimeOffset.MinValue;
         using var timer = new PeriodicTimer(Tick);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             tick++;
-            await Safe("health checks", async sp => await sp.GetRequiredService<ApplicationService>().RunDueChecksAsync(probe, _lastRun, stoppingToken));
-            if (tick % 3 == 0)
+            HealthCheckRound? round = null;
+            await Safe("health checks", async sp => round = await sp.GetRequiredService<ApplicationService>().RunDueChecksAsync(probe, _lastRun, stoppingToken));
+            // Avaliação imediata quando algo falhou ou mudou: detecção em até 45 s (seção 23, SDD §18.3).
+            if (tick % 3 == 0 || round?.NeedsEvaluation == true)
                 await Safe("avaliação de alertas", async sp => await sp.GetRequiredService<AlertService>().EvaluateAsync(stoppingToken));
             await Safe("notificações", async sp => await sp.GetRequiredService<AlertService>().DispatchAsync(stoppingToken));
-            if (DateTimeOffset.UtcNow - lastPurge > TimeSpan.FromDays(1))
+            if (DateTimeOffset.UtcNow - lastRetention > TimeSpan.FromHours(1))
             {
-                lastPurge = DateTimeOffset.UtcNow;
+                lastRetention = DateTimeOffset.UtcNow;
                 await Safe("limpeza", async sp => await sp.GetRequiredService<ApplicationService>().PurgeAsync(stoppingToken));
+                await Safe("retenção", async sp =>
+                {
+                    var r = await sp.GetRequiredService<Bonomi.BIM.Application.Retention.RetentionService>().RunAsync(stoppingToken);
+                    logger.LogInformation("Retenção: {Hours} hora(s) consolidada(s); apagados {Detailed} detalhes, {Consolidated} consolidados, {Ops} operações.",
+                        r.HoursConsolidated, r.DetailedMetricsDeleted, r.ConsolidatedMetricsDeleted, r.OperationsDeleted);
+                });
             }
         }
     }

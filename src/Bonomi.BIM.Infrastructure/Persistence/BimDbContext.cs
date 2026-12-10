@@ -21,6 +21,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
 {
     public DbSet<Server> Servers => Set<Server>();
     public DbSet<ServerMetricSample> ServerMetrics => Set<ServerMetricSample>();
+    public DbSet<ServerMetricHourly> ServerMetricsHourly => Set<ServerMetricHourly>();
     public DbSet<AuditEntry> AuditLogs => Set<AuditEntry>();
     public DbSet<DockerContainer> DockerContainers => Set<DockerContainer>();
     public DbSet<AgentCommand> AgentCommands => Set<AgentCommand>();
@@ -117,6 +118,14 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.ToTable("server_metrics");
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.ServerId, x.CollectedAt });
+            e.HasIndex(x => x.CollectedAt);
+        });
+
+        b.Entity<ServerMetricHourly>(e =>
+        {
+            e.ToTable("server_metrics_hourly");
+            e.HasKey(x => new { x.ServerId, x.Hour });
+            e.HasIndex(x => x.Hour);
         });
 
         b.Entity<DockerContainer>(e =>
