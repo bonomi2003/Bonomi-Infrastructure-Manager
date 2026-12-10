@@ -65,11 +65,14 @@ public sealed class AlertService(
     public async Task<IReadOnlyList<AlertRule>> EnsureRulesAsync(CancellationToken ct)
     {
         var rules = (await alerts.ListRulesAsync(ct)).ToList();
+        var added = false;
         foreach (var d in AlertRule.Defaults().Where(d => rules.All(r => r.Key != d.Key)))
         {
             await alerts.AddRuleAsync(d, ct);
             rules.Add(d);
+            added = true;
         }
+        if (added) await alerts.SaveChangesAsync(ct);
         return rules;
     }
 

@@ -67,3 +67,4 @@ public sealed record NotificationDeliveryDto(Guid Id, string Channel, string Eve
 // ---- Auditoria (SDD §17.5) ----
 
 public sealed record AuditQuery(string? Actor, string? Action, string? Target, DateTimeOffset? From, DateTimeOffset? To, long? Before, int Take = 100);
+public sealed record ChannelTestResult(bool Ok, string? Error);

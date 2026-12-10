@@ -81,13 +81,45 @@ internal static class UserEndpoints
 
     public static void MapAuditEndpoints(this RouteGroupBuilder v1)
     {
-        v1.MapGet("/audit", async (int? take, BimDbContext db, CancellationToken ct) =>
+        // Filtros (US006, SDD §17.5): ator, ação (prefixo), alvo (contém), período, paginação por sequência (before).
+        v1.MapGet("/audit", async ([AsParameters] AuditFilter f, BimDbContext db, CancellationToken ct) =>
         {
             // Verificação completa da cadeia: aceitável no MVP; evoluir para checkpoints assinados.
             var all = await db.AuditLogs.AsNoTracking().OrderBy(a => a.Sequence).ToListAsync(ct);
-            var items = all.OrderByDescending(a => a.Sequence).Take(Math.Clamp(take ?? 100, 1, 1000))
-                .Select(a => new AuditEntryDto(a.Sequence, a.At, a.Actor, a.Origin, a.Action, a.Target, a.Result, a.Details)).ToList();
-            return Results.Ok(new AuditPage(items, AuditEntry.VerifyChain(all)));
+            var take = Math.Clamp(f.Take ?? 100, 1, 1000);
+            var page = Filter(all, f).OrderByDescending(a => a.Sequence).Take(take + 1).ToList();
+            var items = page.Take(take).Select(ToDto).ToList();
+            return Results.Ok(new AuditPage(items, AuditEntry.VerifyChain(all), page.Count > take ? items[^1].Sequence : null));
         }).WithTags("Audit").RequireAuthorization(Permissions.AuditRead);
+
+        v1.MapGet("/audit/export", async ([AsParameters] AuditFilter f, BimDbContext db, CancellationToken ct) =>
+        {
+            var all = await db.AuditLogs.AsNoTracking().OrderBy(a => a.Sequence).ToListAsync(ct);
+            var sb = new System.Text.StringBuilder("sequence,at,actor,origin,action,target,result,details,hash\n");
+            foreach (var a in Filter(all, f).OrderByDescending(a => a.Sequence).Take(Math.Clamp(f.Take ?? 10_000, 1, 50_000)))
+                sb.AppendJoin(',', a.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), a.At.ToString("O"), Csv(a.Actor), Csv(a.Origin),
+                    Csv(a.Action), Csv(a.Target), Csv(a.Result), Csv(a.Details), a.Hash).Append('\n');
+            return Results.File(System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(sb.ToString())).ToArray(),
+                "text/csv; charset=utf-8", $"auditoria-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv");
+        }).WithTags("Audit").RequireAuthorization(Permissions.AuditRead);
+    }
+
+    internal sealed record AuditFilter(string? Actor, string? Action, string? Target, DateTimeOffset? From, DateTimeOffset? To, long? Before, int? Take);
+
+    private static IEnumerable<AuditEntry> Filter(IEnumerable<AuditEntry> all, AuditFilter f) => all.Where(a =>
+        (string.IsNullOrWhiteSpace(f.Actor) || a.Actor.Contains(f.Actor.Trim(), StringComparison.OrdinalIgnoreCase))
+        && (string.IsNullOrWhiteSpace(f.Action) || a.Action.StartsWith(f.Action.Trim(), StringComparison.OrdinalIgnoreCase))
+        && (string.IsNullOrWhiteSpace(f.Target) || a.Target.Contains(f.Target.Trim(), StringComparison.OrdinalIgnoreCase))
+        && (f.From is null || a.At >= f.From) && (f.To is null || a.At < f.To)
+        && (f.Before is null || a.Sequence < f.Before));
+
+    private static AuditEntryDto ToDto(AuditEntry a) => new(a.Sequence, a.At, a.Actor, a.Origin, a.Action, a.Target, a.Result, a.Details);
+
+    /// <summary>CSV seguro para planilhas: aspas e neutraliza fórmulas (=, +, -, @).</summary>
+    internal static string Csv(string? v)
+    {
+        if (string.IsNullOrEmpty(v)) return "";
+        if (v[0] is '=' or '+' or '-' or '@' or '\t' or '\r') v = "'" + v;
+        return "\"" + v.Replace("\"", "\"\"") + "\"";
     }
 }

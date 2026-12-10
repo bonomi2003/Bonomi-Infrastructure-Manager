@@ -56,6 +56,8 @@ builder.Services.AddBimAuthorization();
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<IRealtimeNotifier, SignalRRealtimeNotifier>();
 builder.Services.AddHostedService<Bonomi.BIM.Api.Endpoints.FailoverOrchestrator>();
+if (builder.Configuration.GetValue("Monitoring:WorkersEnabled", true))
+    builder.Services.AddHostedService<Bonomi.BIM.Api.Endpoints.MonitoringWorker>();
 
 var app = builder.Build();
 
@@ -81,6 +83,7 @@ v1.MapDockerEndpoints();
 v1.MapDatabaseEndpoints();
 v1.MapSyncEndpoints();
 v1.MapFailoverEndpoints();
+v1.MapMonitoringEndpoints();
 app.MapHub<DashboardHub>(DashboardHub.Path);
 app.MapAgentGateway();
 

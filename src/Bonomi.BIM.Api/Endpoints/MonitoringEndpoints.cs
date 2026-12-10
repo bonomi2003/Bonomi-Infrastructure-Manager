@@ -1,0 +1,143 @@
+using Bonomi.BIM.Api.Security;
+using Bonomi.BIM.Application.Monitoring;
+using Bonomi.BIM.Application.Security;
+using Bonomi.BIM.Contracts.Monitoring;
+
+namespace Bonomi.BIM.Api.Endpoints;
+
+/// <summary>Aplicações, alertas, incidentes e canais de notificação (seções 16 e 17 da especificação, SDD §17.6).</summary>
+internal static class MonitoringEndpoints
+{
+    public static void MapMonitoringEndpoints(this RouteGroupBuilder v1)
+    {
+        var apps = v1.MapGroup("/applications").WithTags("Applications");
+        apps.MapGet("/", async (ApplicationService svc, CancellationToken ct) => Results.Ok(await svc.ListAsync(ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        apps.MapPost("/", async (SaveApplicationRequest req, ApplicationService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var app = await svc.CreateAsync(req, http.ToActor(), ct);
+            return Results.Created($"/api/v1/applications/{app.Id}", app);
+        }).RequireAuthorization(Permissions.AppsManage);
+        apps.MapGet("/{id:guid}", async (Guid id, ApplicationService svc, CancellationToken ct)
+            => await svc.GetAsync(id, ct) is { } a ? Results.Ok(a) : Results.NotFound())
+            .RequireAuthorization(Permissions.ServersRead);
+        apps.MapPut("/{id:guid}", async (Guid id, SaveApplicationRequest req, ApplicationService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.UpdateAsync(id, req, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.AppsManage);
+        apps.MapDelete("/{id:guid}", async (Guid id, ApplicationService svc, HttpContext http, CancellationToken ct) =>
+        {
+            await svc.DeleteAsync(id, http.ToActor(), ct);
+            return Results.NoContent();
+        }).RequireAuthorization(Permissions.AppsManage);
+        apps.MapGet("/{id:guid}/checks", async (Guid id, Guid? endpointId, int? take, ApplicationService svc, CancellationToken ct)
+            => Results.Ok(await svc.ListChecksAsync(id, endpointId, Math.Clamp(take ?? 100, 1, 2000), ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        apps.MapGet("/{id:guid}/outages", async (Guid id, ApplicationService svc, CancellationToken ct) => Results.Ok(await svc.ListOutagesAsync(id, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        apps.MapGet("/{id:guid}/availability", async (Guid id, int? days, ApplicationService svc, CancellationToken ct)
+            => Results.Ok(await svc.AvailabilityAsync(id, Math.Clamp(days ?? 7, 1, 7), ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        apps.MapPost("/{id:guid}/maintenance", async (Guid id, ScheduleMaintenanceRequest req, ApplicationService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.ScheduleMaintenanceAsync(id, req, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.AppsManage);
+        apps.MapDelete("/{id:guid}/maintenance/{windowId:guid}", async (Guid id, Guid windowId, ApplicationService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.EndMaintenanceAsync(id, windowId, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.AppsManage);
+
+        var rules = v1.MapGroup("/alert-rules").WithTags("Alerts");
+        rules.MapGet("/", async (AlertService svc, CancellationToken ct) => Results.Ok(await svc.ListRulesAsync(ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        rules.MapPut("/{key}", async (string key, UpdateAlertRuleRequest req, AlertService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.UpdateRuleAsync(key, req, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.AlertsManage);
+        v1.MapGet("/alerts", async (AlertService svc, CancellationToken ct) => Results.Ok(await svc.ListActiveAsync(ct)))
+            .WithTags("Alerts").RequireAuthorization(Permissions.ServersRead);
+
+        var channels = v1.MapGroup("/notification-channels").WithTags("Alerts").RequireAuthorization(Permissions.AlertsManage);
+        channels.MapGet("/", async (AlertService svc, CancellationToken ct) => Results.Ok(await svc.ListChannelsAsync(ct)));
+        channels.MapPut("/{kind}", async (string kind, SaveNotificationChannelRequest req, AlertService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.SaveChannelAsync(kind, req, http.ToActor(), ct)));
+        channels.MapPost("/{kind}/test", async (string kind, AlertService svc, HttpContext http, CancellationToken ct) =>
+        {
+            var error = await svc.TestChannelAsync(kind, http.ToActor(), ct);
+            return Results.Ok(new ChannelTestResult(error is null, error));
+        });
+        v1.MapGet("/notification-deliveries", async (int? take, AlertService svc, CancellationToken ct)
+            => Results.Ok(await svc.ListDeliveriesAsync(Math.Clamp(take ?? 100, 1, 500), ct)))
+            .WithTags("Alerts").RequireAuthorization(Permissions.AlertsManage);
+
+        var inc = v1.MapGroup("/incidents").WithTags("Incidents");
+        inc.MapGet("/", async (string? status, int? take, AlertService svc, CancellationToken ct) =>
+        {
+            bool? open = status?.ToLowerInvariant() switch { "open" => true, "resolved" => false, _ => null };
+            return Results.Ok(await svc.ListIncidentsAsync(open, Math.Clamp(take ?? 100, 1, 500), ct));
+        }).RequireAuthorization(Permissions.ServersRead);
+        inc.MapGet("/metrics", async (int? days, AlertService svc, CancellationToken ct)
+            => Results.Ok(await svc.MetricsAsync(Math.Clamp(days ?? 30, 1, 365), ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        inc.MapGet("/{id:guid}", async (Guid id, AlertService svc, CancellationToken ct)
+            => await svc.GetIncidentAsync(id, ct) is { } i ? Results.Ok(i) : Results.NotFound())
+            .RequireAuthorization(Permissions.ServersRead);
+        inc.MapGet("/{id:guid}/report", async (Guid id, AlertService svc, CancellationToken ct)
+            => Results.Text(await svc.ReportAsync(id, ct), "text/markdown; charset=utf-8"))
+            .RequireAuthorization(Permissions.ServersRead);
+        inc.MapPost("/{id:guid}/acknowledge", async (Guid id, AlertService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.AcknowledgeAsync(id, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.IncidentsManage);
+        inc.MapPost("/{id:guid}/assign", async (Guid id, AssignIncidentRequest req, AlertService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.AssignAsync(id, req.Assignee, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.IncidentsManage);
+        inc.MapPost("/{id:guid}/notes", async (Guid id, IncidentNoteRequest req, AlertService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.AddNoteAsync(id, req.Text, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.IncidentsManage);
+        inc.MapPost("/{id:guid}/resolve", async (Guid id, ResolveIncidentRequest req, AlertService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.ResolveAsync(id, req.RootCause, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.IncidentsManage);
+    }
+}
+
+/// <summary>
+/// Laços do monitoramento (SDD §17.1–17.4): health checks a cada 5 s (cada endpoint no seu intervalo), avaliação de alertas
+/// a cada 15 s, envio da caixa de saída a cada 5 s e limpeza diária dos resultados com mais de 7 dias.
+/// Monitoring:WorkersEnabled=false desliga (testes de API que controlam o tempo).
+/// </summary>
+internal sealed class MonitoringWorker(IServiceScopeFactory scopes, IHealthProbe probe, ILogger<MonitoringWorker> logger) : BackgroundService
+{
+    public static readonly TimeSpan Tick = TimeSpan.FromSeconds(5);
+    private readonly Dictionary<Guid, DateTimeOffset> _lastRun = new();
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        await Safe("regras", async sp => await sp.GetRequiredService<AlertService>().EnsureRulesAsync(stoppingToken));
+        var tick = 0L;
+        var lastPurge = DateTimeOffset.MinValue;
+        using var timer = new PeriodicTimer(Tick);
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+        {
+            tick++;
+            await Safe("health checks", async sp => await sp.GetRequiredService<ApplicationService>().RunDueChecksAsync(probe, _lastRun, stoppingToken));
+            if (tick % 3 == 0)
+                await Safe("avaliação de alertas", async sp => await sp.GetRequiredService<AlertService>().EvaluateAsync(stoppingToken));
+            await Safe("notificações", async sp => await sp.GetRequiredService<AlertService>().DispatchAsync(stoppingToken));
+            if (DateTimeOffset.UtcNow - lastPurge > TimeSpan.FromDays(1))
+            {
+                lastPurge = DateTimeOffset.UtcNow;
+                await Safe("limpeza", async sp => await sp.GetRequiredService<ApplicationService>().PurgeAsync(stoppingToken));
+            }
+        }
+    }
+
+    private async Task Safe(string what, Func<IServiceProvider, Task> work)
+    {
+        try
+        {
+            using var scope = scopes.CreateScope();
+            await work(scope.ServiceProvider);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Falha no monitoramento ({What}).", what);
+        }
+    }
+}
