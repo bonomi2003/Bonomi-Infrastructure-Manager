@@ -205,4 +205,47 @@ public sealed class MonitoringInfrastructureTests(FakeTargetServer server) : ICl
         Assert.DoesNotContain("token-123", enc);
         Assert.Equal("token-123", p.Unprotect(enc));
     }
+
+    [Theory]
+    [InlineData("169.254.169.254", true, true)]
+    [InlineData("100.100.100.200", true, true)]
+    [InlineData("0.0.0.0", true, true)]
+    [InlineData("224.0.0.1", true, true)]
+    [InlineData("fe80::1", true, true)]
+    [InlineData("::ffff:169.254.169.254", true, true)]
+    [InlineData("127.0.0.1", true, false)]
+    [InlineData("127.0.0.1", false, true)]
+    [InlineData("10.1.2.3", false, true)]
+    [InlineData("192.168.0.10", false, true)]
+    [InlineData("10.1.2.3", true, false)]
+    [InlineData("8.8.8.8", false, false)]
+    public void Outbound_guard_blocks_metadata_and_optionally_private_targets(string ip, bool allowPrivate, bool blocked)
+        => Assert.Equal(blocked, OutboundGuard.IsBlocked(System.Net.IPAddress.Parse(ip), allowPrivate));
+
+    [Fact]
+    public async Task Probe_refuses_cloud_metadata_endpoint()
+    {
+        using var probe = new HttpHealthProbe(new Clock());
+        var r = await probe.CheckAsync(Endpoint("http://169.254.169.254/latest/meta-data/"), default);
+        Assert.False(r.Up);
+        Assert.Contains("bloqueado", r.Error);
+    }
+
+    [Fact]
+    public async Task Probe_without_private_targets_refuses_loopback()
+    {
+        using var probe = new HttpHealthProbe(new Clock(), allowPrivateTargets: false);
+        var r = await probe.CheckAsync(Endpoint($"{server.HttpUrl}/health/live"), default);
+        Assert.False(r.Up);
+        Assert.Contains("bloqueado", r.Error);
+    }
+
+    [Fact]
+    public async Task Webhook_client_refuses_metadata_endpoint()
+    {
+        using var http = new HttpClient(OutboundGuard.Handler(allowPrivate: true));
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => new WebhookSender(http)
+            .SendAsync(new Dictionary<string, string> { ["url"] = "http://169.254.169.254/hook" }, null, Message(), default));
+        Assert.Contains("bloqueado", ex.InnerException?.Message ?? ex.Message);
+    }
 }

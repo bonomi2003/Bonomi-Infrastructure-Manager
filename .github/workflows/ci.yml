@@ -16,6 +16,11 @@ jobs:
       - run: dotnet restore
       - run: dotnet build --no-restore -c Release
       - run: dotnet test --no-build -c Release --logger trx
+      # Pentest interno (SDD §18.5): falha se algum pacote NuGet tiver vulnerabilidade conhecida.
+      - name: Pacotes vulneráveis
+        run: |
+          dotnet list package --vulnerable --include-transitive 2>&1 | tee vulnerable.txt
+          ! grep -q "has the following vulnerable packages" vulnerable.txt
 
   frontend:
     runs-on: ubuntu-latest
@@ -30,6 +35,7 @@ jobs:
           cache: npm
           cache-dependency-path: src/Bonomi.BIM.Web/package-lock.json
       - run: npm ci
+      - run: npm audit --audit-level=high
       - run: npx tsc -b
       - run: npm test
       - run: npm run build

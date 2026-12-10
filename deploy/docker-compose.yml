@@ -38,6 +38,7 @@ services:
       AgentGateway__CaPassword: ${BIM_CA_PASSWORD:?defina BIM_CA_PASSWORD no .env}
       AgentGateway__ServerNames: ${BIM_GATEWAY_NAMES:-localhost}
       DataProtection__KeysDirectory: /var/lib/bim/keys   # sessões sobrevivem a restart/recriação do container
+      Network__TrustedProxies: 172.16.0.0/12           # nginx do painel (rede do compose) informa o IP real do cliente
     volumes:
       - bimca:/var/lib/bim/ca
       - bimkeys:/var/lib/bim/keys

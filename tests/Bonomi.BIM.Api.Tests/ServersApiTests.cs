@@ -52,7 +52,7 @@ public class ServersApiTests : IClassFixture<BimApiFactory>, IAsyncLifetime
 
     [Fact, Trait("Req", "RNF020")]
     public async Task OpenApi_document_is_published()
-        => Assert.Equal(HttpStatusCode.OK, (await _factory.CreateClient().GetAsync("/openapi/v1.json")).StatusCode);
+        => Assert.Equal(HttpStatusCode.OK, (await _admin.GetAsync("/openapi/v1.json")).StatusCode); // exige login desde o pentest (SDD §18.5)
 
     [Fact, Trait("Req", "US001")]
     public async Task Register_returns_token_and_pending_server()
