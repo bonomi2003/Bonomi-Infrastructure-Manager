@@ -23,7 +23,9 @@ public enum AgentCommandType
     /// <summary>Confere que os bancos promovidos estão ONLINE e READ_WRITE (SDD §16.4).</summary>
     ValidatePrimary,
     /// <summary>Restaura o último backup em banco isolado, roda CHECKDB e apaga (CT019, SDD §18.4).</summary>
-    RestoreTest
+    RestoreTest,
+    /// <summary>Restaura em banco novo até uma data e hora (RF074, SDD §20.3). Não toca o banco de origem.</summary>
+    PointInTimeRestore
 }
 
 public static class AgentCommandTypeExtensions

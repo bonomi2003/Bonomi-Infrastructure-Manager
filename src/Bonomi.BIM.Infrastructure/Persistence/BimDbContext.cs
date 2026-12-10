@@ -235,6 +235,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
                 e.Property(lsn).HasPrecision(25, 0);
             e.Ignore(x => x.Duration);
             e.HasIndex(x => new { x.DatabaseId, x.RecordedAt });
+            e.HasIndex(x => new { x.DatabaseId, x.FinishedAt }); // restauração a ponto no tempo (SDD §20)
             e.HasIndex(x => new { x.DatabaseId, x.BackupSetUuid });
         });
 

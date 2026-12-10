@@ -189,4 +189,36 @@ public sealed class DatabaseApiTests : IClassFixture<KestrelBimFactory>, IDispos
         var req = new SaveBackupPolicyRequest("01:30", true, 60, 4, 1, "03:00", 30, 7, 7, 12, true, null, "05:00");
         Assert.Equal(HttpStatusCode.Forbidden, (await devops.PutAsJsonAsync($"api/v1/databases/{db.Id}/backup-policy", req)).StatusCode);
     }
+
+    [Fact, Trait("Req", "RF074")]
+    public async Task Point_in_time_restore_is_planned_and_queued_for_the_agent()
+    {
+        var (_, gateway, db) = await AgentWithDatabasesAsync("SQL-A9");
+        using var _ = gateway;
+        var t = DateTimeOffset.UtcNow;
+        await gateway.ReportBackupAsync(Backup("Full", 10, 20) with { StartedAt = t.AddMinutes(-30), FinishedAt = t.AddMinutes(-29) }, default);
+        await gateway.ReportBackupAsync(Backup("TransactionLog", 15, 30) with { StartedAt = t.AddMinutes(-11), FinishedAt = t.AddMinutes(-10) }, default);
+        var admin = await _f.RestClientAsync();
+
+        var window = await admin.GetFromJsonAsync<RecoveryWindowDto>($"api/v1/databases/{db.Id}/recovery-window");
+        Assert.NotNull(window!.Latest);
+
+        var req = new PointInTimeRestoreRequest(t.AddMinutes(-20), "FiadoDigital_copia");
+        var plan = await (await admin.PostAsJsonAsync($"api/v1/databases/{db.Id}/point-in-time/preview", req)).EnsureSuccessStatusCode()
+            .Content.ReadFromJsonAsync<PointInTimePlanDto>();
+        Assert.Equal(2, plan!.Files.Count);
+
+        var resp = await admin.PostAsJsonAsync($"api/v1/databases/{db.Id}/point-in-time", req);
+        Assert.Equal(HttpStatusCode.Accepted, resp.StatusCode);
+        var history = await admin.GetFromJsonAsync<List<PointInTimeRestoreDto>>($"api/v1/databases/{db.Id}/point-in-time");
+        Assert.Equal("FiadoDigital_copia", Assert.Single(history!).TargetDatabase);
+
+        var tooLate = await admin.PostAsJsonAsync($"api/v1/databases/{db.Id}/point-in-time/preview", req with { PointInTime = t.AddMinutes(-1) });
+        Assert.Equal(HttpStatusCode.BadRequest, tooLate.StatusCode);
+
+        const string password = "DevOps!Senha-Forte3";
+        (await admin.PostAsJsonAsync("api/v1/users", new CreateUserRequest("devops-pit@bim.test", password, ["DevOps"]))).EnsureSuccessStatusCode();
+        var devops = await _f.RestClientAsync("devops-pit@bim.test", password);
+        Assert.Equal(HttpStatusCode.Forbidden, (await devops.PostAsJsonAsync($"api/v1/databases/{db.Id}/point-in-time", req)).StatusCode);
+    }
 }

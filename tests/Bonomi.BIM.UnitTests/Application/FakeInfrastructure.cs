@@ -108,6 +108,10 @@ internal sealed class InMemoryDatabaseRepository : Bonomi.BIM.Application.Databa
         => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.BackupRecord>>(Backups.Where(b => b.DatabaseId == databaseId).OrderByDescending(b => b.RecordedAt).ThenByDescending(b => b.FinishedAt).Take(take).ToList());
     public Task<bool> BackupExistsAsync(Guid databaseId, Guid backupSetUuid, CancellationToken ct)
         => Task.FromResult(Backups.Any(b => b.DatabaseId == databaseId && b.BackupSetUuid == backupSetUuid));
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Replication.BackupRecord>> ListBackupsBetweenAsync(Guid databaseId, DateTimeOffset from, DateTimeOffset to,
+        IReadOnlyCollection<Bonomi.BIM.Domain.Replication.BackupType>? types, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Replication.BackupRecord>>(Backups.Where(b => b.DatabaseId == databaseId
+            && b.FinishedAt >= from && b.FinishedAt <= to && (types is null || types.Contains(b.BackupType))).OrderBy(b => b.FinishedAt).ToList());
     public List<Bonomi.BIM.Domain.Databases.BackupPolicySettings> Policies { get; } = new();
     public Task<IReadOnlyList<Bonomi.BIM.Domain.Databases.BackupPolicySettings>> ListPoliciesAsync(Guid? serverId, CancellationToken ct)
         => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Databases.BackupPolicySettings>>(Policies.Where(p => serverId is null || p.ServerId == serverId).ToList());

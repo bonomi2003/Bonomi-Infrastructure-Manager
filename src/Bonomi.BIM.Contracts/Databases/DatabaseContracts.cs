@@ -37,3 +37,15 @@ public sealed record AgentBackupPolicy(
     string InstanceName, string DatabaseName, string FullAtUtc, bool FullEnabled, int LogIntervalSeconds, int DifferentialIntervalHours,
     int MonthlyDay, string MonthlyAtUtc, int FullRetentionDays, int DifferentialRetentionDays, int LogRetentionDays, int MonthlyRetentionMonths,
     bool RetentionEnabled);
+
+/// <summary>Restauração a ponto no tempo (SDD §20). Nome do banco novo opcional na pré-visualização (o BIM sugere).</summary>
+public sealed record PointInTimeRestoreRequest(DateTimeOffset PointInTime, string? TargetDatabase);
+
+public sealed record RecoveryWindowDto(DateTimeOffset? Earliest, DateTimeOffset? Latest);
+
+public sealed record PointInTimeFileDto(string FileName, string Type, DateTimeOffset FinishedAt, long SizeBytes);
+
+public sealed record PointInTimePlanDto(DateTimeOffset PointInTime, string TargetDatabase, bool UsesStopAt, IReadOnlyList<PointInTimeFileDto> Files, long TotalBytes);
+
+public sealed record PointInTimeRestoreDto(Guid Id, string Status, string? RequestedBy, DateTimeOffset RequestedAt, DateTimeOffset? FinishedAt,
+    DateTimeOffset? PointInTime, string? TargetDatabase, int? FilesRestored, string? CheckDb, long? Rows, int? DurationMs, string? Error);
