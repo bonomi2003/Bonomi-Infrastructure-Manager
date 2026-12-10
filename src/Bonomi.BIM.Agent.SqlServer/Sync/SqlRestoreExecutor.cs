@@ -33,14 +33,24 @@ public sealed class SqlRestoreExecutor(string connectionString) : IRestoreExecut
         return await cmd.ExecuteScalarAsync(ct) as string;
     }
 
+    /// <summary>
+    /// Posição atual: redo_start_lsn do banco em RESTORING (vale também para quem virou RESTORING por tail-log, sem
+    /// histórico de restauração, SDD §16.8); horário e fork vêm do backupset com esse last_lsn. Sem isso, o último restore.
+    /// </summary>
     public async Task<RestoredPosition?> GetRestoredPositionAsync(string database, CancellationToken ct)
     {
         await using var c = await OpenAsync(ct);
         await using var cmd = new SqlCommand($"""
-            SELECT TOP 1 bs.last_lsn, bs.last_recovery_fork_guid, {string.Format(LocalToUtc, "bs.backup_finish_date")}, bs.backup_set_uuid
-            FROM msdb.dbo.restorehistory rh JOIN msdb.dbo.backupset bs ON bs.backup_set_id = rh.backup_set_id
-            WHERE rh.destination_database_name = @n
-            ORDER BY rh.restore_history_id DESC
+            DECLARE @redo numeric(25,0) = (SELECT TOP 1 mf.redo_start_lsn FROM sys.master_files mf
+                JOIN sys.databases d ON d.database_id = mf.database_id WHERE d.name = @n AND d.state_desc = 'RESTORING' AND mf.type = 0 ORDER BY mf.file_id);
+            IF @redo IS NOT NULL AND EXISTS (SELECT 1 FROM msdb.dbo.backupset WHERE database_name = @n AND last_lsn = @redo)
+                SELECT TOP 1 bs.last_lsn, bs.last_recovery_fork_guid, {string.Format(LocalToUtc, "bs.backup_finish_date")}, bs.backup_set_uuid
+                FROM msdb.dbo.backupset bs WHERE bs.database_name = @n AND bs.last_lsn = @redo ORDER BY bs.backup_set_id DESC;
+            ELSE
+                SELECT TOP 1 bs.last_lsn, bs.last_recovery_fork_guid, {string.Format(LocalToUtc, "bs.backup_finish_date")}, bs.backup_set_uuid
+                FROM msdb.dbo.restorehistory rh JOIN msdb.dbo.backupset bs ON bs.backup_set_id = rh.backup_set_id
+                WHERE rh.destination_database_name = @n
+                ORDER BY rh.restore_history_id DESC;
             """, c);
         cmd.Parameters.AddWithValue("@n", database);
         await using var r = await cmd.ExecuteReaderAsync(ct);

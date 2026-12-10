@@ -89,6 +89,23 @@ public class RestorePlannerTests
         Assert.Equal(new[] { a.Id }, plan.FilesToRestore.Select(f => f.Id));
     }
 
+    [Fact, Trait("Req", "RF111"), Trait("CT", "CT017")]
+    public void Log_that_starts_on_the_current_fork_crosses_into_the_new_one()
+    {
+        // Troca planejada: o antigo primário parou no tail-log (fork F0); o novo primário recuperou (fork F1)
+        // e o primeiro log dele começa em F0 e termina em F1. A partir daí a cadeia segue em F1.
+        var full = Full(100, 500);
+        var f1 = Guid.NewGuid();
+        var crossing = Log(600, 700, fork: f1) with { FirstRecoveryForkId = BackupFactory.Fork };
+        var after = Log(700, 800, fork: f1);
+        var foreign = Log(800, 900, fork: Guid.NewGuid());
+
+        var plan = RestorePlanner.Plan(full, 600, new[] { after, crossing, foreign });
+
+        Assert.Equal(new[] { crossing.Id, after.Id }, plan.FilesToRestore.Select(f => f.Id));
+        Assert.Equal(ChainBreakReason.RecoveryForkMismatch, plan.BreakReason);
+    }
+
     [Fact]
     public void No_logs_yet_means_up_to_date_after_full()
     {

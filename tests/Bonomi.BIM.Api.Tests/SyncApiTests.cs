@@ -93,13 +93,19 @@ public sealed class SyncApiTests : IClassFixture<KestrelBimFactory>, IDisposable
         Assert.Equal("46000000123456700001", Assert.Single(ops).LastLsn);
     }
 
-    [Fact, Trait("Req", "RF097")]
-    public async Task Primary_reporting_replica_status_is_refused()
+    [Fact, Trait("Req", "RF097"), Trait("Req", "RF099")]
+    public async Task Primary_report_is_a_quorum_vote_and_never_creates_replica_state()
     {
         var (_, _, p, s, group) = await GroupAsync("4");
         using var _p = p; using var _s = s;
-        var ex = await Assert.ThrowsAsync<RpcException>(() => p.ReportSyncStatusAsync(new SyncStatusReport(group.Id, [], []), default));
-        Assert.Equal(StatusCode.FailedPrecondition, ex.StatusCode);
+        await p.ReportSyncStatusAsync(new SyncStatusReport(group.Id,
+            [new ReplicaStatusReport("Fiado4", "RESTORING", BigLsn, DateTimeOffset.UtcNow, 0, null, null)], []) { SqlReachable = true }, default);
+
+        var admin = await _f.RestClientAsync();
+        var detail = (await admin.GetFromJsonAsync<SyncGroupDto>($"api/v1/sync-groups/{group.Id}"))!;
+        var replica = Assert.Single(detail.Replicas); // só o secundário, ainda sem relatório
+        Assert.Equal("SQL-S4", replica.ServerName);
+        Assert.Null(replica.RestoredLsn);
     }
 
     [Fact, Trait("Req", "RF092")]

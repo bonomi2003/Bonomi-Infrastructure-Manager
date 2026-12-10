@@ -92,7 +92,7 @@ public sealed class SqlBackupCoordinator(IBackupExecutor executor, BackupTransfe
 /// <summary>Monitoramento periódico e backups agendados (SDD §14.2–14.3). Roda fora do ciclo de heartbeat.</summary>
 public sealed class SqlServerAgentLoop(
     IDatabaseMonitor monitor, SqlBackupCoordinator coordinator, BackupPolicy policy, bool automaticBackups,
-    IReadOnlyCollection<string> onlyDatabases, Func<DateTimeOffset> clock, TimeSpan monitorInterval)
+    IReadOnlyCollection<string> onlyDatabases, Func<DateTimeOffset> clock, TimeSpan monitorInterval, Sync.FencedDatabases? fenced = null)
 {
     private DateTimeOffset? _lastMonitor;
     private IReadOnlyList<DatabaseReport> _databases = [];
@@ -120,7 +120,7 @@ public sealed class SqlServerAgentLoop(
         await coordinator.FlushAsync(gateway, ct);
 
         if (!automaticBackups) return;
-        foreach (var db in _databases.Where(d => d.State == "ONLINE"
+        foreach (var db in _databases.Where(d => d.State == "ONLINE" && fenced?.Contains(d.Name) != true
                      && (onlyDatabases.Count == 0 || onlyDatabases.Contains(d.Name, StringComparer.OrdinalIgnoreCase))))
         {
             if (coordinator.IsBlocked(db.Name)) continue;

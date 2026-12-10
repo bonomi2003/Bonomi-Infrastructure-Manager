@@ -88,7 +88,8 @@ public sealed class RestoreWorker(IRestoreExecutor sql, string localInbox, strin
     }
 
     private static BackupFileMetadata ToMetadata(BackupManifest m)
-        => new(m.BackupSetUuid, BackupType.TransactionLog, m.FileName, m.FirstLsn, m.LastLsn, m.RecoveryForkId, m.FinishedAt, ChecksumVerified: true);
+        => new(m.BackupSetUuid, BackupType.TransactionLog, m.FileName, m.FirstLsn, m.LastLsn, m.RecoveryForkId, m.FinishedAt, ChecksumVerified: true)
+        { FirstRecoveryForkId = m.FirstRecoveryForkId };
 
     private string ServerPath(string folder, string file) => $"{serverInbox.TrimEnd('/', '\\')}{_serverSeparator}{folder}{_serverSeparator}{file}";
 

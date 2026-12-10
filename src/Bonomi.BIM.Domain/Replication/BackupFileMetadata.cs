@@ -14,4 +14,8 @@ public sealed record BackupFileMetadata(
     decimal LastLsn,
     Guid RecoveryForkId,
     DateTimeOffset FinishedAt,
-    bool ChecksumVerified);
+    bool ChecksumVerified)
+{
+    /// <summary>Fork em que o log começa. Difere de <see cref="RecoveryForkId"/> no primeiro log depois de um RECOVERY (failover).</summary>
+    public Guid? FirstRecoveryForkId { get; init; }
+}
