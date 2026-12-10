@@ -1838,6 +1838,10 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                             b1.Property<Guid>("Id")
                                 .HasColumnType("uuid");
 
+                            b1.Property<string>("AgentEndpoint")
+                                .HasMaxLength(255)
+                                .HasColumnType("character varying(255)");
+
                             b1.Property<Guid>("GroupId")
                                 .HasColumnType("uuid");
 

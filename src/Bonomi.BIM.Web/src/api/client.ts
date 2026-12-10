@@ -117,8 +117,8 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
       request<SyncOperation[]>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/operations?take=100`),
     createSyncGroup: (body: CreateSyncGroup) => request<SyncGroup>('POST', '/api/v1/sync-groups', body),
     pauseSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/pause`),
-    changeShippingPath: (groupId: string, memberId: string, shippingPath: string) =>
-      request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/shipping-path`, { shippingPath }),
+    changeShippingPath: (groupId: string, memberId: string, shippingPath: string, agentEndpoint: string | null = null) =>
+      request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/shipping-path`, { shippingPath, agentEndpoint }),
     removeSyncGroup: (groupId: string, reason: string) =>
       request<void>('DELETE', `/api/v1/sync-groups/${encodeURIComponent(groupId)}?reason=${encodeURIComponent(reason)}`),
     browseFolders: (serverId: string) => request<OperationAccepted>('POST', `/api/v1/servers/${encodeURIComponent(serverId)}/shipping-folders/browse`),

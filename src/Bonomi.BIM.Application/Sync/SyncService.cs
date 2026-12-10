@@ -82,7 +82,8 @@ public sealed class SyncService(
         var group = ReplicationGroup.Create(new ReplicationGroupDefinition(
             primary.EnvironmentId, req.Name, primary.Id, req.Secondaries.Select(s => s.ServerId).ToList(),
             req.SynchronizationIntervalSeconds, new LagThresholds(req.WarningLagSeconds, req.CriticalLagSeconds), FailoverMode.Manual,
-            selected.Select(d => d.Name).ToList(), req.Secondaries.GroupBy(s => s.ServerId).ToDictionary(g => g.Key, g => g.First().ShippingPath)), now);
+            selected.Select(d => d.Name).ToList(), req.Secondaries.GroupBy(s => s.ServerId).ToDictionary(g => g.Key, g => g.First().ShippingPath ?? ""),
+            req.Secondaries.GroupBy(s => s.ServerId).ToDictionary(g => g.Key, g => g.First().AgentEndpoint)), now);
         await sync.AddGroupAsync(group, ct);
 
         // Base da réplica (RF083): um backup completo novo de cada banco, enviado pelo primário aos secundários.
@@ -132,20 +133,31 @@ public sealed class SyncService(
     }
 
     /// <summary>Corrige a pasta de entrega de um secundário (SDD §21.4). O primário reenvia os backups para a pasta nova.</summary>
-    public async Task<SyncGroupDto> ChangeShippingPathAsync(Guid groupId, Guid memberId, string shippingPath, Actor actor, CancellationToken ct)
+    public Task<SyncGroupDto> ChangeShippingPathAsync(Guid groupId, Guid memberId, string shippingPath, Actor actor, CancellationToken ct)
+        => ChangeAsync(groupId, memberId, actor, (g, now) => g.ChangeShippingPath(memberId, shippingPath ?? "", now), ct);
+
+    /// <summary>Pasta e modo de envio do secundário (SDD §21.4, §23): com endpoint do agente, envio direto por mTLS.</summary>
+    public Task<SyncGroupDto> ChangeShippingPathAsync(Guid groupId, Guid memberId, ChangeShippingPathRequest req, Actor actor, CancellationToken ct)
+        => ChangeAsync(groupId, memberId, actor, (g, now) => g.ChangeShippingPath(memberId, req.ShippingPath ?? "", now, req.AgentEndpoint), ct);
+
+    private async Task<SyncGroupDto> ChangeAsync(Guid groupId, Guid memberId, Actor actor, Func<ReplicationGroup, DateTimeOffset, bool> change, CancellationToken ct)
     {
         var now = clock.UtcNow;
         var g = await sync.GetGroupAsync(groupId, ct) ?? throw new NotFoundException("Grupo não encontrado.");
-        var before = g.Members.FirstOrDefault(m => m.Id == memberId)?.ShippingPath;
-        if (g.ChangeShippingPath(memberId, shippingPath ?? "", now))
+        var m = g.Members.FirstOrDefault(x => x.Id == memberId);
+        var before = Describe(m);
+        if (change(g, now))
         {
             await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "sync.group.shipping-path", $"sync-group/{g.Id}", "Success",
-                $"nome={g.Name} membro={memberId} antes={before} depois={shippingPath!.Trim()}", now), ct);
+                $"nome={g.Name} membro={memberId} antes={before} depois={Describe(m)}", now), ct);
             await servers.SaveChangesAsync(ct);
             await _notifier.SyncChangedAsync(g.Id, ct);
         }
         return await ToDtoAsync(g, ct);
     }
+
+    private static string Describe(ReplicationMember? m)
+        => m is null ? "" : m.AgentEndpoint is { } e ? $"direto:{e}{(m.ShippingPath is { } p ? " " + p : "")}" : m.ShippingPath ?? "";
 
     /// <summary>Exclui o grupo (SDD §21.4): os agentes param de enviar e restaurar. As cópias nos secundários ficam como estão.</summary>
     public async Task RemoveGroupAsync(Guid groupId, string reason, Actor actor, CancellationToken ct)
@@ -207,20 +219,42 @@ public sealed class SyncService(
             var assignment = member.Role switch
             {
                 MemberRole.Primary => new SyncAssignment(g.Id, g.Name, "Primary", g.Databases.ToList(),
-                    g.Members.Where(m => m.Role == MemberRole.Secondary && m.ShippingPath is not null).Select(m => m.ShippingPath!).ToList(),
+                    g.Members.Where(m => m.Role == MemberRole.Secondary && m.AgentEndpoint is null && m.ShippingPath is not null).Select(m => m.ShippingPath!).ToList(),
                     g.IsPaused, g.SynchronizationIntervalSeconds, g.Generation, primaryEndpoint,
                     // Failover automático (SDD §22.5): o primário se isola sozinho quando pedido ou quando fica isolado.
                     Automatic: g.FailoverMode == FailoverMode.Automatic,
                     FenceRequested: g.FailoverMode == FailoverMode.Automatic && g.SuspectedSince is not null,
-                    PeerEndpoints: g.Members.Where(m => m.Role == MemberRole.Secondary && m.SqlEndpoint is not null).Select(m => m.SqlEndpoint!).ToList()),
+                    PeerEndpoints: g.Members.Where(m => m.Role == MemberRole.Secondary && m.SqlEndpoint is not null).Select(m => m.SqlEndpoint!).ToList(),
+                    Targets: await TargetsAsync(g, ct)),
                 MemberRole.Secondary => new SyncAssignment(g.Id, g.Name, "Secondary", g.Databases.ToList(), [], g.IsPaused,
-                    g.SynchronizationIntervalSeconds, g.Generation, primaryEndpoint),
+                    g.SynchronizationIntervalSeconds, g.Generation, primaryEndpoint, AllowedSenders: await SendersAsync(g, ct)),
                 // Antigo primário isolado (CT013): o agente põe os bancos em READ_ONLY e não envia nada.
                 _ => new SyncAssignment(g.Id, g.Name, "Fenced", g.Databases.ToList(), [], g.IsPaused, g.SynchronizationIntervalSeconds, g.Generation, null)
             };
             result.Add(assignment);
         }
         return result;
+    }
+
+    /// <summary>Destinos do primário (SDD §23): envio direto leva o agente e o thumbprint vigente do receptor.</summary>
+    private async Task<IReadOnlyList<ShippingTarget>> TargetsAsync(ReplicationGroup g, CancellationToken ct)
+    {
+        var list = new List<ShippingTarget>();
+        foreach (var m in g.Members.Where(m => m.Role == MemberRole.Secondary && (m.AgentEndpoint is not null || m.ShippingPath is not null)))
+        {
+            var agent = m.AgentEndpoint is null ? null : (await servers.GetAsync(m.ServerId, ct))?.Agent;
+            var usable = agent is { IsRevoked: false, CertificateThumbprint: not null };
+            list.Add(new ShippingTarget(m.ServerId, m.ShippingPath, m.AgentEndpoint, usable ? agent!.Id : null, usable ? agent!.CertificateThumbprint : null));
+        }
+        return list;
+    }
+
+    /// <summary>Quem o receptor do secundário aceita: só o agente do primário atual, pelo certificado vigente (SDD §23.2, D15/D16).</summary>
+    private async Task<IReadOnlyList<PeerSender>> SendersAsync(ReplicationGroup g, CancellationToken ct)
+    {
+        var primary = g.Members.FirstOrDefault(m => m.Id == g.PrimaryMemberId);
+        var agent = primary is null ? null : (await servers.GetAsync(primary.ServerId, ct))?.Agent;
+        return agent is { IsRevoked: false, CertificateThumbprint: { } thumb } ? [new PeerSender(agent.Id, thumb)] : [];
     }
 
     public async Task ReportStatusAsync(Guid agentId, string thumbprint, SyncStatusReport report, CancellationToken ct)
@@ -324,7 +358,7 @@ public sealed class SyncService(
             ReplicaHealth.Worst(replicas.Select(r => Enum.Parse<SynchronizationState>(r.State))).ToString(), g.IsPaused,
             g.SynchronizationIntervalSeconds, g.WarningLagSeconds, g.CriticalLagSeconds,
             replicas.Max(r => r.LagSeconds), g.LastSuccessfulRestoreAt, replicas, g.CreatedAt, g.Generation, g.WriteEndpoint,
-            g.Members.Select(m => new SyncMemberDto(m.Id, m.ServerId, names.GetValueOrDefault(m.ServerId, ""), m.Role.ToString(), m.SqlEndpoint, m.ShippingPath)).ToList(),
+            g.Members.Select(m => new SyncMemberDto(m.Id, m.ServerId, names.GetValueOrDefault(m.ServerId, ""), m.Role.ToString(), m.SqlEndpoint, m.ShippingPath, m.AgentEndpoint)).ToList(),
             await WitnessesAsync(g, ct));
     }
 

@@ -218,4 +218,67 @@ public class ReplicationGroupEditTests
         Assert.Equal("pasta errada", g.RemovalReason);
         Assert.Throws<DomainException>(() => g.ChangeShippingPath(g.MemberFor(SyncData.Sql02)!.Id, "/x", SyncData.Now));
     }
+
+    // Sprint 13 (SDD §23): envio direto entre agentes.
+    [Fact]
+    public void Agent_endpoint_switches_the_member_to_direct_shipping()
+    {
+        var g = SyncData.Group();
+        var m = g.MemberFor(SyncData.Sql02)!;
+        Assert.Null(m.AgentEndpoint);
+        Assert.True(g.ChangeShippingPath(m.Id, "/ship/inbox", SyncData.Now.AddMinutes(1), " agent02:8444 "));
+        Assert.Equal("agent02:8444", m.AgentEndpoint);
+        Assert.Equal("/ship/inbox", m.ShippingPath);
+        Assert.False(g.ChangeShippingPath(m.Id, "/ship/inbox", SyncData.Now, "agent02:8444")); // idempotente
+        Assert.True(g.ChangeShippingPath(m.Id, "/ship/inbox", SyncData.Now, null)); // volta para a pasta compartilhada
+        Assert.Null(m.AgentEndpoint);
+    }
+
+    [Theory]
+    [InlineData("agent02")]
+    [InlineData("agent02:0")]
+    [InlineData("agent 02:8444")]
+    [InlineData("\\\\x\\y:8444")]
+    public void Invalid_agent_endpoint_is_rejected(string endpoint)
+    {
+        var g = SyncData.Group();
+        Assert.Throws<DomainException>(() => g.ChangeShippingPath(g.MemberFor(SyncData.Sql02)!.Id, "/ship/inbox", SyncData.Now, endpoint));
+    }
+
+    [Fact]
+    public void Failover_settings_record_agent_endpoints_for_any_member()
+    {
+        var g = SyncData.Group();
+        g.ConfigureFailover(new Dictionary<Guid, string> { [SyncData.Sql01] = "sql01:1433", [SyncData.Sql02] = "sql02:1433" }, [],
+            SyncData.Now, new Dictionary<Guid, string?> { [SyncData.Sql01] = "agent01:8444", [SyncData.Sql02] = "agent02:8444" });
+        Assert.Equal("agent01:8444", g.MemberFor(SyncData.Sql01)!.AgentEndpoint);
+        Assert.Equal("agent02:8444", g.MemberFor(SyncData.Sql02)!.AgentEndpoint);
+        Assert.Throws<DomainException>(() => g.ConfigureFailover(new Dictionary<Guid, string>(), [], SyncData.Now,
+            new Dictionary<Guid, string?> { [Guid.NewGuid()] = "x:8444" }));
+    }
+
+    [Fact]
+    public void Group_can_be_created_with_direct_shipping()
+    {
+        var d = new ReplicationGroupDefinition(Guid.NewGuid(), "G", SyncData.Sql01, [SyncData.Sql02], 10, new LagThresholds(120, 600),
+            FailoverMode.Manual, ["LabDb"], new Dictionary<Guid, string> { [SyncData.Sql02] = "/ship/inbox" },
+            new Dictionary<Guid, string?> { [SyncData.Sql02] = "agent02:8444" });
+        var g = ReplicationGroup.Create(d, SyncData.Now);
+        Assert.Equal("agent02:8444", g.MemberFor(SyncData.Sql02)!.AgentEndpoint);
+    }
+
+    [Fact]
+    public void Direct_shipping_does_not_need_a_shared_folder()
+    {
+        // O receptor grava na pasta de entrada configurada no próprio agente do secundário (SDD §23.2, D17).
+        var g = SyncData.Group();
+        var m = g.MemberFor(SyncData.Sql02)!;
+        Assert.True(g.ChangeShippingPath(m.Id, "", SyncData.Now, "agent02:8444"));
+        Assert.Null(m.ShippingPath);
+        Assert.Throws<DomainException>(() => g.ChangeShippingPath(m.Id, "", SyncData.Now, null));
+
+        var d = new ReplicationGroupDefinition(Guid.NewGuid(), "G", SyncData.Sql01, [SyncData.Sql02], 10, new LagThresholds(120, 600),
+            FailoverMode.Manual, ["LabDb"], new Dictionary<Guid, string>(), new Dictionary<Guid, string?> { [SyncData.Sql02] = "agent02:8444" });
+        Assert.Null(ReplicationGroup.Create(d, SyncData.Now).MemberFor(SyncData.Sql02)!.ShippingPath);
+    }
 }

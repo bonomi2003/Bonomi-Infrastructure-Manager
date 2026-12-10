@@ -200,6 +200,26 @@ public sealed class FailoverAgentLoopTests : IDisposable
         Assert.Equal(["LabDb", "LabDb"], _restorer.Cleared);
     }
 
+    [Fact, Trait("Req", "RF085")]
+    public async Task Planned_fence_in_direct_mode_ships_the_tail_log_to_the_target_agent()
+    {
+        _sql.Databases["LabDb"] = new DatabaseStatus("ONLINE", false, "MULTI_USER");
+        var file = Path.Combine(_state, "t.trn");
+        await File.WriteAllBytesAsync(file, [1, 2, 3]);
+        _source.Backups["LabDb"] = [new ShippableBackup(new BackupManifest(1, "LabDb", "TransactionLog", "t.trn", 3,
+            "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81", Guid.NewGuid(), 100, 1200, 100, Guid.NewGuid(), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow), file)];
+        var peers = new FakePeerShipper();
+        var target = new ShippingTarget(Guid.NewGuid(), null, "agent02:8444", Guid.NewGuid(), "TH");
+        var actions = new FailoverActions(_sql, _source, new BackupShipper(), _restorer, (_, _) => Task.FromResult((true, (string?)null)), "/b", peers);
+
+        var lsns = await actions.FenceAsync(new FenceCommandPayload(["LabDb"], "", target, Group, 3), default);
+
+        var call = Assert.Single(peers.Calls);
+        Assert.Equal(target, call.Target);
+        Assert.Equal(3, call.Generation);
+        Assert.Equal("1200", lsns["LabDb"]);
+    }
+
     [Fact]
     public async Task Fence_fails_when_the_tail_log_fails()
     {

@@ -1,3 +1,4 @@
+using Bonomi.BIM.Contracts.Sync;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Sockets;
@@ -146,7 +147,7 @@ public sealed class FailoverActionException(string message) : Exception(message)
 /// interrupção não refaz nada que já aconteceu (CT024).
 /// </summary>
 public sealed class FailoverActions(IFailoverSql sql, IShippingSource? source, BackupShipper shipper, IReplicaRestorer? restorer,
-    Func<string, CancellationToken, Task<(bool Ok, string? Error)>> tailLog, string serverBackupDirectory)
+    Func<string, CancellationToken, Task<(bool Ok, string? Error)>> tailLog, string serverBackupDirectory, IPeerShipper? peerShipper = null)
 {
     /// <summary>Troca planejada: tail-log NORECOVERY (o banco vira RESTORING) e envio ao alvo. Devolve o último LSN por banco.</summary>
     public async Task<Dictionary<string, string>> FenceAsync(FenceCommandPayload p, CancellationToken ct)
@@ -164,7 +165,14 @@ public sealed class FailoverActions(IFailoverSql sql, IShippingSource? source, B
             else if (status.State != "RESTORING") throw new FailoverActionException($"Banco {db} está {status.State}.");
 
             var backups = await source.ListShippableAsync(db, ct);
-            var ship = await shipper.ShipAsync(db, backups, p.Destination, ct);
+            ShipResult ship;
+            if (p.Target is { AgentEndpoint: not null } target)
+            {
+                if (peerShipper is null) throw new FailoverActionException("Este agente não tem o envio direto habilitado.");
+                var assignment = new SyncAssignment(p.GroupId, "", "Primary", p.Databases, [], false, 0, p.Generation);
+                ship = await peerShipper.ShipAsync(target, assignment, db, backups, ct);
+            }
+            else ship = await shipper.ShipAsync(db, backups, p.Destination, ct);
             if (ship.Error is not null) throw new FailoverActionException($"Envio de {db} falhou: {ship.Error}");
             var last = backups.Where(b => !b.Manifest.IsFull).MaxBy(b => b.Manifest.LastLsn)
                 ?? throw new FailoverActionException($"Nenhum backup de log de {db} para enviar.");

@@ -349,6 +349,37 @@ public partial class FailoverServiceTests
         Assert.Equal(["/ship/sql01"], primaryAssignment.Destinations);
     }
 
+    [Fact, Trait("Req", "RF085")]
+    public async Task Planned_switchover_in_direct_mode_ships_to_the_target_agent_and_keeps_the_former_primary()
+    {
+        await SetupAsync();
+        await _sut.ConfigureAsync(_group.Id, new FailoverSettingsRequest(
+            [new MemberEndpointRequest(_sql01.ServerId, "sql01:1433", "agent01:8444"), new MemberEndpointRequest(_sql02.ServerId, "sql02:1433", "agent02:8444")],
+            [_witness.ServerId]), Dba, default);
+        var op = await ApprovedAndRunningAsync(new CreateFailoverRequest(_group.Id, _sql02.ServerId, true, null, null, null));
+        await _sut.AdvanceAsync(op.Id, default);
+
+        var fence = Command(AgentCommandType.FenceServer);
+        Assert.Contains("agent02:8444", fence.Payload);
+        Assert.Contains(_sql02.Thumb, fence.Payload);
+        Finish(fence, """{"LabDb":"1200"}""");
+        await _sut.AdvanceAsync(op.Id, default);
+        Finish(Command(AgentCommandType.RestoreLog), """{"LabDb":{"lsn":"1200","recoveryPoint":"2026-12-09T12:00:00+00:00"}}""");
+        await _sut.AdvanceAsync(op.Id, default);
+        Finish(Command(AgentCommandType.PromoteReplica));
+        await _sut.AdvanceAsync(op.Id, default);
+        Finish(Command(AgentCommandType.ValidatePrimary));
+        await _sut.AdvanceAsync(op.Id, default);
+
+        Assert.Equal("Succeeded", (await _sut.GetAsync(op.Id, default))!.Status);
+        var former = _sync.Groups.Single().MemberFor(_sql01.ServerId)!;
+        Assert.Equal(MemberRole.Secondary, former.Role);
+        Assert.Null(former.ShippingPath);
+        var target = Assert.Single(Assert.Single(await _syncService.GetAssignmentsAsync(_sql02.AgentId, _sql02.Thumb, default)).Targets!);
+        Assert.Equal("agent01:8444", target.AgentEndpoint);
+        Assert.Equal(_sql01.Thumb, target.PeerThumbprint);
+    }
+
     [Fact, Trait("Req", "RF111")]
     public async Task Planned_switchover_requires_the_primary_online()
     {

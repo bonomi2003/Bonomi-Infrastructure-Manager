@@ -1440,6 +1440,63 @@ Achados que mudaram o desenho:
 3. **Topologia do teste de rede.** Isolar o agente junto com o SQL numa rede vazia também corta o agente do próprio SQL,
    o que não acontece num servidor real (agente e SQL na mesma máquina). O cenário cria uma rede só dos dois.
 
+## 23. Sprint 13 — Envio de backups direto entre agentes (D6, RF085)
+
+### 23.1 Problema
+
+A pasta de entrega (D6, §15.2) exige que o primário enxergue a pasta de entrada do secundário por SMB/NFS. Isso
+abre um compartilhamento entre servidores, depende de credenciais do sistema operacional e foi o que travou o grupo
+do laboratório (caminho UNC num agente Linux, §21). Com o envio direto, o primário fala só com o agente do
+secundário, pelo mesmo tipo de canal mTLS que os agentes já usam com o BIM.
+
+### 23.2 Decisões
+
+| # | Decisão |
+| --- | --- |
+| D14 | O agente pode abrir um **receptor** gRPC (HTTP/2 + TLS) na porta `Agent:Peer:Port` (padrão 8444, 0 = desligado), em `Agent:Peer:Bind`. Certificado de cliente obrigatório nos dois sentidos. |
+| D15 | Confiança entre agentes = cadeia até a CA do BIM **e** thumbprint vigente fixado pelo BIM. O BIM manda, na atribuição, o thumbprint de quem pode enviar (para o secundário) e de quem recebe (para o primário). Agente revogado ou com certificado trocado perde o acesso no próximo ciclo. |
+| D16 | O receptor só aceita do primário da **geração atual** do grupo. Um antigo primário isolado (geração menor) não consegue entregar nada: barreira extra contra split-brain. |
+| D17 | O formato no destino é o mesmo da pasta de entrega: `{pasta}/{banco}/{arquivo}` + manifesto, `.partial`, SHA-256 conferido, rename e manifesto por último. O `RestoreWorker` não muda. O receptor grava na pasta de entrada **local** do próprio secundário (`Agent:SqlServer:InboxDirectory`, ou `LocalInboxDirectory` quando o agente a vê em outro caminho). |
+| D18 | Certificados de agente passam a ter EKU `clientAuth` + `serverAuth`. Agente com certificado antigo (só `clientAuth`) renova sozinho no próximo ciclo e só então liga o receptor. |
+| D19 | O modo é por membro: com `AgentEndpoint` preenchido, o envio para aquele membro é direto; sem, continua pela pasta (compatível com os grupos existentes). |
+
+### 23.3 Protocolo (`peer_shipping.proto`)
+
+- `Has(group_id, generation, database, file_name, sha256) → exists`: o primário pergunta antes de mandar (idempotente).
+- `Ship(stream ShipChunk) → ShipReply`: a primeira mensagem traz o cabeçalho (grupo, geração, manifesto); as
+  seguintes, blocos de até 256 KB. O receptor grava em `.partial`, confere tamanho e SHA-256, renomeia e grava o
+  manifesto. Falha devolve o motivo e apaga o `.partial`.
+- Autorização no receptor: certificado do cliente válido pela CA, `CN` = servidor primário do grupo na atribuição
+  em cache, thumbprint igual ao fixado, papel local `Secondary` no grupo e geração igual. Nome de banco e de
+  arquivo são validados (só os bancos do grupo, nome sem separadores de caminho).
+
+### 23.4 Modelo e API
+
+- `ReplicationMember.AgentEndpoint` (`host:porta` do receptor do agente daquele servidor).
+- `PUT /sync-groups/{id}/failover-settings`: cada endpoint ganha `agentEndpoint` opcional.
+- Cadastro do grupo e `PUT .../members/{memberId}/shipping-path`: `agentEndpoint` opcional.
+- Atribuição do primário: `Targets` = [{membro, pasta, `agentEndpoint`, servidor, thumbprint}].
+  Atribuição do secundário: `AllowedSenders` = [{servidor, thumbprint}] (o primário atual).
+- Tela Sincronização: no cadastro/edição da réplica, "Envio: pasta compartilhada | direto entre agentes" com o
+  endpoint do agente. No modo direto não há pasta: o secundário recebe na sua pasta de entrada local.
+- Troca planejada no modo direto: o passo `FencePrimary` manda ao antigo primário o alvo (`ShippingTarget` com
+  thumbprint e geração base) e o tail-log vai pelo receptor do alvo. Sem pasta informada, o antigo primário vira
+  secundário se tiver `AgentEndpoint`; sem pasta e sem endpoint a promoção planejada é recusada.
+- Reconstrução (failback) no modo direto não pede pasta. Failover não planejado continua isolando o antigo primário
+  (Fenced), com ou sem endpoint.
+- Tela Failover: endereço do agente de cada membro nas configurações; reconstrução sem pasta quando o membro tem
+  envio direto.
+
+### 23.5 Testes
+
+| Camada | Testes |
+| --- | --- |
+| Domínio | endpoint do agente validado (`host:porta`); troca de envio auditada; atribuição monta alvos e remetentes |
+| Agente | receptor grava atômico e confere hash; rejeita thumbprint desconhecido, geração antiga, banco fora do grupo e nome com caminho; `Has` evita reenvio; primário usa o envio direto quando há endpoint e a pasta quando não há; certificado sem `serverAuth` pede renovação |
+| Integração | dois agentes com certificados reais da CA trocando um backup por mTLS em `localhost` |
+| API | `agentEndpoint` no cadastro e nas configurações; atribuições com thumbprints |
+| Laboratório | `deploy/lab/direct_shipping_e2e.py`: grupo LAB no modo direto, troca planejada ida e volta sem pasta. Passou em 2026-12-10 (RPO 0, RTO 38 s e 39 s). |
+
 ## 24. Sprint 14 — Docker completo (RF038, RF039, RF041–RF044)
 
 ### 24.1 Problema

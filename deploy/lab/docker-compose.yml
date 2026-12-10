@@ -171,6 +171,7 @@ services:
       Agent__SqlServer__ConnectionString: Server=sql01;User Id=sa;Password=${LAB_SA_PASSWORD:-Lab!Sql-Senha-2026};TrustServerCertificate=True
       Agent__SqlServer__BackupDirectory: /var/opt/mssql/backup
       Agent__SqlServer__InboxDirectory: /var/opt/mssql/inbox
+      Agent__Peer__Port: "8444"
       Agent__SqlServer__LogIntervalSeconds: "30"
       Agent__SqlServer__MonitorIntervalSeconds: "15"
       Agent__SqlServer__ShippingRoots__0: /ship   # o que o botão Procurar pode listar (SDD §21.5)
@@ -198,6 +199,7 @@ services:
       Agent__SqlServer__ConnectionString: Server=sql02;User Id=sa;Password=${LAB_SA_PASSWORD:-Lab!Sql-Senha-2026};TrustServerCertificate=True
       Agent__SqlServer__BackupDirectory: /var/opt/mssql/backup
       Agent__SqlServer__InboxDirectory: /var/opt/mssql/inbox
+      Agent__Peer__Port: "8444"
       Agent__SqlServer__LogIntervalSeconds: "30"
       Agent__SqlServer__MonitorIntervalSeconds: "15"
       Agent__SqlServer__ShippingRoots__0: /ship

@@ -193,7 +193,7 @@ function RequestDialog({ open, group, onClose, api, onDone }: {
             </>
           )}
           <TextField label="Pasta de entrega no antigo primário" value={path} onChange={(e) => setPath(e.target.value)}
-            helperText="Para o antigo primário virar réplica depois. Opcional." />
+            helperText="Para o antigo primário virar réplica depois. Opcional; com envio direto configurado, deixe em branco." />
           {validation && (
             <Alert severity={validation.allowed ? 'success' : 'warning'}>
               {validation.allowed ? 'Pode prosseguir.' : validation.reasons.join(' ')}
@@ -218,6 +218,7 @@ function RebuildDialog({ member, group, api, onClose, onDone }: {
 }) {
   const [path, setPath] = useState(member.shippingPath ?? '');
   const [error, setError] = useState<string | null>(null);
+  const direct = !!member.agentEndpoint;
   const submit = async () => {
     setError(null);
     try { await api.requestRebuild(group.id, member.serverId, path.trim()); onDone(); } catch (e) { setError(errorText(e)); }
@@ -231,13 +232,15 @@ function RebuildDialog({ member, group, api, onClose, onDone }: {
             Os bancos de {member.serverName} são copiados para a pasta preserved/ (transações divergentes) e removidos. Depois ele volta
             como réplica de {group.primaryServerName} a partir de um backup completo novo.
           </Alert>
-          <TextField label="Pasta de entrega" value={path} onChange={(e) => setPath(e.target.value)} />
+          {direct
+            ? <Alert severity="success">{`Envio direto para ${member.agentEndpoint}: não precisa de pasta compartilhada.`}</Alert>
+            : <TextField label="Pasta de entrega" value={path} onChange={(e) => setPath(e.target.value)} />}
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Fechar</Button>
-        <Button variant="contained" onClick={submit} disabled={!path.trim()}>Reconstruir</Button>
+        <Button variant="contained" onClick={submit} disabled={!direct && !path.trim()}>Reconstruir</Button>
       </DialogActions>
     </Dialog>
   );
@@ -249,6 +252,8 @@ function SettingsDialog({ group, servers, api, onClose, onDone }: {
   const members = group.members ?? [];
   const [endpoints, setEndpoints] = useState<Record<string, string>>(
     Object.fromEntries(members.map((m) => [m.serverId, m.sqlEndpoint ?? ''])));
+  const [agents, setAgents] = useState<Record<string, string>>(
+    Object.fromEntries(members.map((m) => [m.serverId, m.agentEndpoint ?? ''])));
   const [witnesses, setWitnesses] = useState<string[]>((group.witnesses ?? []).map((w) => w.serverId));
   const [error, setError] = useState<string | null>(null);
   const candidates = servers.filter((s) => !members.some((m) => m.serverId === s.id));
@@ -257,7 +262,11 @@ function SettingsDialog({ group, servers, api, onClose, onDone }: {
     setError(null);
     try {
       await api.saveFailoverSettings(group.id, {
-        endpoints: members.map((m) => ({ serverId: m.serverId, sqlEndpoint: (endpoints[m.serverId] ?? '').trim() })),
+        endpoints: members.map((m) => {
+          const agent = (agents[m.serverId] ?? '').trim();
+          const e = { serverId: m.serverId, sqlEndpoint: (endpoints[m.serverId] ?? '').trim() };
+          return agent ? { ...e, agentEndpoint: agent } : e;
+        }),
         witnessServerIds: witnesses,
       });
       onDone();
@@ -274,6 +283,14 @@ function SettingsDialog({ group, servers, api, onClose, onDone }: {
           {members.map((m) => (
             <TextField key={m.serverId} label={`Endpoint SQL de ${m.serverName}`} value={endpoints[m.serverId] ?? ''}
               onChange={(e) => setEndpoints({ ...endpoints, [m.serverId]: e.target.value })} />
+          ))}
+          <Typography variant="body2" color="text.secondary">
+            Envio direto entre agentes (opcional): host:porta do recebedor de cada agente. Com ele, a troca planejada e a reconstrução
+            não precisam de pasta compartilhada.
+          </Typography>
+          {members.map((m) => (
+            <TextField key={`a-${m.serverId}`} label={`Endereço do agente de ${m.serverName}`} value={agents[m.serverId] ?? ''}
+              placeholder="agente:8444" onChange={(e) => setAgents({ ...agents, [m.serverId]: e.target.value })} />
           ))}
           <FormLabel>Testemunhas (votam no quórum; mínimo de 3 votantes contando o BIM)</FormLabel>
           <FormGroup>
