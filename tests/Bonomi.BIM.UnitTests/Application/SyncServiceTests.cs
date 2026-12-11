@@ -176,6 +176,52 @@ public class SyncServiceTests
         Assert.Contains("agent02:8444", entry.Details);
     }
 
+    [Fact] // SDD §35, D70: terceira réplica (Malta) sem refazer a do SRV-2.
+    public async Task A_secondary_is_added_to_an_existing_group_without_touching_the_others()
+    {
+        var (primary, secondary, group) = await GroupAsync();
+        var third = await AgentAsync("SQL-03");
+        var fullsBefore = _commands.Commands.Count(c => c.CommandType == AgentCommandType.BackupFull);
+
+        var dto = await _sut.AddSecondaryAsync(group.Id, new SyncSecondaryRequest(third.ServerId, "", "agent03:8444"), Dba, default);
+
+        Assert.Equal(3, dto.Members!.Count);
+        Assert.Equal(2, dto.Members.Count(m => m.Role == "Secondary"));
+        Assert.Equal("agent03:8444", dto.Members.Single(m => m.ServerId == third.ServerId).AgentEndpoint);
+        Assert.Equal(group.Generation, dto.Generation);
+        var p = Assert.Single(await _sut.GetAssignmentsAsync(primary.AgentId, primary.Thumb, default));
+        Assert.Equal([@"\\SQL-02\bim-inbox"], p.Destinations);
+        Assert.Equal(2, p.Targets!.Count);
+        Assert.Equal("agent03:8444", p.Targets.Single(x => x.ServerId == third.ServerId).AgentEndpoint);
+        var t = Assert.Single(await _sut.GetAssignmentsAsync(third.AgentId, third.Thumb, default));
+        Assert.Equal("Secondary", t.Role);
+        Assert.Equal(primary.AgentId, Assert.Single(t.AllowedSenders!).AgentId);
+        Assert.Single(await _sut.GetAssignmentsAsync(secondary.AgentId, secondary.Thumb, default));
+        // O novo membro começa pelos completos que o primário já envia: nenhum backup extra.
+        Assert.Equal(fullsBefore, _commands.Commands.Count(c => c.CommandType == AgentCommandType.BackupFull));
+        Assert.Contains(_audit.Entries, e => e.Action == "sync.group.add-secondary" && e.Details!.Contains("SQL-03"));
+        Assert.Contains($"sync:{group.Id}", _notifier.Events);
+    }
+
+    [Fact]
+    public async Task Adding_a_secondary_checks_the_same_rules_as_creating_the_group()
+    {
+        var (primary, secondary, group) = await GroupAsync();
+        var older = await AgentAsync("SQL-OLD", Db("Outro", version: "14.0.1000.169"));
+        var busy = await AgentAsync("SQL-BUSY", Db("FiadoDigital"));
+        var restoring = await AgentAsync("SQL-OK", Db("FiadoDigital", state: "RESTORING"));
+
+        await Assert.ThrowsAsync<DomainException>(() => _sut.AddSecondaryAsync(group.Id, new SyncSecondaryRequest(secondary.ServerId, "", "a:8444"), Dba, default));
+        await Assert.ThrowsAsync<DomainException>(() => _sut.AddSecondaryAsync(group.Id, new SyncSecondaryRequest(primary.ServerId, "", "a:8444"), Dba, default));
+        await Assert.ThrowsAsync<DomainException>(() => _sut.AddSecondaryAsync(group.Id, new SyncSecondaryRequest(older.ServerId, "", "a:8444"), Dba, default));
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.AddSecondaryAsync(group.Id, new SyncSecondaryRequest(busy.ServerId, "", "a:8444"), Dba, default));
+        await Assert.ThrowsAsync<DomainException>(() => _sut.AddSecondaryAsync(group.Id, new SyncSecondaryRequest(restoring.ServerId, "", ""), Dba, default));
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.AddSecondaryAsync(Guid.NewGuid(), new SyncSecondaryRequest(restoring.ServerId, "", "a:8444"), Dba, default));
+
+        var ok = await _sut.AddSecondaryAsync(group.Id, new SyncSecondaryRequest(restoring.ServerId, "", "a:8444"), Dba, default);
+        Assert.Equal(3, ok.Members!.Count);
+    }
+
     [Fact, Trait("Req", "CT022")]
     public async Task Assignments_require_the_agent_certificate()
     {

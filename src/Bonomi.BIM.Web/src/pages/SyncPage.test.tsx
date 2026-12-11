@@ -5,7 +5,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { act } from 'react';
 import { SyncPage } from './SyncPage';
 import { buildTheme } from '../theme';
-import type { CreateSyncGroup, Database, Replica, ServerSummary, SyncGroup, SyncOperation } from '../api/types';
+import type { CreateSyncGroup, Database, Replica, ServerSummary, SyncGroup, SyncOperation, SyncSecondary } from '../api/types';
 import { createFakeRealtime } from '../api/realtime';
 
 const replica = (extra: Partial<Replica> = {}): Replica => ({
@@ -29,6 +29,7 @@ const operations: SyncOperation[] = [
 
 const servers: ServerSummary[] = [
   { id: 's1', name: 'SQL-01', status: 'Online' }, { id: 's2', name: 'SQL-02', status: 'Online' },
+  { id: 's4', name: 'SRV-4', status: 'Online', privateIp: '10.8.0.14' },
 ];
 
 const db = (name: string, recoveryModel = 'Full'): Database => ({
@@ -51,6 +52,7 @@ function renderPage({ groups = [group()], canManage = true }: { groups?: SyncGro
   const createGroup = vi.fn((_: CreateSyncGroup) => Promise.resolve(group()));
   const changeShippingPath = vi.fn((_g: string, _m: string, _p: string, _a: string | null) => Promise.resolve(group()));
   const removeGroup = vi.fn((_g: string, _r: string) => Promise.resolve());
+  const addSecondary = vi.fn((_g: string, _b: SyncSecondary) => Promise.resolve(group()));
   const folders = {
     browseFolders: vi.fn((_: string) => Promise.resolve({ operationId: 'op1', status: 'Pending', operationType: 'BrowseFolders', message: '' })),
     testShippingPath: vi.fn((_: string, _p: string) => Promise.resolve({ operationId: 'op2', status: 'Pending', operationType: 'TestShippingPath', message: '' })),
@@ -60,13 +62,35 @@ function renderPage({ groups = [group()], canManage = true }: { groups?: SyncGro
     <ThemeProvider theme={buildTheme('dark')}>
       <SyncPage loadGroups={loadGroups} loadOperations={loadOperations} pause={pause} resume={resume} canManage={canManage}
         loadServers={loadServers} loadDatabases={loadDatabases} createGroup={createGroup} realtime={realtime}
-        changeShippingPath={changeShippingPath} removeGroup={removeGroup} folders={folders} />
+        changeShippingPath={changeShippingPath} removeGroup={removeGroup} folders={folders} addSecondary={addSecondary} />
     </ThemeProvider>,
   );
-  return { realtime, loadGroups, setGroups, loadOperations, pause, resume, createGroup, loadDatabases, changeShippingPath, removeGroup, folders };
+  return { realtime, loadGroups, setGroups, loadOperations, pause, resume, createGroup, loadDatabases, changeShippingPath, removeGroup, folders, addSecondary };
 }
 
 describe('SyncPage', () => {
+  it('adiciona um secundário a um grupo existente, direto pelo túnel (SDD §35)', async () => {
+    const user = userEvent.setup();
+    const { addSecondary } = renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Adicionar secundário a SQL-FIADO-01' }));
+    const dialog = await screen.findByRole('dialog');
+    const select = within(dialog).getByLabelText(/Servidor/);
+    // Primário e secundário atual não aparecem.
+    expect(within(select).queryByText('SQL-01')).not.toBeInTheDocument();
+    expect(within(select).queryByText('SQL-02')).not.toBeInTheDocument();
+    await user.selectOptions(select, 's4');
+    expect(within(dialog).getByLabelText(/Endereço do agente/)).toHaveValue('10.8.0.14:8444');
+    await user.click(within(dialog).getByRole('button', { name: 'Adicionar' }));
+    await waitFor(() => expect(addSecondary).toHaveBeenCalledWith('g1', { serverId: 's4', shippingPath: '', agentEndpoint: '10.8.0.14:8444' }));
+    expect(await screen.findByText(/SRV-4 entra como secundário/)).toBeInTheDocument();
+  });
+
+  it('não mostra "Adicionar secundário" sem permissão', async () => {
+    renderPage({ canManage: false });
+    await screen.findByText('SQL-FIADO-01');
+    expect(screen.queryByRole('button', { name: /Adicionar secundário/ })).not.toBeInTheDocument();
+  });
+
   it('mostra o grupo com estado, papéis, atraso, pendências e frequência (seção 7.5)', async () => {
     renderPage();
     const card = (await screen.findByText('SQL-FIADO-01')).closest('[data-testid="sync-group"]') as HTMLElement;

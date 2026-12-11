@@ -363,6 +363,14 @@ export interface ServerSummary {
   id: string;
   name: string;
   status: string;
+  privateIp?: string | null;
+}
+
+/** Secundário a incluir num grupo (SDD §35): pasta compartilhada ou endereço do agente para envio direto. */
+export interface SyncSecondary {
+  serverId: string;
+  shippingPath: string;
+  agentEndpoint?: string | null;
 }
 
 // ---- Sprint 7: aplicações, alertas, incidentes, notificações, auditoria (SDD §17) ----

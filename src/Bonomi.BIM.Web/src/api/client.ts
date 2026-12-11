@@ -1,7 +1,7 @@
 import type {
   AutomaticFailover, AutomaticFailoverSettings,
   ApplicationSettings, AuditVerification, Rehearsal, Backup, Container, ContainerAction, ContainerSettings, DockerStack, CreateDatabase, DiagnosticsKind, QueryOrder, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
-  ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
+  ServerSummary, SyncGroup, SyncOperation, SyncSecondary, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
   NotificationChannel, SaveChannel, AcronisIntegration, SaveAcronisIntegration, AcronisSyncResult, AcronisWorkload, AcronisAccount, SaveAcronisAccount, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore, ServerDetail, CreateServer, RegisterServerResult, MetricSample,
   EnvironmentInfo, ProjectInfo, SaveProject, SaveEnvironment,
@@ -121,6 +121,8 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     listSyncOperations: (groupId: string) =>
       request<SyncOperation[]>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/operations?take=100`),
     createSyncGroup: (body: CreateSyncGroup) => request<SyncGroup>('POST', '/api/v1/sync-groups', body),
+    addSyncSecondary: (groupId: string, body: SyncSecondary) =>
+      request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/secondaries`, body),
     pauseSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/pause`),
     changeShippingPath: (groupId: string, memberId: string, shippingPath: string, agentEndpoint: string | null = null) =>
       request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}/shipping-path`, { shippingPath, agentEndpoint }),

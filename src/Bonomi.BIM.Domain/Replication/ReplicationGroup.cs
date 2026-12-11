@@ -204,6 +204,26 @@ public sealed class ReplicationGroup
         return g;
     }
 
+    /// <summary>
+    /// SDD §35 (D70): novo secundário num grupo existente. Os outros membros e a geração não mudam; o novo começa
+    /// pelos completos que o primário já envia (desde o penúltimo completo).
+    /// </summary>
+    public ReplicationMember AddSecondary(Guid serverId, string? shippingPath, string? agentEndpoint, DateTimeOffset now)
+    {
+        if (IsRemoved) throw new DomainException("Grupo excluído.");
+        if (_members.Any(m => m.ServerId == serverId)) throw new DomainException("Este servidor já faz parte do grupo.");
+        if (WitnessServerIds.Contains(serverId)) throw new DomainException("Este servidor é testemunha do grupo.");
+        var endpoint = string.IsNullOrWhiteSpace(agentEndpoint) ? null : agentEndpoint.Trim();
+        CheckAgentEndpoint(endpoint);
+        var path = string.IsNullOrWhiteSpace(shippingPath) ? null : shippingPath.Trim();
+        if (path is null && endpoint is null) throw new DomainException("Informe a pasta de entrega ou o endpoint do agente.");
+        if (path?.Length > MaxPathLength) throw new DomainException("Pasta de entrega muito longa.");
+        var m = new ReplicationMember(Guid.CreateVersion7(now), serverId, MemberRole.Secondary, path) { AgentEndpoint = endpoint };
+        _members.Add(m);
+        UpdatedAt = now;
+        return m;
+    }
+
     public ReplicationMember? MemberFor(Guid serverId) => _members.FirstOrDefault(m => m.ServerId == serverId);
 
     /// <summary>Pausa a aplicação de logs nos secundários (RF092). Devolve false se já estava pausado.</summary>
