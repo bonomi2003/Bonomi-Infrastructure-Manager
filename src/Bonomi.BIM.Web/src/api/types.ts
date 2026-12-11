@@ -727,4 +727,11 @@ export interface AcronisWorkload {
   id: string; externalId: string; name: string; status: string; statusLevel: number; plans: string | null; hasBackupPlan: boolean;
   lastBackupRun: string | null; lastBackupSuccess: string | null; nextBackupRun: string | null; hoursSinceSuccess: number | null;
   serverId: string | null; serverName: string | null; removed: boolean; updatedAt: string;
+  integrationId: string; integrationName: string | null;
 }
+/** Uma conta do Acronis (SDD §32). O segredo nunca volta. */
+export interface AcronisAccount {
+  id: string; name: string; enabled: boolean; datacenterUrl: string; clientId: string; tenantId: string | null;
+  secretConfigured: boolean; lastSyncAt: string | null; lastAttemptAt: string | null; lastError: string | null; machines: number; syncMinutes: number;
+}
+export interface SaveAcronisAccount { name: string; enabled: boolean; datacenterUrl: string; clientId: string; tenantId: string | null; clientSecret: string | null }

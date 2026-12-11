@@ -13,18 +13,24 @@ namespace Bonomi.BIM.UnitTests.Application;
 
 internal sealed class InMemoryAcronisRepository : IAcronisRepository
 {
-    public AcronisIntegration? Integration { get; set; }
+    public List<AcronisIntegration> Integrations { get; } = new();
+    /// <summary>A conta original (id ...ac01), usada pelas rotas antigas.</summary>
+    public AcronisIntegration? Integration => Integrations.FirstOrDefault(i => i.Id == AcronisIntegration.SingletonId);
     public List<AcronisWorkload> Workloads { get; } = new();
-    public Task<AcronisIntegration?> GetIntegrationAsync(CancellationToken ct) => Task.FromResult(Integration);
-    public Task AddIntegrationAsync(AcronisIntegration integration, CancellationToken ct) { Integration = integration; return Task.CompletedTask; }
+    public Task<IReadOnlyList<AcronisIntegration>> ListIntegrationsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<AcronisIntegration>>(Integrations.ToList());
+    public Task AddIntegrationAsync(AcronisIntegration integration, CancellationToken ct) { Integrations.Add(integration); return Task.CompletedTask; }
+    public Task RemoveIntegrationAsync(AcronisIntegration integration, CancellationToken ct) { Integrations.Remove(integration); return Task.CompletedTask; }
     public Task<IReadOnlyList<AcronisWorkload>> ListWorkloadsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<AcronisWorkload>>(Workloads.ToList());
     public Task AddWorkloadAsync(AcronisWorkload workload, CancellationToken ct) { Workloads.Add(workload); return Task.CompletedTask; }
+    public Task RemoveWorkloadAsync(AcronisWorkload workload, CancellationToken ct) { Workloads.Remove(workload); return Task.CompletedTask; }
     public Task SaveChangesAsync(CancellationToken ct) => Task.CompletedTask;
 }
 
 internal sealed class FakeAcronisClient : IAcronisClient
 {
     public List<AcronisResourceStatus> Machines { get; } = new();
+    /// <summary>Máquinas por client id, para simular contas diferentes; sem entrada, usa <see cref="Machines"/>.</summary>
+    public Dictionary<string, List<AcronisResourceStatus>> ByClient { get; } = new();
     public string? Fail { get; set; }
     public List<AcronisConnection> Calls { get; } = new();
 
@@ -32,7 +38,8 @@ internal sealed class FakeAcronisClient : IAcronisClient
     {
         Calls.Add(connection);
         if (Fail is not null) throw new HttpRequestException(Fail);
-        return Task.FromResult<IReadOnlyList<AcronisResourceStatus>>(Machines.ToList());
+        var list = ByClient.TryGetValue(connection.ClientId, out var m) ? m : Machines;
+        return Task.FromResult<IReadOnlyList<AcronisResourceStatus>>(list.ToList());
     }
 }
 

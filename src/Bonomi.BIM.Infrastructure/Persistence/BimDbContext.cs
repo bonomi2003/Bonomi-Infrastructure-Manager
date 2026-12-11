@@ -480,6 +480,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
         {
             e.ToTable("acronis_integration");
             e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(AcronisIntegration.MaxNameLength);
             e.Property(x => x.DatacenterUrl).HasMaxLength(300);
             e.Property(x => x.ClientId).HasMaxLength(200);
             e.Property(x => x.TenantId).HasMaxLength(64);
@@ -492,7 +493,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.ToTable("acronis_workloads");
             e.HasKey(x => x.Id);
             e.Property(x => x.ExternalId).HasMaxLength(200);
-            e.HasIndex(x => x.ExternalId).IsUnique();
+            e.HasIndex(x => new { x.IntegrationId, x.ExternalId }).IsUnique();
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Status).HasMaxLength(50);
             e.Property(x => x.Plans).HasMaxLength(500);

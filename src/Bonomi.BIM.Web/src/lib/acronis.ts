@@ -50,3 +50,15 @@ export function integrationErrors(
   if (f.tenantId.trim() && !GUID.test(f.tenantId.trim())) errors.push('O tenant é um GUID do Acronis (ou deixe em branco).');
   return errors;
 }
+
+/** Validação da conta (SDD §32): nome obrigatório, até 80 caracteres e único, mais as regras da integração. */
+export function accountErrors(
+  f: { name: string; datacenterUrl: string; clientId: string; tenantId: string; clientSecret: string }, secretConfigured: boolean, otherNames: string[],
+): string[] {
+  const errors: string[] = [];
+  const name = f.name.trim();
+  if (!name) errors.push('Informe o nome da conta.');
+  else if (name.length > 80) errors.push('O nome tem no máximo 80 caracteres.');
+  else if (otherNames.some((n) => n.trim().toLowerCase() === name.toLowerCase())) errors.push('Já existe uma conta com esse nome.');
+  return [...errors, ...integrationErrors(f, secretConfigured)];
+}

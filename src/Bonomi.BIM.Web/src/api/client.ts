@@ -3,7 +3,7 @@ import type {
   ApplicationSettings, AuditVerification, Rehearsal, Backup, Container, ContainerAction, ContainerSettings, DockerStack, CreateDatabase, DiagnosticsKind, QueryOrder, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
-  NotificationChannel, SaveChannel, AcronisIntegration, SaveAcronisIntegration, AcronisSyncResult, AcronisWorkload, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore, ServerDetail, CreateServer, RegisterServerResult, MetricSample,
+  NotificationChannel, SaveChannel, AcronisIntegration, SaveAcronisIntegration, AcronisSyncResult, AcronisWorkload, AcronisAccount, SaveAcronisAccount, NotificationDelivery, AuditFilter, AuditPage, RestoreTest, BackupPolicy, SaveBackupPolicy, PointInTimeRequest, RecoveryWindow, PointInTimePlan, PointInTimeRestore, ServerDetail, CreateServer, RegisterServerResult, MetricSample,
   EnvironmentInfo, ProjectInfo, SaveProject, SaveEnvironment,
 } from './types';
 import { auditQuery } from '../lib/monitoring';
@@ -185,6 +185,13 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     testAcronis: () => request<AcronisSyncResult>('POST', '/api/v1/integrations/acronis/test'),
     syncAcronis: () => request<AcronisSyncResult>('POST', '/api/v1/integrations/acronis/sync'),
     listAcronisWorkloads: () => request<AcronisWorkload[]>('GET', '/api/v1/integrations/acronis/workloads'),
+    listAcronisAccounts: () => request<AcronisAccount[]>('GET', '/api/v1/integrations/acronis/accounts'),
+    createAcronisAccount: (body: SaveAcronisAccount) => request<AcronisAccount>('POST', '/api/v1/integrations/acronis/accounts', body),
+    updateAcronisAccount: (id: string, body: SaveAcronisAccount) =>
+      request<AcronisAccount>('PUT', `/api/v1/integrations/acronis/accounts/${encodeURIComponent(id)}`, body),
+    deleteAcronisAccount: (id: string) => request<void>('DELETE', `/api/v1/integrations/acronis/accounts/${encodeURIComponent(id)}`),
+    testAcronisAccount: (id: string) => request<AcronisSyncResult>('POST', `/api/v1/integrations/acronis/accounts/${encodeURIComponent(id)}/test`),
+    syncAcronisAccount: (id: string) => request<AcronisSyncResult>('POST', `/api/v1/integrations/acronis/accounts/${encodeURIComponent(id)}/sync`),
     testChannel: (kind: string) => request<{ ok: boolean; error: string | null }>('POST', `/api/v1/notification-channels/${id(kind.toLowerCase())}/test`),
     listDeliveries: () => request<NotificationDelivery[]>('GET', '/api/v1/notification-deliveries?take=100'),
     listAudit: (filter: AuditFilter) => request<AuditPage>('GET', `/api/v1/audit${auditQuery(filter)}`),

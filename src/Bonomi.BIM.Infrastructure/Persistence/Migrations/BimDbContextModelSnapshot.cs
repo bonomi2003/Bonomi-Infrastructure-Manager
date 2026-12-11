@@ -52,6 +52,11 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("LastSyncAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
                     b.Property<string>("ProtectedSecret")
                         .HasMaxLength(4000)
                         .HasColumnType("character varying(4000)");
@@ -84,6 +89,9 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
 
                     b.Property<bool>("HasBackupPlan")
                         .HasColumnType("boolean");
+
+                    b.Property<Guid>("IntegrationId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset?>("LastBackupRun")
                         .HasColumnType("timestamp with time zone");
@@ -119,10 +127,10 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ExternalId")
-                        .IsUnique();
-
                     b.HasIndex("ServerId");
+
+                    b.HasIndex("IntegrationId", "ExternalId")
+                        .IsUnique();
 
                     b.ToTable("acronis_workloads", (string)null);
                 });
