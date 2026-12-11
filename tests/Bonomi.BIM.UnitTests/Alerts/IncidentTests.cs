@@ -71,6 +71,21 @@ public class IncidentTests
         Assert.False(i.Observe(Disk, AlertLevel.Critical, "Disco em 94 %", T0.AddMinutes(2))); // igual: sem novidade (RF133)
     }
 
+    [Fact, Trait("Req", "RF132")]
+    public void New_critical_alert_in_an_already_critical_incident_is_news() // SDD §33, D65
+    {
+        var i = Open();
+        Assert.Equal(IncidentChange.Escalated, i.ObserveChange(Disk, AlertLevel.Critical, "Disco em 93 %", T0.AddMinutes(1)));
+        var silence = new AlertKey("agent.silence", "server/1");
+        Assert.Equal(IncidentChange.NewCriticalAlert, i.ObserveChange(silence, AlertLevel.Critical, "Agente sem comunicação há 70 s", T0.AddMinutes(2)));
+        Assert.Equal(IncidentChange.None, i.ObserveChange(silence, AlertLevel.Critical, "Agente sem comunicação há 85 s", T0.AddMinutes(3)));
+        // Volta ao normal e cai de novo: é notícia outra vez.
+        Assert.Equal(IncidentChange.None, i.ObserveChange(silence, AlertLevel.Normal, "Agente comunicando", T0.AddMinutes(4)));
+        Assert.Equal(IncidentChange.NewCriticalAlert, i.ObserveChange(silence, AlertLevel.Critical, "Agente sem comunicação há 61 s", T0.AddMinutes(5)));
+        // Aviso novo num incidente crítico não notifica (evita ruído).
+        Assert.Equal(IncidentChange.None, i.ObserveChange(new AlertKey("memory.used", "server/1"), AlertLevel.Warning, "Memória 85 %", T0.AddMinutes(6)));
+    }
+
     [Fact, Trait("Req", "RF137")]
     public void Resolves_automatically_only_when_every_alert_is_normal()
     {

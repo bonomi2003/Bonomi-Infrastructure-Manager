@@ -168,8 +168,9 @@ public sealed class AlertService(
             return incident.Id;
         }
 
-        var escalated = incident.Observe(state.Key, state.Level, state.Message, now);
-        if (escalated) await EnqueueAsync(incident, NotificationEvent.Escalated, now, ct);
+        var change = incident.ObserveChange(state.Key, state.Level, state.Message, now);
+        if (change == IncidentChange.Escalated) await EnqueueAsync(incident, NotificationEvent.Escalated, now, ct);
+        else if (change == IncidentChange.NewCriticalAlert) await EnqueueAsync(incident, NotificationEvent.NewAlert, now, ct, state.Message);
         else if (!incident.IsOpen)
         {
             await EnqueueAsync(incident, NotificationEvent.Resolved, now, ct);
@@ -202,6 +203,7 @@ public sealed class AlertService(
                 metrics.Select(m => m.DiskPercent).ToList(), s.InMaintenance));
         }
 
+        var policies = await databases.ListPoliciesAsync(null, ct);
         foreach (var db in await databases.ListAsync(null, ct))
         {
             var root = $"server/{db.ServerId}";
@@ -225,10 +227,16 @@ public sealed class AlertService(
                     Window: [block], Suppressed: maintenance));
 
             var recent = await databases.ListBackupsAsync(db.Id, 20, ct);
-            var failures = recent.OrderByDescending(b => b.FinishedAt).TakeWhile(b => b.Status != BackupRecordStatus.Verified).Count();
+            // D66: só conta falha de banco que o BIM protege (chave ligada, ou já teve backup verificado do BIM).
+            var protectedByBim = policies.Any(p => p.ServerId == db.ServerId && p.AutomaticEnabled
+                    && string.Equals(p.DatabaseName, db.Name, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(p.InstanceName, db.InstanceName, StringComparison.OrdinalIgnoreCase))
+                || recent.Any(b => b.Status == BackupRecordStatus.Verified);
+            var failures = protectedByBim ? recent.OrderByDescending(b => b.FinishedAt).TakeWhile(b => b.Status != BackupRecordStatus.Verified).Count() : 0;
             if (recent.Count > 0)
                 list.Add(new(new(AlertRule.Keys.BackupFailure, $"database/{db.Id}"), root, rootName, failures,
-                    failures == 0 ? $"Backups de {db.Name} normais" : $"{failures} backup(s) seguidos de {db.Name} com falha", Window: [failures],
+                    !protectedByBim ? $"BIM não faz backup de {db.Name}"
+                        : failures == 0 ? $"Backups de {db.Name} normais" : $"{failures} backup(s) seguidos de {db.Name} com falha", Window: [failures],
                     Suppressed: maintenance));
 
             // RF077: teste de restauração com falha é crítico na primeira vez (SDD §19.3).
@@ -428,14 +436,14 @@ public sealed class AlertService(
         return sent;
     }
 
-    private async Task EnqueueAsync(Incident incident, NotificationEvent ev, DateTimeOffset now, CancellationToken ct)
+    private async Task EnqueueAsync(Incident incident, NotificationEvent ev, DateTimeOffset now, CancellationToken ct, string? newAlert = null)
     {
-        var message = Compose(incident, ev, now);
+        var message = Compose(incident, ev, now, newAlert);
         foreach (var c in (await alerts.ListChannelsAsync(ct)).Where(c => c.Enabled))
             await alerts.AddDeliveryAsync(NotificationDelivery.Create(incident.Id, c.Kind, ev, message.Subject, message.Body, message.Payload, now), ct);
     }
 
-    public static OutgoingNotification Compose(Incident incident, NotificationEvent ev, DateTimeOffset now)
+    public static OutgoingNotification Compose(Incident incident, NotificationEvent ev, DateTimeOffset now, string? newAlert = null)
     {
         var label = ev switch
         {
@@ -443,13 +451,17 @@ public sealed class AlertService(
             NotificationEvent.Escalated => $"Agravado para {Incident.Label(incident.Severity)}",
             _ => Incident.Label(incident.Severity)
         };
-        var subject = $"[BIM] {label}: {incident.Title}";
+        // D65: o alerta novo vai no assunto, senão ele some atrás do título antigo do incidente.
+        var subject = ev == NotificationEvent.NewAlert && newAlert is not null
+            ? $"[BIM] Novo alerta crítico em {incident.RootName}: {newAlert}"
+            : $"[BIM] {label}: {incident.Title}";
         var active = incident.Alerts.Where(a => a.Active).Select(a => $"- {Incident.Label(a.Level)}: {a.Message}").ToList();
         var duration = (incident.ResolvedAt ?? now) - incident.OpenedAt;
         var body = ev == NotificationEvent.Resolved
             ? $"Incidente #{incident.Number} resolvido{(incident.AutoResolved ? " automaticamente" : "")} depois de {Math.Max(1, (int)duration.TotalMinutes)} min.\n{incident.RootName}"
                 + (incident.RootCause is { } rc ? $"\nCausa raiz: {rc}" : "")
-            : $"Incidente #{incident.Number} em {incident.RootName}.\n{string.Join('\n', active)}";
+            : (ev == NotificationEvent.NewAlert && newAlert is not null ? $"Novo alerta crítico: {newAlert}\n" : "")
+              + $"Incidente #{incident.Number} em {incident.RootName}.\n{string.Join('\n', active)}";
         var payload = JsonSerializer.Serialize(new
         {
             @event = ev.ToString().ToLowerInvariant(), incident = incident.Id, number = incident.Number, title = incident.Title,

@@ -73,7 +73,7 @@ public sealed class AgentWorker(
             if (o.Peer.Port > 0) peer = await StartPeerReceiverAsync(o, syncLoop, ct);
             sqlLoop = Task.WhenAll(loops);
             cycle = new AgentCycle(engine, new CommandDispatcher(handlers, () => DateTimeOffset.UtcNow), () => DateTimeOffset.UtcNow,
-                TimeSpan.FromSeconds(Math.Max(5, o.Docker.InventoryIntervalSeconds)));
+                TimeSpan.FromSeconds(Math.Max(5, o.Docker.InventoryIntervalSeconds)), log: m => logger.LogWarning("{Message}", m));
         }
 
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(o.HeartbeatIntervalSeconds));
@@ -91,6 +91,7 @@ public sealed class AgentWorker(
                     logger.LogInformation("Certificado do agente renovado.");
                 }
                 await sender.SendOnceAsync(transport, ct);
+                // D67: o ciclo limita o Docker (tempo e pausa), então ele não segura o próximo heartbeat.
                 if (cycle is not null && grpc is not null) await cycle.RunOnceAsync(grpc, grpc.LastPendingCommands, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

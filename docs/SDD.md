@@ -1932,3 +1932,34 @@ O BIM monitorava uma única conta (integração singleton, SDD §28). O cliente 
 | Serviço: sincronização automática vence por conta; alertas por conta com o nome | D64 |
 | API: CRUD de contas com permissões, rotas antigas seguem funcionando | D63 |
 | Web: lista de contas, "Adicionar conta", coluna Conta na tabela de máquinas | D61, D63 |
+
+## 33. Sprint 23 — Alertas que não podem sumir num incidente aberto
+
+Produção, 11/12: o agente do SRV-1 parou às 01:59 UTC e ninguém foi avisado por 7 h. O alerta `agent.silence`
+disparou (Crítico), mas entrou no incidente nº 3 do SRV-1, aberto desde a instalação com 21 alertas `backup.failure`
+de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem agravamento, nenhuma notificação saiu.
+
+- **D65.** `Incident.ObserveChange` devolve `None`, `Escalated` ou `NewCriticalAlert`. Um alerta que fica **Crítico**
+  (novo, ou voltando de Normal/Aviso) num incidente que já era Crítico é notícia: vai aos canais como evento
+  `NewAlert`, com o alerta no assunto ("[BIM] Novo alerta crítico em SRV-1: Agente sem comunicação…"). Aviso novo num
+  incidente crítico continua sem notificar, para não virar ruído. `Observe` (bool de agravamento) segue igual.
+- **D66.** `backup.failure` só vale para banco que o BIM protege: com a chave "Backup automático pelo BIM" ligada
+  na política, ou com algum backup verificado entre os 20 mais recentes (lista local do agente, D55). Para os outros
+  a leitura é 0 ("BIM não faz backup de X"), o alerta volta a Normal e o incidente fecha sozinho.
+
+| Teste | Decisão |
+| --- | --- |
+| Incidente: crítico novo num incidente crítico é `NewCriticalAlert`; repetido não; volta e cai de novo sim; aviso não | D65 |
+| Serviço: agente calado dentro de incidente crítico de CPU notifica cada canal uma vez, com o alerta no assunto | D65 |
+| Serviço: falhas de banco não protegido não abrem nem seguram incidente | D66 |
+| Serviço: banco com a chave ligada, ou com backup verificado antes, continua alertando | D66 |
+- **D67.** No mesmo dia, o log do SRV-1 mostrou o heartbeat quebrando a cada ciclo com "The operation has timed out.
+  (docker:80)": o Docker Desktop do Windows Server para quando a sessão do usuário fecha e o pipe não responde. O
+  `AgentCycle` passa a chamar o inventário com tempo limite (45 s, com `WaitAsync`, que abandona a chamada mesmo se o
+  pipe ignorar o cancelamento) e, se falhar, registra um aviso uma vez e só tenta de novo depois de 5 min. Heartbeat,
+  comandos, SQL e backups seguem normalmente. Quando o Docker volta, o log avisa e o inventário é retomado.
+
+| Teste (agente) | Decisão |
+| --- | --- |
+| Docker que nunca responde não segura o ciclo | D67 |
+| Erro do Docker vai ao log uma vez e só é tentado de novo depois da pausa | D67 |

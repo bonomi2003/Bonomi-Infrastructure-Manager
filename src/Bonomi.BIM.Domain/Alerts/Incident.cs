@@ -84,12 +84,17 @@ public sealed class Incident
 
     /// <summary>Registra o nível atual de um alerta do recurso. Devolve true se a severidade do incidente subiu.</summary>
     public bool Observe(AlertKey key, AlertLevel level, string message, DateTimeOffset now)
+        => ObserveChange(key, level, message, now) == IncidentChange.Escalated;
+
+    /// <summary>Aplica a leitura e diz o que mudou para quem precisa ser avisado (RF132, RF133, SDD §33 D65).</summary>
+    public IncidentChange ObserveChange(AlertKey key, AlertLevel level, string message, DateTimeOffset now)
     {
         if (!IsOpen) throw new DomainException("Incidente encerrado.");
         var alert = _alerts.FirstOrDefault(a => a.RuleKey == key.RuleKey && a.Resource == key.Resource);
+        var before = alert?.Level ?? AlertLevel.Normal;
         if (alert is null)
         {
-            if (level == AlertLevel.Normal) return false;
+            if (level == AlertLevel.Normal) return IncidentChange.None;
             _alerts.Add(alert = new IncidentAlert(key, level, message, now));
             _timeline.Add(new IncidentEvent(now, "alert", "bim", $"{Label(level)}: {message}"));
         }
@@ -104,12 +109,11 @@ public sealed class Incident
         {
             Status = IncidentStatus.Resolved; ResolvedAt = now; AutoResolved = true;
             _timeline.Add(new IncidentEvent(now, "resolved", "bim", "Todos os alertas voltaram ao normal."));
-            return false;
+            return IncidentChange.None;
         }
         var current = _alerts.Where(a => a.Active).Max(a => a.Level);
-        var escalated = current > Severity;
-        if (escalated) Severity = current;
-        return escalated;
+        if (current > Severity) { Severity = current; return IncidentChange.Escalated; }
+        return level == AlertLevel.Critical && before != AlertLevel.Critical ? IncidentChange.NewCriticalAlert : IncidentChange.None;
     }
 
     public void Acknowledge(string by, DateTimeOffset now)
@@ -198,3 +202,6 @@ public sealed record IncidentMetrics(int Total, int Open, TimeSpan? MeanTimeToAc
             Mean(list.Where(i => i.TimeToResolve is not null).Select(i => i.TimeToResolve!.Value)));
     }
 }
+
+/// <summary>O que uma leitura mudou num incidente aberto (SDD §33, D65).</summary>
+public enum IncidentChange { None, Escalated, NewCriticalAlert }
