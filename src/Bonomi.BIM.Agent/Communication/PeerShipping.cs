@@ -169,39 +169,45 @@ internal sealed class PeerShippingService(PeerInbox inbox) : PeerShipping.PeerSh
 /// Cliente do envio direto (SDD §23): mTLS com o certificado do agente e o receptor fixado pelo BIM (CN e thumbprint
 /// vigentes). Pergunta antes (<c>Has</c>) e só manda o que falta, em ordem de término do backup.
 /// SDD §34 (D68): lembra o que o secundário já confirmou (por destino, grupo, geração, arquivo e SHA-256) e não
-/// pergunta de novo; a cada <c>recheckEvery</c> esquece tudo e confere a lista inteira outra vez.
+/// pergunta de novo. SDD §36 (D71): a reconferência é gradual. Arquivos novos vão sempre primeiro; depois, no máximo
+/// <c>recheckBatch</c> confirmações mais antigas que <c>recheckEvery</c> são conferidas de novo por ciclo.
 /// </summary>
-public sealed class GrpcPeerShipper(AgentCertificateStore store, Func<DateTimeOffset>? clock = null, TimeSpan? recheckEvery = null)
-    : IPeerShipper, IDisposable
+public sealed class GrpcPeerShipper(AgentCertificateStore store, Func<DateTimeOffset>? clock = null, TimeSpan? recheckEvery = null,
+    int recheckBatch = GrpcPeerShipper.DefaultRecheckBatch) : IPeerShipper, IDisposable
 {
     public static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan TransferTimeout = TimeSpan.FromHours(1);
     public static readonly TimeSpan DefaultRecheck = TimeSpan.FromMinutes(10);
+    public const int DefaultRecheckBatch = 20;
 
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly TimeSpan _recheck = recheckEvery ?? DefaultRecheck;
-    private readonly HashSet<string> _confirmed = new(StringComparer.Ordinal);
+    private readonly int _recheckBatch = Math.Max(1, recheckBatch);
+    private readonly Dictionary<string, DateTimeOffset> _confirmed = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
-    private DateTimeOffset _confirmedSince = DateTimeOffset.MinValue;
 
     /// <summary>Quantas perguntas <c>Has</c> o último <see cref="ShipAsync"/> fez (diagnóstico e testes).</summary>
     public int LastHasCalls { get; private set; }
 
-    private static string Key(ShippingTarget t, SyncAssignment a, string database, BackupManifest m) =>
-        $"{t.AgentEndpoint}|{t.PeerThumbprint}|{a.GroupId}|{a.Generation}|{database}|{m.FileName}|{m.Sha256}";
+    private static string Scope(ShippingTarget t, SyncAssignment a, string database) =>
+        $"{t.AgentEndpoint}|{t.PeerThumbprint}|{a.GroupId}|{a.Generation}|{database}|";
 
-    private bool IsConfirmed(string key) { lock (_gate) return _confirmed.Contains(key); }
+    private void Confirm(string key) { lock (_gate) _confirmed[key] = _clock(); }
 
-    private void Confirm(string key) { lock (_gate) _confirmed.Add(key); }
-
-    private void ForgetIfDue()
+    /// <summary>Novos primeiro (por término); depois um lote das confirmações vencidas, as mais antigas antes.</summary>
+    private List<(ShippableBackup Backup, string Key)> Plan(string scope, IReadOnlyList<ShippableBackup> backups)
     {
         lock (_gate)
         {
             var now = _clock();
-            if (now - _confirmedSince < _recheck) return;
-            _confirmed.Clear();
-            _confirmedSince = now;
+            var all = backups.OrderBy(b => b.Manifest.FinishedAt).Select(b => (Backup: b, Key: $"{scope}{b.Manifest.FileName}|{b.Manifest.Sha256}")).ToList();
+            var current = all.Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
+            foreach (var gone in _confirmed.Keys.Where(k => k.StartsWith(scope, StringComparison.Ordinal) && !current.Contains(k)).ToList())
+                _confirmed.Remove(gone);
+            var fresh = all.Where(x => !_confirmed.ContainsKey(x.Key));
+            var stale = all.Where(x => _confirmed.TryGetValue(x.Key, out var at) && now - at >= _recheck)
+                .OrderBy(x => _confirmed[x.Key]).ThenBy(x => x.Backup.Manifest.FinishedAt).Take(_recheckBatch);
+            return fresh.Concat(stale).ToList();
         }
     }
 
@@ -210,7 +216,8 @@ public sealed class GrpcPeerShipper(AgentCertificateStore store, Func<DateTimeOf
     {
         var shipped = 0;
         LastHasCalls = 0;
-        ForgetIfDue();
+        var plan = Plan(Scope(target, assignment, database), backups);
+        if (plan.Count == 0) return new ShipResult(0, null);
         using var clientCert = store.LoadClientCertificate();
         using var ca = store.LoadCaCertificate();
         var handler = new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10) };
@@ -228,10 +235,8 @@ public sealed class GrpcPeerShipper(AgentCertificateStore store, Func<DateTimeOf
         var client = new PeerShipping.PeerShippingClient(channel);
         try
         {
-            foreach (var b in backups.OrderBy(b => b.Manifest.FinishedAt))
+            foreach (var (b, key) in plan)
             {
-                var key = Key(target, assignment, database, b.Manifest);
-                if (IsConfirmed(key)) continue;
                 LastHasCalls++;
                 var has = await client.HasAsync(new PeerHasRequest
                 {
@@ -266,7 +271,6 @@ public sealed class GrpcPeerShipper(AgentCertificateStore store, Func<DateTimeOf
         }
         catch (RpcException ex) when (!ct.IsCancellationRequested)
         {
-            ForgetAll();
             return new ShipResult(shipped, string.IsNullOrWhiteSpace(ex.Status.Detail) ? ex.Status.StatusCode.ToString() : ex.Status.Detail);
         }
         catch (IOException ex)
@@ -274,9 +278,6 @@ public sealed class GrpcPeerShipper(AgentCertificateStore store, Func<DateTimeOf
             return new ShipResult(shipped, $"Arquivo local indisponível: {ex.Message}");
         }
     }
-
-    /// <summary>Falha de comunicação: o secundário pode ter sido reconstruído; na próxima rodada confere tudo.</summary>
-    private void ForgetAll() { lock (_gate) { _confirmed.Clear(); _confirmedSince = _clock(); } }
 
     public void Dispose() { }
 }
