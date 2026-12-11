@@ -11,8 +11,16 @@ namespace Bonomi.BIM.Agent.SqlServer.Sync;
 /// </summary>
 public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper, IReplicaRestorer? restorer, string stateDirectory,
     Action<string>? log = null, IPrimaryProbe? probe = null, IFailoverSql? sql = null, FencedDatabases? fenced = null,
-    Func<DateTimeOffset>? clock = null, IPeerShipper? peerShipper = null)
+    Func<DateTimeOffset>? clock = null, IPeerShipper? peerShipper = null, TimeSpan? shipWait = null)
 {
+    /// <summary>
+    /// SDD §37 (D72): quanto o ciclo espera pelos envios. Cada destino envia em paralelo; um envio que passar disso
+    /// continua em segundo plano e o destino é pulado nos ciclos seguintes até terminar, sem segurar os outros.
+    /// </summary>
+    public static readonly TimeSpan DefaultShipWait = TimeSpan.FromSeconds(20);
+    private readonly TimeSpan _shipWait = shipWait ?? DefaultShipWait;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> _inFlight = new();
+
     private volatile IReadOnlyList<SyncAssignment> _current = [];
 
     /// <summary>Últimas atribuições conhecidas: o receptor do envio direto autoriza por elas (SDD §23.3).</summary>
@@ -30,7 +38,7 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
     public const int FailuresForUnavailable = 3;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly Dictionary<Guid, List<SyncOperationReport>> _pending = new();
-    private readonly Dictionary<string, string?> _lastShipError = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _lastShipError = new();
     private readonly Dictionary<Guid, int> _probeFailures = new();
     private readonly HashSet<string> _fencedLogged = new(StringComparer.OrdinalIgnoreCase);
 
@@ -73,6 +81,7 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
         if (sql is not null) await TryReportAsync(gateway, new SyncStatusReport(a.GroupId, [], [], SqlReachable: reachable,
             SelfFenced: a.Automatic ? SelfFencedGroups.Contains(a.GroupId) : null), ct);
         if (source is null || !reachable) return;
+        var started = new List<Task>();
         foreach (var db in a.Databases)
         {
             if (fenced?.Contains(db) == true) continue;
@@ -82,16 +91,35 @@ public sealed class SyncAgentLoop(IShippingSource? source, BackupShipper shipper
             foreach (var target in targets)
             {
                 var dest = target.AgentEndpoint ?? target.ShippingPath ?? "";
-                var r = target.AgentEndpoint is null ? await shipper.ShipAsync(db, backups, dest, ct)
-                    : peerShipper is null ? new ShipResult(0, "envio direto entre agentes não está disponível neste agente")
-                    : target.PeerAgentId is null || target.PeerThumbprint is null
-                        ? new ShipResult(0, "o agente do secundário ainda não tem certificado mTLS vigente no BIM")
-                        : await peerShipper.ShipAsync(target, a, db, backups, ct);
                 var key = $"{db}->{dest}";
-                if (r.Error != _lastShipError.GetValueOrDefault(key) && r.Error is not null) log?.Invoke($"Envio de {db} para {dest}: {r.Error}");
-                _lastShipError[key] = r.Error;
+                if (_inFlight.TryGetValue(key, out var running) && !running.IsCompleted) continue; // ainda enviando (D72)
+                var task = ShipOneAsync(a, db, target, dest, key, backups, ct);
+                _inFlight[key] = task;
+                started.Add(task);
             }
         }
+        if (started.Count == 0) return;
+        try { await Task.WhenAll(started).WaitAsync(_shipWait, ct); }
+        catch (TimeoutException) { /* os lentos seguem em segundo plano */ }
+    }
+
+    private async Task ShipOneAsync(SyncAssignment a, string db, ShippingTarget target, string dest, string key,
+        IReadOnlyList<ShippableBackup> backups, CancellationToken ct)
+    {
+        await Task.Yield();
+        ShipResult r;
+        try
+        {
+            r = target.AgentEndpoint is null ? await shipper.ShipAsync(db, backups, dest, ct)
+                : peerShipper is null ? new ShipResult(0, "envio direto entre agentes não está disponível neste agente")
+                : target.PeerAgentId is null || target.PeerThumbprint is null
+                    ? new ShipResult(0, "o agente do secundário ainda não tem certificado mTLS vigente no BIM")
+                    : await peerShipper.ShipAsync(target, a, db, backups, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+        catch (Exception ex) { r = new ShipResult(0, ex.Message); }
+        if (r.Error != _lastShipError.GetValueOrDefault(key) && r.Error is not null) log?.Invoke($"Envio de {db} para {dest}: {r.Error}");
+        _lastShipError[key] = r.Error;
     }
 
     private async Task RunSecondaryAsync(ISyncGateway gateway, SyncAssignment a, CancellationToken ct)
