@@ -26,9 +26,12 @@ public sealed class PeerInbox(Func<IReadOnlyList<SyncAssignment>> assignments, s
         return HasManifestAsync(final, sha256, ct);
     }
 
+    /// <summary>Entregue (arquivo + manifesto) ou já restaurado e apagado pelo secundário (marcador, D69).</summary>
     private static async Task<bool> HasManifestAsync(string final, string sha256, CancellationToken ct)
-        => File.Exists(final) && await BackupManifest.TryReadAsync(final + BackupManifest.Extension, ct) is { } m
-           && string.Equals(m.Sha256, sha256, StringComparison.OrdinalIgnoreCase);
+        => (File.Exists(final) && await BackupManifest.TryReadAsync(final + BackupManifest.Extension, ct) is { } m
+               && string.Equals(m.Sha256, sha256, StringComparison.OrdinalIgnoreCase))
+           || (await BackupManifest.TryReadAsync(final + BackupManifest.AppliedExtension, ct, BackupManifest.AppliedExtension) is { } applied
+               && string.Equals(applied.Sha256, sha256, StringComparison.OrdinalIgnoreCase));
 
     public async Task ReceiveAsync(PeerShipHeader header, Stream content, Guid senderAgentId, string senderThumbprint, CancellationToken ct)
     {
@@ -87,7 +90,8 @@ public sealed class PeerInbox(Func<IReadOnlyList<SyncAssignment>> assignments, s
             throw new PeerRejectedException($"O banco '{database}' não faz parte do grupo.");
         if (string.IsNullOrWhiteSpace(fileName) || fileName.Length > MaxFileNameLength || fileName is "." or ".."
             || Path.GetFileName(fileName) != fileName || fileName.IndexOfAny(['/', '\\', ':']) >= 0
-            || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || fileName.EndsWith(BackupManifest.Extension, StringComparison.OrdinalIgnoreCase))
+            || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || fileName.EndsWith(BackupManifest.Extension, StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(BackupManifest.AppliedExtension, StringComparison.OrdinalIgnoreCase))
             throw new PeerRejectedException($"Nome de arquivo inválido: '{fileName}'.");
     }
 }

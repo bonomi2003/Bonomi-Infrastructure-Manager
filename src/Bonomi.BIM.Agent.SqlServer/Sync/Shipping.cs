@@ -20,17 +20,20 @@ public sealed record BackupManifest(
     Guid? FirstRecoveryForkId = null)
 {
     public const string Extension = ".json";
+    /// <summary>Marcador do secundário (SDD §34, D69): o arquivo já foi restaurado e apagado; o conteúdo é o manifesto.</summary>
+    public const string AppliedExtension = ".applied";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public bool IsFull => BackupType == "Full";
 
-    public static async Task<BackupManifest?> TryReadAsync(string path, CancellationToken ct)
+    public static async Task<BackupManifest?> TryReadAsync(string path, CancellationToken ct, string extension = Extension)
     {
         try
         {
+            if (!File.Exists(path)) return null;
             await using var s = File.OpenRead(path);
             var m = await JsonSerializer.DeserializeAsync<BackupManifest>(s, Json, ct);
-            return m is { Version: 1 } && m.FileName == Path.GetFileName(path)[..^Extension.Length] ? m : null;
+            return m is { Version: 1 } && m.FileName == Path.GetFileName(path)[..^extension.Length] ? m : null;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return null; }
     }
@@ -81,7 +84,7 @@ public sealed class BackupShipper
             {
                 var final = Path.Combine(dir, b.Manifest.FileName);
                 var manifestPath = final + BackupManifest.Extension;
-                if (File.Exists(manifestPath)) continue;
+                if (File.Exists(manifestPath) || File.Exists(final + BackupManifest.AppliedExtension)) continue;
 
                 if (!File.Exists(final) || !string.Equals(await BackupHasher.ComputeSha256Async(final, ct), b.Manifest.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
