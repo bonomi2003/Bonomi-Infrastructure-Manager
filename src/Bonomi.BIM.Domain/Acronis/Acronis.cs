@@ -12,7 +12,7 @@ public sealed record AcronisPolicyStatus(string Type, DateTimeOffset? LastRun, D
 /// <summary>Uma máquina no Acronis com o estado agregado da proteção.</summary>
 public sealed record AcronisResourceStatus(string Id, string Name, string Status, string? PlanNames, IReadOnlyList<AcronisPolicyStatus> Policies);
 
-/// <summary>Integração única com o Acronis Cyber Protect Cloud (D42, D43). Somente leitura.</summary>
+/// <summary>Uma conta do Acronis Cyber Protect Cloud (D42, D43, D61). Somente leitura. A conta original tem o id <see cref="SingletonId"/>.</summary>
 public sealed class AcronisIntegration
 {
     public static readonly Guid SingletonId = Guid.Parse("00000000-0000-0000-0000-00000000ac01");
@@ -20,6 +20,7 @@ public sealed class AcronisIntegration
     private AcronisIntegration() { }
 
     public Guid Id { get; private set; }
+    public string Name { get; private set; } = DefaultName;
     public bool Enabled { get; private set; }
     public string DatacenterUrl { get; private set; } = "";
     public string ClientId { get; private set; } = "";
@@ -30,11 +31,32 @@ public sealed class AcronisIntegration
     public string? LastError { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
+    public const string DefaultName = "Acronis";
+    public const int MaxNameLength = 80;
+
+    /// <summary>A conta original, usada pelas rotas antigas (D63).</summary>
     public static AcronisIntegration Create(string url, string clientId, string? tenantId, string? protectedSecret, bool enabled, DateTimeOffset now)
     {
         var i = new AcronisIntegration { Id = SingletonId };
         i.Update(url, clientId, tenantId, protectedSecret, enabled, now);
         return i;
+    }
+
+    /// <summary>Conta adicional, com id próprio (D61).</summary>
+    public static AcronisIntegration CreateAccount(string name, string url, string clientId, string? tenantId, string? protectedSecret, bool enabled, DateTimeOffset now)
+    {
+        var i = new AcronisIntegration { Id = Guid.CreateVersion7(now) };
+        i.Rename(name);
+        i.Update(url, clientId, tenantId, protectedSecret, enabled, now);
+        return i;
+    }
+
+    public void Rename(string name)
+    {
+        name = (name ?? "").Trim();
+        if (name.Length == 0) throw new DomainException("Informe o nome da conta do Acronis.");
+        if (name.Length > MaxNameLength) throw new DomainException($"O nome da conta tem no máximo {MaxNameLength} caracteres.");
+        Name = name;
     }
 
     /// <summary>Segredo nulo mantém o atual (a tela nunca recebe o segredo de volta).</summary>
@@ -77,6 +99,8 @@ public sealed class AcronisWorkload
     private AcronisWorkload() { }
 
     public Guid Id { get; private set; }
+    /// <summary>Conta do Acronis de onde veio a máquina (D62).</summary>
+    public Guid IntegrationId { get; private set; } = AcronisIntegration.SingletonId;
     public string ExternalId { get; private set; } = "";
     public string Name { get; private set; } = "";
     public string Status { get; private set; } = "";
@@ -90,9 +114,9 @@ public sealed class AcronisWorkload
     public DateTimeOffset FirstSeenAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
-    public static AcronisWorkload Create(AcronisResourceStatus s, Guid? serverId, DateTimeOffset now)
+    public static AcronisWorkload Create(AcronisResourceStatus s, Guid? serverId, DateTimeOffset now, Guid? integrationId = null)
     {
-        var w = new AcronisWorkload { Id = Guid.CreateVersion7(now), ExternalId = s.Id, FirstSeenAt = now };
+        var w = new AcronisWorkload { Id = Guid.CreateVersion7(now), ExternalId = s.Id, FirstSeenAt = now, IntegrationId = integrationId ?? AcronisIntegration.SingletonId };
         w.Update(s, serverId, now);
         return w;
     }

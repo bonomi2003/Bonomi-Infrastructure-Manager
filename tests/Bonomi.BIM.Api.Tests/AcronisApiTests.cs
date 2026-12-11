@@ -50,4 +50,41 @@ public sealed class AcronisApiTests(BimApiFactory f, FakeAcronisServer acronis) 
         Assert.Contains("401", failed.Error);
         Assert.DoesNotContain("SEGREDO-ERRADO", await admin.GetStringAsync("/api/v1/integrations/acronis"));
     }
+
+    [Fact, Trait("Req", "RF071")]
+    public async Task Accounts_crud_with_permissions_and_workloads_name_their_account()
+    {
+        var admin = await f.CreateAdminClientAsync();
+        var resp = await admin.PostAsJsonAsync("/api/v1/users", new CreateUserRequest("devops-contas@bim.test", "Us3r!Senha-Forte", ["DevOps"]));
+        Assert.True(resp.IsSuccessStatusCode, await resp.Content.ReadAsStringAsync());
+        var devops = await f.CreateClientForAsync("devops-contas@bim.test", "Us3r!Senha-Forte");
+
+        var req = new SaveAcronisAccountRequest("Cliente X", true, acronis.Url, "client-1", null, "segredo-acronis");
+        Assert.Equal(HttpStatusCode.Forbidden, (await devops.PostAsJsonAsync("/api/v1/integrations/acronis/accounts", req)).StatusCode);
+        var created = await admin.PostAsJsonAsync("/api/v1/integrations/acronis/accounts", req);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.DoesNotContain("segredo-acronis", await created.Content.ReadAsStringAsync());
+        var account = (await created.Content.ReadFromJsonAsync<AcronisAccountDto>())!;
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync("/api/v1/integrations/acronis/accounts", req)).StatusCode);
+
+        var sync = (await (await admin.PostAsync($"/api/v1/integrations/acronis/accounts/{account.Id}/sync", null)).Content.ReadFromJsonAsync<AcronisSyncResult>())!;
+        Assert.True(sync.Ok, sync.Error);
+        var test = (await (await admin.PostAsync($"/api/v1/integrations/acronis/accounts/{account.Id}/test", null)).Content.ReadFromJsonAsync<AcronisSyncResult>())!;
+        Assert.True(test.Ok, test.Error);
+
+        var accounts = (await devops.GetFromJsonAsync<List<AcronisAccountDto>>("/api/v1/integrations/acronis/accounts"))!;
+        Assert.Contains(accounts, a => a.Id == account.Id && a.Machines == 2 && a.SecretConfigured);
+        var workloads = (await devops.GetFromJsonAsync<List<AcronisWorkloadDto>>("/api/v1/integrations/acronis/workloads"))!;
+        Assert.All(workloads.Where(w => w.IntegrationId == account.Id), w => Assert.Equal("Cliente X", w.IntegrationName));
+
+        var put = await admin.PutAsJsonAsync($"/api/v1/integrations/acronis/accounts/{account.Id}", req with { Name = "Cliente Y", ClientSecret = null });
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        Assert.Equal("Cliente Y", (await put.Content.ReadFromJsonAsync<AcronisAccountDto>())!.Name);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await devops.DeleteAsync($"/api/v1/integrations/acronis/accounts/{account.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/v1/integrations/acronis/accounts/{account.Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync($"/api/v1/integrations/acronis/accounts/{account.Id}/sync", null)).StatusCode);
+        workloads = (await devops.GetFromJsonAsync<List<AcronisWorkloadDto>>("/api/v1/integrations/acronis/workloads"))!;
+        Assert.DoesNotContain(workloads, w => w.IntegrationId == account.Id);
+    }
 }

@@ -1905,3 +1905,30 @@ OK (STARTTLS completo de dentro do container da API) e credencial inventada rece
 | Resposta 454 antes de fechar aparece no erro | D60 |
 | 535 mostra código e texto | D60 |
 | Porta fechada: etapa conexão | D60 |
+
+## 32. Sprint 22 — Várias contas do Acronis
+
+O BIM monitorava uma única conta (integração singleton, SDD §28). O cliente tem mais de um Acronis Cyber Protect Cloud
+(outro login, tenant ou datacenter) e quer ver todos na tela **Backup externo**.
+
+- **D61.** `AcronisIntegration` vira uma lista de **contas**, cada uma com `Name` (1 a 80 caracteres, único sem
+  diferenciar maiúsculas), URL, client id, tenant opcional, segredo cifrado e estado de sincronização próprios. A conta
+  que já existia mantém o id `...ac01` e recebe o nome "Acronis" na migração.
+- **D62.** `AcronisWorkload` ganha `IntegrationId`. O id externo é único **por conta** (índice `IntegrationId+ExternalId`);
+  a sincronização de uma conta só marca como removidas as máquinas dela. Apagar uma conta apaga as máquinas dela.
+- **D63.** API: `GET/POST /integrations/acronis/accounts`, `PUT/DELETE /integrations/acronis/accounts/{id}`,
+  `POST .../{id}/test` e `.../{id}/sync`. As rotas antigas (`/integrations/acronis`, `/test`, `/sync`) continuam e
+  agem sobre a conta `...ac01`. `GET /workloads` traz a conta de cada máquina. Criar, alterar e apagar são auditados
+  (`acronis.account.create|update|delete`), nunca com o segredo.
+- **D64.** Sincronização automática por conta, cada uma no seu intervalo. Alertas: `acronis.sync` por conta (alvo
+  `integration/acronis` para a conta original, `integration/acronis/{id}` para as outras); as mensagens das máquinas
+  citam o nome da conta quando há mais de uma.
+
+| Teste | Decisão |
+| --- | --- |
+| Domínio: nome obrigatório e limitado; conta nova tem id próprio | D61 |
+| Serviço: duas contas sincronizam separadas; mesma id externa em contas diferentes não se mistura; remoção só na conta | D62 |
+| Serviço: nome repetido recusado; apagar conta apaga máquinas; auditoria sem segredo | D61, D62, D63 |
+| Serviço: sincronização automática vence por conta; alertas por conta com o nome | D64 |
+| API: CRUD de contas com permissões, rotas antigas seguem funcionando | D63 |
+| Web: lista de contas, "Adicionar conta", coluna Conta na tabela de máquinas | D61, D63 |

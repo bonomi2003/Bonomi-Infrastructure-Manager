@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageLabel, ageTone, integrationErrors, statusInfo } from './acronis';
+import { accountErrors, ageLabel, ageTone, integrationErrors, statusInfo } from './acronis';
 
 describe('acronis (SDD §28)', () => {
   it('idade do último backup em horas ou dias', () => {
@@ -34,5 +34,14 @@ describe('acronis (SDD §28)', () => {
     expect(integrationErrors({ ...ok, clientSecret: '' }, true)).toEqual([]);
     expect(integrationErrors({ ...ok, tenantId: 'x' }, false)).toContain('O tenant é um GUID do Acronis (ou deixe em branco).');
     expect(integrationErrors({ ...ok, datacenterUrl: 'http://localhost:9000' }, false)).toEqual([]);
+  });
+
+  it('conta precisa de nome único (SDD §32)', () => {
+    const ok = { name: 'Cliente X', datacenterUrl: 'https://br01-cloud.acronis.com', clientId: 'abc', tenantId: '', clientSecret: 's' };
+    expect(accountErrors(ok, false, ['Bonomi'])).toEqual([]);
+    expect(accountErrors({ ...ok, name: ' ' }, false, [])).toContain('Informe o nome da conta.');
+    expect(accountErrors({ ...ok, name: 'a'.repeat(81) }, false, [])).toContain('O nome tem no máximo 80 caracteres.');
+    expect(accountErrors({ ...ok, name: 'bonomi ' }, false, ['Bonomi'])).toContain('Já existe uma conta com esse nome.');
+    expect(accountErrors({ ...ok, clientSecret: '' }, false, [])).toContain('Informe o client secret.');
   });
 });
