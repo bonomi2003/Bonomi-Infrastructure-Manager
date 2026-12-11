@@ -1993,3 +1993,11 @@ de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem 
 **D71.** A memória guarda o instante de cada confirmação. Em cada ciclo o `GrpcPeerShipper` confere e envia primeiro os arquivos que nunca foram confirmados (os novos), em ordem de término, e depois no máximo 20 confirmações vencidas (mais antigas que 10 min), das mais antigas para as mais novas. Falha de RPC não apaga mais a memória (isso também gerava uma varredura completa). Chaves de arquivos que saíram da lista do primário são descartadas. Um arquivo que sumiu do secundário volta quando a reconferência gradual chega nele.
 
 **Testes.** `The_periodic_recheck_is_spread_over_cycles_and_never_delays_a_new_file`: após 11 min, o log novo vai junto de um lote de 2 reconferências; os ciclos seguintes completam o lote; arquivo apagado no secundário é reenviado na próxima volta. O teste do D68 segue valendo (sem reconferência dentro dos 10 min; geração nova confere tudo).
+
+## 37. Envio em paralelo para cada secundário (sprint 27)
+
+**Problema (produção, 11/12/2026).** Ao incluir o Malta (SRV-4) no grupo FiadoDigital, o primário começou a enviar o completo inicial (≈200 MB) para ele. O `SyncAgentLoop` enviava para um destino de cada vez e esperava terminar, então o SRV-2 ficou sem logs novos e o atraso dele subiu (100 s e crescendo) enquanto durou a transferência.
+
+**D72.** Cada par banco→destino é enviado numa tarefa própria. O ciclo espera no máximo 20 s (`shipWait`) por todas; as que passarem disso continuam em segundo plano, e o destino é pulado nos ciclos seguintes até a tarefa terminar (nunca dois envios simultâneos para o mesmo destino). Erros por destino continuam registrados uma vez em `LastShipErrors`.
+
+**Teste.** `A_slow_secondary_never_holds_the_others_back`: com um destino preso, o outro recebe em todos os ciclos e o preso não é repetido; liberado, volta a ser chamado no ciclo seguinte.
