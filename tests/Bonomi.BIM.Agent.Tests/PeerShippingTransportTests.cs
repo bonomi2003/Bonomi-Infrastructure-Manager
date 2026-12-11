@@ -100,11 +100,11 @@ public sealed class PeerShippingTransportTests : IAsyncLifetime
     }
 
     [Fact] // SDD §34, D68: produção 11/12, ~1.300 Has por ciclo pelo túnel davam 2 min de atraso.
-    public async Task Files_the_secondary_already_confirmed_are_not_asked_again_until_the_recheck()
+    public async Task Files_the_secondary_already_confirmed_are_not_asked_again()
     {
         var now = DateTimeOffset.UtcNow;
         var backups = new List<ShippableBackup> { await BackupAsync(1000), await BackupAsync(1000), await BackupAsync(1000) };
-        using var shipper = new GrpcPeerShipper(_primary, () => now, recheckEvery: TimeSpan.FromMinutes(10));
+        using var shipper = new GrpcPeerShipper(_primary, () => now, recheckEvery: TimeSpan.FromMinutes(10), recheckBatch: 2);
 
         Assert.Equal(3, (await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default)).Shipped);
         Assert.Equal(3, shipper.LastHasCalls);
@@ -116,15 +116,34 @@ public sealed class PeerShippingTransportTests : IAsyncLifetime
         Assert.Equal(0, (await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default)).Shipped);
         Assert.Equal(0, shipper.LastHasCalls);
 
-        // A cada 10 min confere tudo de novo (o secundário pode ter perdido arquivos numa reconstrução).
-        now = now.AddMinutes(11);
-        await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default);
-        Assert.Equal(4, shipper.LastHasCalls);
-
         // Geração nova (failover): nada do que foi confirmado antes vale.
         _assignments = [Secondary(Thumb(_primary), generation: 3)];
         await shipper.ShipAsync(Target(), Primary(generation: 3), "LabDb", backups, default);
         Assert.Equal(4, shipper.LastHasCalls);
+    }
+
+    [Fact] // SDD §36, D71: a reconferência inteira de uma vez gerava picos de 2 min e alertas a cada 10 min.
+    public async Task The_periodic_recheck_is_spread_over_cycles_and_never_delays_a_new_file()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var backups = new List<ShippableBackup> { await BackupAsync(1000), await BackupAsync(1000), await BackupAsync(1000), await BackupAsync(1000) };
+        using var shipper = new GrpcPeerShipper(_primary, () => now, recheckEvery: TimeSpan.FromMinutes(10), recheckBatch: 2);
+        await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default);
+
+        now = now.AddMinutes(11);
+        backups.Add(await BackupAsync(1000));
+        // O arquivo novo vai primeiro; da lista antiga, só um lote pequeno é reconferido por ciclo.
+        Assert.Equal(1, (await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default)).Shipped);
+        Assert.Equal(3, shipper.LastHasCalls);
+        await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default);
+        Assert.Equal(2, shipper.LastHasCalls);
+        await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default);
+        Assert.Equal(0, shipper.LastHasCalls);
+
+        // Um arquivo que sumiu do secundário volta quando a reconferência gradual chega nele.
+        foreach (var f in Directory.GetFiles(Path.Combine(Inbox, "LabDb"), Path.GetFileName(backups[0].LocalPath) + "*")) File.Delete(f);
+        now = now.AddMinutes(11);
+        Assert.Equal(1, (await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default)).Shipped);
     }
 
     [Fact]
