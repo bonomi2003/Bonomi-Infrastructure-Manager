@@ -342,6 +342,77 @@ public class AlertServiceTests
         Assert.Contains("70 s", state.Message);
     }
 
+    [Fact, Trait("Req", "RF054"), Trait("Req", "RF132")]
+    public async Task Agent_going_silent_inside_an_open_critical_incident_is_notified() // SDD §33, D65 (produção 11/12)
+    {
+        await ServerAsync();
+        await ChannelsAsync();
+        Metrics(cpu: 95);
+        await StepAsync();
+        var incident = Assert.Single(_alerts.Incidents);
+        Assert.Equal(AlertLevel.Critical, incident.Severity);
+        _alerts.Deliveries.Clear();
+
+        // O agente para de falar: sem heartbeat por 70 s.
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(70);
+        await _sut.EvaluateAsync(default);
+        Assert.Single(_alerts.Incidents);
+        Assert.Equal(2, _alerts.Deliveries.Count);
+        Assert.All(_alerts.Deliveries, d => Assert.Equal(NotificationEvent.NewAlert, d.Event));
+        Assert.Contains("Agente sem comunicação", _alerts.Deliveries[0].Subject);
+        Assert.Contains("SQL-01", _alerts.Deliveries[0].Subject);
+
+        // Continua calado: não repete.
+        _clock.UtcNow = _clock.UtcNow.AddSeconds(30);
+        await _sut.EvaluateAsync(default);
+        Assert.Equal(2, _alerts.Deliveries.Count);
+    }
+
+    private async Task<Bonomi.BIM.Domain.Databases.SqlDatabase> DatabaseAsync(string name)
+    {
+        await new Bonomi.BIM.Application.Databases.DatabaseService(_servers, _dbs, _commands, _audit, _clock).ReportDatabasesAsync(
+            _server.Agent!.Id, _server.Agent.CertificateThumbprint!, [new("MSSQLSERVER", "16.0", "Standard", 2, name, "ONLINE", "FULL", 1, 1, 1, 0)], default);
+        return _dbs.Databases.Single(d => d.Name == name);
+    }
+
+    private void FailedBackups(Guid databaseId, int count)
+    {
+        for (var i = 0; i < count; i++)
+            _dbs.Backups.Add(Bonomi.BIM.Domain.Replication.BackupRecord.Failed(databaseId, _server.Id, Bonomi.BIM.Domain.Replication.BackupType.Full,
+                "xp_create_subdir negado", null, _clock.UtcNow.AddMinutes(-30 + i)));
+    }
+
+    [Fact, Trait("Req", "RF063")]
+    public async Task Backup_failures_of_a_database_the_bim_does_not_protect_do_not_keep_an_incident_open() // SDD §33, D66
+    {
+        await ServerAsync();
+        var outside = await DatabaseAsync("Transparencia");
+        FailedBackups(outside.Id, 3);
+        await StepAsync();
+        Assert.DoesNotContain(_alerts.States, s => s.RuleKey == "backup.failure" && s.Level != AlertLevel.Normal);
+        Assert.DoesNotContain(_alerts.Incidents, i => i.IsOpen);
+    }
+
+    [Fact, Trait("Req", "RF063")]
+    public async Task Backup_failures_of_a_protected_database_still_alert()
+    {
+        await ServerAsync();
+        var fiado = await DatabaseAsync("FiadoDigital");
+        _dbs.Policies.Add(Bonomi.BIM.Domain.Databases.BackupPolicySettings.Create(_server.Id, "MSSQLSERVER", "FiadoDigital",
+            Bonomi.BIM.Domain.Databases.BackupPolicyValues.Default with { AutomaticEnabled = true }, "ops", _clock.UtcNow));
+        FailedBackups(fiado.Id, 3);
+        await StepAsync();
+        Assert.Equal(AlertLevel.Critical, Assert.Single(_alerts.States, s => s.RuleKey == "backup.failure").Level);
+
+        // Sem política, mas com backup verificado antes da falha: também é do BIM (lista local do agente).
+        var other = await DatabaseAsync("Outro");
+        _dbs.Backups.Add(Bonomi.BIM.Domain.Replication.BackupRecord.Succeeded(other.Id, _server.Id, Bonomi.BIM.Domain.Replication.BackupType.Full,
+            new Bonomi.BIM.Domain.Replication.BackupDetails("x.bak", "/b/x.bak", 1, new string('a', 64), 1, 2, 1, 0, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), _clock.UtcNow.AddHours(-2), _clock.UtcNow.AddHours(-2)), null, _clock.UtcNow.AddHours(-2)));
+        FailedBackups(other.Id, 3);
+        await StepAsync();
+        Assert.Equal(2, _alerts.States.Count(s => s.RuleKey == "backup.failure" && s.Level == AlertLevel.Critical));
+    }
+
     private Bonomi.BIM.Domain.Agents.AgentCommand RestoreTest(bool ok, int minutesAgo)
     {
         var c = Bonomi.BIM.Domain.Agents.AgentCommand.Create(_server.Agent!.Id, Bonomi.BIM.Domain.Agents.AgentCommandType.RestoreTest, "{}",

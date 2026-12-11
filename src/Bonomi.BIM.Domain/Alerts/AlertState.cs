@@ -54,7 +54,7 @@ public sealed class AlertState
 
 public enum NotificationChannelKind { Email, Telegram, Webhook, WhatsApp }
 
-public enum NotificationEvent { Opened, Escalated, Resolved, Test }
+public enum NotificationEvent { Opened, Escalated, Resolved, Test, NewAlert }
 
 public enum DeliveryStatus { Pending, Sent, Failed }
 

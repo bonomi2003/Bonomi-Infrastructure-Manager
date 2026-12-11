@@ -251,6 +251,57 @@ public class AgentCycleTests
         public Task<bool> ExecuteAsync(string action, string containerId, CancellationToken ct) => Task.FromResult(true);
     }
 
+    /// <summary>Docker Desktop sem sessão no Windows: o pipe não responde nunca, ou dá timeout (produção 11/12).</summary>
+    private sealed class BrokenEngine(bool hang) : IDockerEngine
+    {
+        public int Calls;
+        public Task<IReadOnlyList<ContainerReport>> ListContainersAsync(CancellationToken ct)
+        {
+            Calls++;
+            return hang ? new TaskCompletionSource<IReadOnlyList<ContainerReport>>().Task // ignora o token, como um pipe travado
+                : Task.FromException<IReadOnlyList<ContainerReport>>(new HttpRequestException("The operation has timed out. (docker:80)"));
+        }
+        public Task<bool> ExecuteAsync(string action, string containerId, CancellationToken ct) => Task.FromResult(true);
+    }
+
+    private AgentCycle BrokenLoop(BrokenEngine engine, List<string> log)
+        => new(engine, new CommandDispatcher(ContainerCommandHandler.All(engine, false), () => _now), () => _now, TimeSpan.FromSeconds(15),
+            dockerTimeout: TimeSpan.FromMilliseconds(200), dockerBackoff: TimeSpan.FromMinutes(5), log: log.Add);
+
+    [Fact] // SDD §33, D67
+    public async Task Docker_that_never_answers_does_not_freeze_the_cycle()
+    {
+        var engine = new BrokenEngine(hang: true);
+        var log = new List<string>();
+        var loop = BrokenLoop(engine, log);
+
+        var run = loop.RunOnceAsync(_gateway, pendingCommands: 0, default);
+        Assert.Same(run, await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(5))));
+        await run; // não lança
+        Assert.Equal(0, _gateway.InventoryReports);
+        Assert.Contains(log, l => l.Contains("Docker"));
+    }
+
+    [Fact] // SDD §33, D67
+    public async Task Docker_error_is_logged_once_and_retried_only_after_the_backoff()
+    {
+        var engine = new BrokenEngine(hang: false);
+        var log = new List<string>();
+        var loop = BrokenLoop(engine, log);
+
+        await loop.RunOnceAsync(_gateway, pendingCommands: 0, default);
+        _now = T0.AddSeconds(30);
+        await loop.RunOnceAsync(_gateway, pendingCommands: 0, default);
+        Assert.Equal(1, engine.Calls);
+        Assert.Single(log);
+        Assert.Contains("docker:80", log[0]);
+
+        _now = T0.AddMinutes(6);
+        await loop.RunOnceAsync(_gateway, pendingCommands: 0, default);
+        Assert.Equal(2, engine.Calls);
+        Assert.Single(log); // mesmo erro: não repete no log
+    }
+
     private DateTimeOffset _now = T0;
     private readonly FakeGateway _gateway = new();
 
