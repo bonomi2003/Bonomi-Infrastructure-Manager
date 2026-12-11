@@ -121,12 +121,45 @@ public sealed class RestoreWorker(IRestoreExecutor sql, string localInbox, strin
             position = await sql.GetRestoredPositionAsync(targetDatabase, ct);
         }
 
+        if (!paused && block is null && lastError is null && position is not null)
+            PruneApplied(folder, manifests, position.LastLsn);
+
         if (state is not null && block is not ReplicaBlockReasons.DatabaseOnline)
             ops.AddRange((await sql.ListRecentRestoresAsync(targetDatabase, HistoryInReport, ct)).Select(h => new SyncOperationReport(
                 sourceDatabase, h.IsFull ? "Initialize" : "Restore", h.FileName, h.BackupSetUuid, h.FirstLsn, h.LastLsn, true, null, h.RestoredAt)));
 
         return new ReplicaRun(new ReplicaStatusReport(sourceDatabase, state ?? "", position?.LastLsn, position?.BackupFinishedAt,
             pending, block, lastError), ops);
+    }
+
+    /// <summary>
+    /// SDD §34 (D69): com a réplica saudável, apaga os arquivos já restaurados (LSN final até a posição atual) e deixa
+    /// no lugar do manifesto um marcador, para o primário não reenviar. Marcadores anteriores ao penúltimo completo
+    /// saem também: o primário só confere a partir dele (ListShippableAsync). Melhor esforço: falha fica para a próxima.
+    /// </summary>
+    private void PruneApplied(string folder, List<BackupManifest> manifests, decimal restoredLsn)
+    {
+        var dir = Path.Combine(localInbox, folder);
+        foreach (var m in manifests.Where(m => m.LastLsn <= restoredLsn))
+        {
+            var data = Path.Combine(dir, m.FileName);
+            try
+            {
+                File.Move(data + BackupManifest.Extension, data + BackupManifest.AppliedExtension, overwrite: true);
+                File.Delete(data);
+                _verified.Remove(data);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+
+        var markers = Directory.EnumerateFiles(dir, "*" + BackupManifest.AppliedExtension)
+            .Select(path => (path, m: BackupManifest.TryReadAsync(path, CancellationToken.None, BackupManifest.AppliedExtension).GetAwaiter().GetResult()))
+            .Where(x => x.m is not null).ToList();
+        var fulls = markers.Select(x => x.m!).Concat(manifests).Where(m => m.IsFull)
+            .Select(m => m.FinishedAt).Distinct().OrderDescending().ToList();
+        if (fulls.Count < 2) return;
+        foreach (var (path, m) in markers.Where(x => x.m!.FinishedAt < fulls[1]))
+            try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private static BackupFileMetadata ToMetadata(BackupManifest m)

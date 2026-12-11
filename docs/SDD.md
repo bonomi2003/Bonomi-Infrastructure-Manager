@@ -1964,7 +1964,7 @@ de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem 
 | Docker que nunca responde não segura o ciclo | D67 |
 | Erro do Docker vai ao log uma vez e só é tentado de novo depois da pausa | D67 |
 
-## 34. Envio direto sem reconferir o que já chegou (sprint 24)
+## 34. Envio direto sem reconferir e limpeza do secundário (sprint 24)
 
 **Problema (produção, 11/12/2026).** O grupo FiadoDigital mostrava atraso de réplica estável de 2 min com 0 arquivos pendentes, embora o SRV-1 gere um log a cada 30 s. `ListShippableAsync` devolve todos os backups desde o penúltimo full (mais de mil arquivos) e o `GrpcPeerShipper` fazia uma chamada `Has` para cada um, a cada ciclo, pelo túnel WireGuard. Cada log novo só era enviado depois dessa fila de perguntas.
 
@@ -1972,4 +1972,8 @@ de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem 
 
 **Testes.** `Files_the_secondary_already_confirmed_are_not_asked_again_until_the_recheck` (mTLS real): 3 envios → 3 `Has`; log novo → 1 `Has`; ciclo sem novidade → 0; após 11 min → todos de novo; geração nova → todos de novo.
 
-**Efeito esperado.** Atraso de réplica entre 30 e 60 s (intervalo do log + restauração).
+**D69. Limpeza da caixa de entrada do secundário.** Com o Acronis sem "truncar logs", nada apagava os arquivos recebidos no SRV-2. Depois de cada rodada saudável (não pausada, sem bloqueio e sem erro), o `RestoreWorker` apaga os arquivos cujo LSN final já foi restaurado e troca o manifesto `.json` por um marcador `.applied` com o mesmo conteúdo. O receptor direto (`Has`/`Receive`) e o envio por pasta tratam o marcador como "já entregue", então o primário não reenvia. Marcadores anteriores ao penúltimo completo conhecido também saem, porque o primário só confere a partir dele. Nomes terminados em `.applied` são recusados pelo receptor. Nada é apagado com a cadeia bloqueada ou o grupo pausado. No primário, os backups seguem a retenção da política (desligada por padrão; liga-se em Bancos → Política de backup).
+
+**Testes D69** (`InboxCleanupTests`): rodada saudável deixa só o completo ainda não aplicado e os marcadores a partir do penúltimo completo; segunda rodada sem novidades continua sem erro; cadeia bloqueada e grupo pausado não apagam nada; envio por pasta não reenvia arquivo aplicado; receptor direto responde `Has` pelo marcador (SHA igual) e recusa nome `.applied`.
+
+**Efeito esperado.** Atraso de réplica entre 30 e 60 s (intervalo do log + restauração) e caixa de entrada do secundário do tamanho de um ciclo entre completos.
