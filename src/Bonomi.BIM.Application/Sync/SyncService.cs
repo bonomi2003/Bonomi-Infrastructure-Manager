@@ -60,18 +60,7 @@ public sealed class SyncService(
         var primaryVersion = MaxVersion(primaryDbs);
 
         foreach (var s in req.Secondaries)
-        {
-            var secondary = await servers.GetAsync(s.ServerId, ct) ?? throw new NotFoundException("Servidor secundário não encontrado.");
-            if (secondary.Agent is not { IsRevoked: false, CertificateThumbprint: not null })
-                throw new ConflictException($"O agente de {secondary.Name} não está apto (precisa do canal mTLS).");
-            var secondaryDbs = await databases.ListAsync(secondary.Id, ct);
-            if (MaxVersion(secondaryDbs) is { } sv && primaryVersion is { } pv && sv < pv)
-                throw new DomainException($"A versão do SQL Server de {secondary.Name} ({sv}) é menor que a do primário ({pv}).");
-            foreach (var db in selected)
-                if (secondaryDbs.FirstOrDefault(d => string.Equals(d.Name, db.Name, StringComparison.OrdinalIgnoreCase)) is { } existing
-                    && !string.Equals(existing.State, "RESTORING", StringComparison.OrdinalIgnoreCase))
-                    throw new ConflictException($"{secondary.Name} já tem o banco '{db.Name}' ({existing.State}); a réplica nunca sobrescreve um banco em uso.");
-        }
+            await CheckSecondaryAsync(s.ServerId, primaryVersion, selected.Select(d => d.Name), ct);
 
         var memberServers = req.Secondaries.Select(s => s.ServerId).Append(primary.Id).ToHashSet();
         foreach (var other in await sync.ListGroupsAsync(ct))
@@ -133,6 +122,45 @@ public sealed class SyncService(
     }
 
     /// <summary>Corrige a pasta de entrega de um secundário (SDD §21.4). O primário reenvia os backups para a pasta nova.</summary>
+    private async Task<Domain.Servers.Server> CheckSecondaryAsync(Guid serverId, Version? primaryVersion, IEnumerable<string> groupDatabases, CancellationToken ct)
+    {
+        var secondary = await servers.GetAsync(serverId, ct) ?? throw new NotFoundException("Servidor secundário não encontrado.");
+        if (secondary.Agent is not { IsRevoked: false, CertificateThumbprint: not null })
+            throw new ConflictException($"O agente de {secondary.Name} não está apto (precisa do canal mTLS).");
+        var secondaryDbs = await databases.ListAsync(secondary.Id, ct);
+        if (MaxVersion(secondaryDbs) is { } sv && primaryVersion is { } pv && sv < pv)
+            throw new DomainException($"A versão do SQL Server de {secondary.Name} ({sv}) é menor que a do primário ({pv}).");
+        foreach (var name in groupDatabases)
+            if (secondaryDbs.FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)) is { } existing
+                && !string.Equals(existing.State, "RESTORING", StringComparison.OrdinalIgnoreCase))
+                throw new ConflictException($"{secondary.Name} já tem o banco '{name}' ({existing.State}); a réplica nunca sobrescreve um banco em uso.");
+        return secondary;
+    }
+
+    /// <summary>
+    /// SDD §35 (D70): inclui um secundário num grupo existente, com as mesmas conferências da criação. Os outros
+    /// membros não mudam e nenhum backup extra é pedido: o novo começa pelos completos que o primário já envia.
+    /// </summary>
+    public async Task<SyncGroupDto> AddSecondaryAsync(Guid groupId, SyncSecondaryRequest req, Actor actor, CancellationToken ct)
+    {
+        var now = clock.UtcNow;
+        var g = await sync.GetGroupAsync(groupId, ct) ?? throw new NotFoundException("Grupo não encontrado.");
+        if (g.Members.Any(m => m.ServerId == req.ServerId)) throw new DomainException("Este servidor já faz parte do grupo.");
+        var primaryServerId = g.Members.Single(m => m.Id == g.PrimaryMemberId).ServerId;
+        var secondary = await CheckSecondaryAsync(req.ServerId, MaxVersion(await databases.ListAsync(primaryServerId, ct)), g.Databases, ct);
+        foreach (var other in (await sync.ListGroupsAsync(ct)).Where(o => o.Id != g.Id))
+            if (other.Members.Any(m => m.ServerId == req.ServerId)
+                && other.Databases.Intersect(g.Databases, StringComparer.OrdinalIgnoreCase).FirstOrDefault() is { } clash)
+                throw new ConflictException($"O banco '{clash}' já está no grupo '{other.Name}'.");
+
+        var m = g.AddSecondary(req.ServerId, req.ShippingPath, req.AgentEndpoint, now);
+        await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "sync.group.add-secondary", $"sync-group/{g.Id}", "Success",
+            $"nome={g.Name} servidor={secondary.Name} envio={Describe(m)}", now), ct);
+        await servers.SaveChangesAsync(ct);
+        await _notifier.SyncChangedAsync(g.Id, ct);
+        return await ToDtoAsync(g, ct);
+    }
+
     public Task<SyncGroupDto> ChangeShippingPathAsync(Guid groupId, Guid memberId, string shippingPath, Actor actor, CancellationToken ct)
         => ChangeAsync(groupId, memberId, actor, (g, now) => g.ChangeShippingPath(memberId, shippingPath ?? "", now), ct);
 

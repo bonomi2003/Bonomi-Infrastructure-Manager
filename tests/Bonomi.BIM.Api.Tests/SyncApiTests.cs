@@ -150,6 +150,28 @@ public sealed class SyncApiTests : IClassFixture<KestrelBimFactory>, IDisposable
         Assert.Equal(["/ship/s13"], Assert.Single(await p.GetSyncAssignmentsAsync(default)).Destinations);
     }
 
+    [Fact] // SDD §35, D70
+    public async Task A_secondary_is_added_to_an_existing_group_and_persisted()
+    {
+        var (_, _, p, s, group) = await GroupAsync("35");
+        using var _p = p; using var _s = s;
+        var (thirdId, _, ts) = await _f.EnrollMtlsAgentAsync("SQL-T35", _dir);
+        using var t = new GrpcAgentGatewayClient(_f.GatewayUrl, ts);
+        var admin = await _f.RestClientAsync();
+
+        var resp = await admin.PostAsJsonAsync($"api/v1/sync-groups/{group.Id}/secondaries", new SyncSecondaryRequest(thirdId, "", "sql-t35:8444"));
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var detail = (await admin.GetFromJsonAsync<SyncGroupDto>($"api/v1/sync-groups/{group.Id}"))!;
+        Assert.Equal(2, detail.Members!.Count(m => m.Role == "Secondary"));
+        Assert.Equal("Secondary", Assert.Single(await t.GetSyncAssignmentsAsync(default)).Role);
+        var primary = Assert.Single(await p.GetSyncAssignmentsAsync(default));
+        Assert.Equal(["/inbox/35"], primary.Destinations);
+        Assert.Equal("sql-t35:8444", primary.Targets!.Single(x => x.ServerId == thirdId).AgentEndpoint);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await admin.PostAsJsonAsync($"api/v1/sync-groups/{group.Id}/secondaries", new SyncSecondaryRequest(thirdId, "", "sql-t35:8444"))).StatusCode);
+    }
+
     [Fact]
     public async Task Shipping_path_is_editable_and_group_can_be_removed()
     {
@@ -220,6 +242,7 @@ public sealed class SyncApiTests : IClassFixture<KestrelBimFactory>, IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await devops.DeleteAsync($"api/v1/sync-groups/{Guid.NewGuid()}?reason=teste")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await devops.PutAsJsonAsync($"api/v1/sync-groups/{Guid.NewGuid()}/members/{Guid.NewGuid()}/shipping-path", new ChangeShippingPathRequest("/x"))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await devops.PostAsync($"api/v1/servers/{Guid.NewGuid()}/shipping-folders/browse", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await devops.PostAsJsonAsync($"api/v1/sync-groups/{Guid.NewGuid()}/secondaries", new SyncSecondaryRequest(Guid.NewGuid(), "/x"))).StatusCode);
     }
 
     [Fact, Trait("Req", "RF010")]

@@ -32,7 +32,7 @@ import PlayIcon from '@mui/icons-material/PlayCircleOutlined';
 import EditIcon from '@mui/icons-material/EditOutlined';
 import DeleteIcon from '@mui/icons-material/DeleteOutlined';
 import { FolderPicker, type FolderApi } from '../components/FolderPicker';
-import type { CreateSyncGroup, Database, ServerSummary, SyncGroup, SyncOperation } from '../api/types';
+import type { CreateSyncGroup, Database, ServerSummary, SyncGroup, SyncOperation, SyncSecondary } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatDateTime } from '../lib/databases';
 import { blockReasonLabel, formatLag, operationLabel, syncStateLabel, syncStateTone } from '../lib/sync';
@@ -48,6 +48,7 @@ interface Props {
   createGroup: (body: CreateSyncGroup) => Promise<SyncGroup>;
   changeShippingPath: (groupId: string, memberId: string, shippingPath: string, agentEndpoint: string | null) => Promise<SyncGroup>;
   removeGroup: (groupId: string, reason: string) => Promise<void>;
+  addSecondary: (groupId: string, body: SyncSecondary) => Promise<SyncGroup>;
   folders: FolderApi;
   realtime?: RealtimeSource;
 }
@@ -64,8 +65,9 @@ function Kpi({ label, value, testId }: { label: string; value: string; testId: s
 }
 
 export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage, loadServers, loadDatabases, createGroup,
-  changeShippingPath, removeGroup, folders, realtime }: Props) {
+  changeShippingPath, removeGroup, addSecondary, folders, realtime }: Props) {
   const [editing, setEditing] = useState<SyncGroup | null>(null);
+  const [adding, setAdding] = useState<SyncGroup | null>(null);
   const [removing, setRemoving] = useState<SyncGroup | null>(null);
   const [groups, setGroups] = useState<SyncGroup[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -176,6 +178,11 @@ export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage,
                       <IconButton aria-label={`${g.isPaused ? 'Retomar' : 'Pausar'} ${g.name}`} onClick={() => void togglePause(g)}>
                         {g.isPaused ? <PlayIcon /> : <PauseIcon />}
                       </IconButton>
+                    </Tooltip>
+                  )}
+                  {canManage && (
+                    <Tooltip title="Adicionar secundário">
+                      <IconButton aria-label={`Adicionar secundário a ${g.name}`} onClick={() => setAdding(g)}><AddIcon /></IconButton>
                     </Tooltip>
                   )}
                   {canManage && (
@@ -304,6 +311,16 @@ export function SyncPage({ loadGroups, loadOperations, pause, resume, canManage,
           }} />
       )}
 
+      {adding && (
+        <AddSecondaryDialog group={adding} loadServers={loadServers} folders={folders} onClose={() => setAdding(null)}
+          onAdd={async (body, serverName) => {
+            await addSecondary(adding.id, body);
+            setAdding(null);
+            setNotice({ text: `${serverName} entra como secundário de ${adding.name}. Ele começa pelo último backup completo que o primário já envia.`, severity: 'success' });
+            await refresh();
+          }} />
+      )}
+
       {removing && (
         <RemoveGroupDialog group={removing} onClose={() => setRemoving(null)}
           onRemove={async (reason) => {
@@ -424,6 +441,81 @@ function RemoveGroupDialog({ group, onClose, onRemove }: { group: SyncGroup; onC
       <DialogActions>
         <Button onClick={onClose}>Cancelar</Button>
         <Button color="error" variant="contained" disabled={reason.trim().length < 3 || busy} onClick={() => void remove()}>Excluir grupo</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+/** SDD §35 (D70): inclui um secundário num grupo existente, sem mexer nos outros. */
+function AddSecondaryDialog({ group, loadServers, folders, onClose, onAdd }: {
+  group: SyncGroup;
+  loadServers: () => Promise<ServerSummary[]>;
+  folders: FolderApi;
+  onClose: () => void;
+  onAdd: (body: SyncSecondary, serverName: string) => Promise<void>;
+}) {
+  const [servers, setServers] = useState<ServerSummary[]>([]);
+  const [server, setServer] = useState('');
+  const [mode, setMode] = useState<ShippingMode>('direct');
+  const [agentEndpoint, setAgentEndpoint] = useState('');
+  const [path, setPath] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const taken = new Set([group.primaryServerId, ...(group.members ?? []).map((m) => m.serverId), ...group.replicas.map((r) => r.serverId)]);
+  useEffect(() => { void loadServers().then(setServers).catch((e) => setError(errorText(e))); }, [loadServers]);
+  const choose = (id: string) => {
+    setServer(id);
+    const ip = servers.find((s) => s.id === id)?.privateIp;
+    setAgentEndpoint(ip ? `${ip}:8444` : '');
+  };
+
+  const name = servers.find((s) => s.id === server)?.name ?? '';
+  const valid = server && (mode === 'direct' ? endpointPattern.test(agentEndpoint.trim()) : !!path.trim());
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onAdd(mode === 'direct'
+        ? { serverId: server, shippingPath: '', agentEndpoint: agentEndpoint.trim() }
+        : { serverId: server, shippingPath: path.trim() }, name);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const native = { select: { native: true } } as const;
+  return (
+    <Dialog open onClose={onClose} maxWidth="sm" fullWidth>
+      <DialogTitle>Adicionar secundário a {group.name}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          {error && <Alert severity="error">{error}</Alert>}
+          <Typography variant="body2" color="text.secondary">
+            Os secundários atuais continuam como estão. O novo servidor começa pelo último backup completo que o primário já envia
+            e depois aplica os logs. O SQL Server dele precisa ser da mesma versão do primário ou mais novo.
+          </Typography>
+          <TextField select label="Servidor" value={server} onChange={(e) => choose(e.target.value)} slotProps={{ ...native, inputLabel: { shrink: true } }} required>
+            <option value="">Selecione</option>
+            {servers.filter((s) => !taken.has(s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </TextField>
+          <TextField select label="Forma de envio" value={mode} onChange={(e) => setMode(e.target.value as ShippingMode)}
+            slotProps={{ ...native, inputLabel: { shrink: true } }}>
+            <option value="direct">Direto entre agentes (mTLS)</option>
+            <option value="folder">Pasta compartilhada</option>
+          </TextField>
+          {mode === 'direct'
+            ? <TextField label="Endereço do agente do secundário" value={agentEndpoint} onChange={(e) => setAgentEndpoint(e.target.value)}
+                helperText="IP do túnel e porta do recebedor do agente (normalmente 8444)." />
+            : <FolderPicker serverId={group.primaryServerId} serverName={group.primaryServerName}
+                label="Pasta de entrega (vista pelo primário)" value={path} onChange={setPath} api={folders} />}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancelar</Button>
+        <Button variant="contained" disabled={!valid || busy} onClick={() => void submit()}>Adicionar</Button>
       </DialogActions>
     </Dialog>
   );

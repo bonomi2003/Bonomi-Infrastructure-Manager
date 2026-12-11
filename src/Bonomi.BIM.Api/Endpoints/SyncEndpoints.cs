@@ -35,6 +35,10 @@ internal static class SyncEndpoints
             return Results.Ok(await svc.GetGroupAsync(id, ct));
         }).RequireAuthorization(Permissions.SyncManage);
 
+        g.MapPost("/{id:guid}/secondaries", async (Guid id, SyncSecondaryRequest req, SyncService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.AddSecondaryAsync(id, req, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.SyncManage);
+
         g.MapPut("/{id:guid}/members/{memberId:guid}/shipping-path", async (Guid id, Guid memberId, ChangeShippingPathRequest req, SyncService svc, HttpContext http, CancellationToken ct)
             => Results.Ok(await svc.ChangeShippingPathAsync(id, memberId, req, http.ToActor(), ct)))
             .RequireAuthorization(Permissions.SyncManage);

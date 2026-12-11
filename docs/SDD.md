@@ -1977,3 +1977,11 @@ de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem 
 **Testes D69** (`InboxCleanupTests`): rodada saudável deixa só o completo ainda não aplicado e os marcadores a partir do penúltimo completo; segunda rodada sem novidades continua sem erro; cadeia bloqueada e grupo pausado não apagam nada; envio por pasta não reenvia arquivo aplicado; receptor direto responde `Has` pelo marcador (SHA igual) e recusa nome `.applied`.
 
 **Efeito esperado.** Atraso de réplica entre 30 e 60 s (intervalo do log + restauração) e caixa de entrada do secundário do tamanho de um ciclo entre completos.
+
+## 35. Adicionar secundário a um grupo existente (sprint 25)
+
+**Motivo (11/12/2026).** Terceira réplica do FiadoDigital no servidor Malta (SRV-4, outro provedor). Até aqui os secundários só eram definidos na criação do grupo; recriar o grupo refaria a réplica do SRV-2.
+
+**D70.** `POST /api/v1/sync-groups/{id}/secondaries` (permissão `sync.manage`) com `SyncSecondaryRequest` (servidor, pasta ou endpoint do agente). O `SyncService.AddSecondaryAsync` aplica as mesmas conferências da criação (agente com mTLS, versão do SQL igual ou maior que a do primário, banco do grupo inexistente ou em RESTORING no novo servidor, banco não pertencer a outro grupo com esse servidor) e `ReplicationGroup.AddSecondary` recusa servidor que já é membro ou testemunha. A geração e os outros membros não mudam e nenhum backup extra é pedido: o primário passa a ter mais um destino e envia, desde o penúltimo completo, o que o novo secundário ainda não tem; o `RestoreWorker` dele começa pelo completo mais novo. Auditoria `sync.group.add-secondary`. Na tela Sincronização, botão "Adicionar secundário" com envio direto por padrão e endereço sugerido `IP do túnel:8444`.
+
+**Testes.** Unidade: inclusão mantém o secundário atual, a geração e os comandos; o primário recebe os dois destinos; o novo recebe papel Secondary e o remetente fixado; regras de recusa (membro, primário, SQL mais antigo, banco ONLINE, sem pasta/endpoint, grupo inexistente). API: inclusão persistida e repetição recusada (400); DevOps sem `sync.manage` recebe 403. Web: diálogo esconde primário e secundários atuais, sugere `10.8.0.14:8444` e chama a API.
