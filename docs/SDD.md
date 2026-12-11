@@ -1963,3 +1963,13 @@ de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem 
 | --- | --- |
 | Docker que nunca responde não segura o ciclo | D67 |
 | Erro do Docker vai ao log uma vez e só é tentado de novo depois da pausa | D67 |
+
+## 34. Envio direto sem reconferir o que já chegou (sprint 24)
+
+**Problema (produção, 11/12/2026).** O grupo FiadoDigital mostrava atraso de réplica estável de 2 min com 0 arquivos pendentes, embora o SRV-1 gere um log a cada 30 s. `ListShippableAsync` devolve todos os backups desde o penúltimo full (mais de mil arquivos) e o `GrpcPeerShipper` fazia uma chamada `Has` para cada um, a cada ciclo, pelo túnel WireGuard. Cada log novo só era enviado depois dessa fila de perguntas.
+
+**D68.** O `GrpcPeerShipper` guarda em memória as chaves já confirmadas (`endpoint | thumbprint | grupo | geração | banco | arquivo | SHA-256`). Uma chave entra quando o secundário responde `Exists` ou quando o envio volta `Ok`. Arquivos confirmados não geram `Has`. A cada 10 min, e após qualquer falha de RPC, a memória é esvaziada e a lista inteira é conferida de novo, de modo que um secundário reconstruído recebe o que perdeu. Geração nova (failover) muda a chave e força nova conferência. `LastHasCalls` expõe quantas perguntas o último ciclo fez.
+
+**Testes.** `Files_the_secondary_already_confirmed_are_not_asked_again_until_the_recheck` (mTLS real): 3 envios → 3 `Has`; log novo → 1 `Has`; ciclo sem novidade → 0; após 11 min → todos de novo; geração nova → todos de novo.
+
+**Efeito esperado.** Atraso de réplica entre 30 e 60 s (intervalo do log + restauração).

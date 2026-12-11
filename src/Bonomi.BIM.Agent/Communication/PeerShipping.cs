@@ -168,16 +168,49 @@ internal sealed class PeerShippingService(PeerInbox inbox) : PeerShipping.PeerSh
 /// <summary>
 /// Cliente do envio direto (SDD §23): mTLS com o certificado do agente e o receptor fixado pelo BIM (CN e thumbprint
 /// vigentes). Pergunta antes (<c>Has</c>) e só manda o que falta, em ordem de término do backup.
+/// SDD §34 (D68): lembra o que o secundário já confirmou (por destino, grupo, geração, arquivo e SHA-256) e não
+/// pergunta de novo; a cada <c>recheckEvery</c> esquece tudo e confere a lista inteira outra vez.
 /// </summary>
-public sealed class GrpcPeerShipper(AgentCertificateStore store) : IPeerShipper, IDisposable
+public sealed class GrpcPeerShipper(AgentCertificateStore store, Func<DateTimeOffset>? clock = null, TimeSpan? recheckEvery = null)
+    : IPeerShipper, IDisposable
 {
     public static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan TransferTimeout = TimeSpan.FromHours(1);
+    public static readonly TimeSpan DefaultRecheck = TimeSpan.FromMinutes(10);
+
+    private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    private readonly TimeSpan _recheck = recheckEvery ?? DefaultRecheck;
+    private readonly HashSet<string> _confirmed = new(StringComparer.Ordinal);
+    private readonly Lock _gate = new();
+    private DateTimeOffset _confirmedSince = DateTimeOffset.MinValue;
+
+    /// <summary>Quantas perguntas <c>Has</c> o último <see cref="ShipAsync"/> fez (diagnóstico e testes).</summary>
+    public int LastHasCalls { get; private set; }
+
+    private static string Key(ShippingTarget t, SyncAssignment a, string database, BackupManifest m) =>
+        $"{t.AgentEndpoint}|{t.PeerThumbprint}|{a.GroupId}|{a.Generation}|{database}|{m.FileName}|{m.Sha256}";
+
+    private bool IsConfirmed(string key) { lock (_gate) return _confirmed.Contains(key); }
+
+    private void Confirm(string key) { lock (_gate) _confirmed.Add(key); }
+
+    private void ForgetIfDue()
+    {
+        lock (_gate)
+        {
+            var now = _clock();
+            if (now - _confirmedSince < _recheck) return;
+            _confirmed.Clear();
+            _confirmedSince = now;
+        }
+    }
 
     public async Task<ShipResult> ShipAsync(ShippingTarget target, SyncAssignment assignment, string database, IReadOnlyList<ShippableBackup> backups,
         CancellationToken ct)
     {
         var shipped = 0;
+        LastHasCalls = 0;
+        ForgetIfDue();
         using var clientCert = store.LoadClientCertificate();
         using var ca = store.LoadCaCertificate();
         var handler = new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(10) };
@@ -197,12 +230,15 @@ public sealed class GrpcPeerShipper(AgentCertificateStore store) : IPeerShipper,
         {
             foreach (var b in backups.OrderBy(b => b.Manifest.FinishedAt))
             {
+                var key = Key(target, assignment, database, b.Manifest);
+                if (IsConfirmed(key)) continue;
+                LastHasCalls++;
                 var has = await client.HasAsync(new PeerHasRequest
                 {
                     GroupId = assignment.GroupId.ToString(), Generation = assignment.Generation, Database = database,
                     FileName = b.Manifest.FileName, Sha256 = b.Manifest.Sha256
                 }, deadline: DateTime.UtcNow.Add(CallTimeout), cancellationToken: ct);
-                if (has.Exists) continue;
+                if (has.Exists) { Confirm(key); continue; }
 
                 using var call = client.Ship(deadline: DateTime.UtcNow.Add(TransferTimeout), cancellationToken: ct);
                 await call.RequestStream.WriteAsync(new PeerShipChunk
@@ -223,12 +259,14 @@ public sealed class GrpcPeerShipper(AgentCertificateStore store) : IPeerShipper,
                 await call.RequestStream.CompleteAsync();
                 var reply = await call.ResponseAsync;
                 if (!reply.Ok) return new ShipResult(shipped, reply.Error);
+                Confirm(key);
                 shipped++;
             }
             return new ShipResult(shipped, null);
         }
         catch (RpcException ex) when (!ct.IsCancellationRequested)
         {
+            ForgetAll();
             return new ShipResult(shipped, string.IsNullOrWhiteSpace(ex.Status.Detail) ? ex.Status.StatusCode.ToString() : ex.Status.Detail);
         }
         catch (IOException ex)
@@ -236,6 +274,9 @@ public sealed class GrpcPeerShipper(AgentCertificateStore store) : IPeerShipper,
             return new ShipResult(shipped, $"Arquivo local indisponível: {ex.Message}");
         }
     }
+
+    /// <summary>Falha de comunicação: o secundário pode ter sido reconstruído; na próxima rodada confere tudo.</summary>
+    private void ForgetAll() { lock (_gate) { _confirmed.Clear(); _confirmedSince = _clock(); } }
 
     public void Dispose() { }
 }

@@ -99,6 +99,34 @@ public sealed class PeerShippingTransportTests : IAsyncLifetime
         Assert.Equal(0, (await shipper.ShipAsync(Target(), Primary(), "LabDb", [b], default)).Shipped);
     }
 
+    [Fact] // SDD §34, D68: produção 11/12, ~1.300 Has por ciclo pelo túnel davam 2 min de atraso.
+    public async Task Files_the_secondary_already_confirmed_are_not_asked_again_until_the_recheck()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var backups = new List<ShippableBackup> { await BackupAsync(1000), await BackupAsync(1000), await BackupAsync(1000) };
+        using var shipper = new GrpcPeerShipper(_primary, () => now, recheckEvery: TimeSpan.FromMinutes(10));
+
+        Assert.Equal(3, (await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default)).Shipped);
+        Assert.Equal(3, shipper.LastHasCalls);
+
+        // Ciclo seguinte com um log novo: só ele é conferido e enviado.
+        backups.Add(await BackupAsync(1000));
+        Assert.Equal(1, (await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default)).Shipped);
+        Assert.Equal(1, shipper.LastHasCalls);
+        Assert.Equal(0, (await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default)).Shipped);
+        Assert.Equal(0, shipper.LastHasCalls);
+
+        // A cada 10 min confere tudo de novo (o secundário pode ter perdido arquivos numa reconstrução).
+        now = now.AddMinutes(11);
+        await shipper.ShipAsync(Target(), Primary(), "LabDb", backups, default);
+        Assert.Equal(4, shipper.LastHasCalls);
+
+        // Geração nova (failover): nada do que foi confirmado antes vale.
+        _assignments = [Secondary(Thumb(_primary), generation: 3)];
+        await shipper.ShipAsync(Target(), Primary(generation: 3), "LabDb", backups, default);
+        Assert.Equal(4, shipper.LastHasCalls);
+    }
+
     [Fact]
     public async Task Primary_refuses_a_receiver_whose_certificate_is_not_the_pinned_one()
     {
