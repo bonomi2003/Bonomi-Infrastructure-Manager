@@ -5,13 +5,12 @@ Um Android (Redroid em Docker) por número, na VPS Oracle ARM. Só fica ligado e
 ## 1. Instalar na VPS (uma vez)
 
 ```bash
-sudo apt update && sudo apt install -y linux-modules-extra-$(uname -r)
 sudo install -m 755 deploy/android/bim-android /usr/local/bin/bim-android
 sudo bim-android preparar
 sudo docker pull redroid/redroid:12.0.0_64only-latest
 ```
 
-`preparar` recusa kernel com páginas de 64 KB. Se acontecer, instale o kernel `linux-oracle` comum (sem `-64k`) e reinicie.
+`preparar` recusa kernel com páginas de 64 KB. No kernel Oracle atual (7.0.0-oracle) o binder já vem embutido e usa binderfs, então não aparece `/dev/binder*` e não precisa de pacote extra. Só se `preparar` disser que o módulo não existe, instale `linux-modules-extra-$(uname -r)`. Se acontecer, instale o kernel `linux-oracle` comum (sem `-64k`) e reinicie.
 
 ## 2. No seu PC Windows (uma vez)
 
@@ -58,6 +57,6 @@ A conta fica guardada em `/opt/bim-android/numero1/data`. Para reconectar depois
 
 ## Cuidados
 
-- No máximo 3 ligados ao mesmo tempo (`ANDROID_MAX`), 3 GB cada (`ANDROID_MEM`).
+- A VPS tem 2 vCPUs: o ideal é ligar um por vez. No máximo 3 ligados ao mesmo tempo (`ANDROID_MAX`), 3 GB cada (`ANDROID_MEM`).
 - O ADB nunca fica aberto na internet: só em `127.0.0.1`, acessado pelo túnel SSH.
 - Números ativados em IP de datacenter têm mais risco de bloqueio. Ative um por vez, use o SMS real e não use o Android para conversar: depois de conectado na Evolution API, desligue.

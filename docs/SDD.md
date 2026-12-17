@@ -2010,7 +2010,7 @@ de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem 
 
 **D74. ADB nunca exposto na internet.** Cada número recebe uma porta fixa a partir de 5555, publicada só em `127.0.0.1`. A tela é aberta no PC com `scrcpy` através de um túnel SSH (`ssh -L porta:127.0.0.1:porta`). O comando `acesso <nome>` imprime as linhas prontas.
 
-**D75. Kernel.** O Redroid precisa do binder (`binder_linux` com binderfs, vem em `linux-modules-extra-$(uname -r)`) e de páginas de 4 KB (kernels `-64k` não servem). `preparar` confere o tamanho de página, carrega o módulo e o deixa persistente em `/etc/modules-load.d` e `/etc/modprobe.d`.
+**D75. Kernel.** O Redroid precisa do binder (`binder_linux` com binderfs, embutido no kernel 7.0.0-oracle da VPS, validado em 17/12/2026 com boot em 10 s; em outros kernels pode vir em `linux-modules-extra-$(uname -r)`) e de páginas de 4 KB (kernels `-64k` não servem). `preparar` confere o tamanho de página, carrega o módulo e o deixa persistente em `/etc/modules-load.d` e `/etc/modprobe.d`.
 
 **D76. WhatsApp instalado por APK.** A imagem não tem Google Play. `instalar-apk <nome> arquivo.apk` copia o APK para o container e roda `pm install -r`. O APK oficial vem de whatsapp.com/android.
 
