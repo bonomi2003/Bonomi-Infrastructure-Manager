@@ -26,6 +26,8 @@ Uso: bim-android <comando> [nome]
   listar                   mostra os Androids, porta e estado
   acesso <nome>            mostra os comandos para abrir a tela no seu PC
   instalar-apk <nome> <apk>  instala um APK (ex.: WhatsApp) no Android ligado
+  porta <nome>             imprime a porta ADB do número (usado pelo atalho do Windows)
+  pronto <nome>            sai com 0 se o Android já terminou de ligar
   apagar <nome> --confirmar  apaga o Android e a conta guardada nele
 USO
 }
@@ -127,6 +129,14 @@ cmd_instalar_apk() {
   echo "APK instalado no Android '$1'."
 }
 
+cmd_porta() { existe "$1"; porta_de "$1"; }
+
+cmd_pronto() {
+  existe "$1"
+  ligado "$1" || return 1
+  [ "$(docker exec "$(container "$1")" getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]
+}
+
 cmd_apagar() {
   existe "$1"
   [ "${2:-}" = "--confirmar" ] || erro "isso apaga a conta guardada no Android '$1'. Repita com: bim-android apagar $1 --confirmar"
@@ -144,6 +154,8 @@ case "$c" in
   listar) cmd_listar ;;
   acesso) cmd_acesso "${1:-}" ;;
   instalar-apk) cmd_instalar_apk "${1:-}" "${2:-}" ;;
+  porta) cmd_porta "${1:-}" ;;
+  pronto) cmd_pronto "${1:-}" ;;
   apagar) cmd_apagar "${1:-}" "${2:-}" ;;
   ""|-h|--help|ajuda) uso ;;
   *) uso >&2; exit 2 ;;

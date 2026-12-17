@@ -1,0 +1,14 @@
+# Painel web dos Androids (SDD §38 D79). Instalar em /etc/systemd/system/.
+[Unit]
+Description=Painel web dos Androids WhatsApp
+After=network-online.target docker.service
+
+[Service]
+User=bim-android
+Environment=PAINEL_PORTA=8090
+Environment=PAINEL_TELA_URL=https://android-tela.bonomisistemas.com.br/
+ExecStart=/usr/bin/python3 /opt/bim-android-painel/bim_android_web.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+# Tela dos Androids no navegador (ws-scrcpy), só em 127.0.0.1:8000 (SDD §38 D79).
+[Unit]
+Description=ws-scrcpy (tela dos Androids no navegador)
+After=network-online.target
+
+[Service]
+User=bim-android
+WorkingDirectory=/opt/ws-scrcpy/dist
+Environment=WS_SCRCPY_CONFIG=/opt/ws-scrcpy/config.yaml
+ExecStart=/usr/bin/node index.js
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

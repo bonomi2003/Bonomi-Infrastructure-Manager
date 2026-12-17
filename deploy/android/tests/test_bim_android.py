@@ -12,6 +12,7 @@ echo "docker $*" >> "$FAKE/calls.log"
 touch "$FAKE/running"
 case "$1" in
   ps) cat "$FAKE/running" ;;
+  exec) [ "$3" = getprop ] && echo "${FAKE_BOOT-1}" ;;
   inspect) grep -qx "$4" "$FAKE/running" && echo true || { echo "no such" >&2; exit 1; } ;;
   run) for a in "$@"; do [ "$prev" = "--name" ] && echo "$a" >> "$FAKE/running"; prev="$a"; done; echo id ;;
   stop|rm) n=$(eval echo \${$#}); grep -vx "$n" "$FAKE/running" > "$FAKE/r2"; mv "$FAKE/r2" "$FAKE/running" ;;
@@ -172,6 +173,19 @@ class BimAndroidTests(unittest.TestCase):
         c = self.calls()
         self.assertIn(f"docker cp {apk} android-vendas:/data/local/tmp/app.apk", c)
         self.assertIn("docker exec android-vendas pm install -r /data/local/tmp/app.apk", c)
+
+    def test_porta_imprime_so_o_numero(self):
+        self.ok("criar", "a"); self.ok("criar", "b")
+        self.assertEqual(self.ok("porta", "b").stdout.strip(), "5556")
+        self.assertNotEqual(self.run_cmd("porta", "c").returncode, 0)
+
+    def test_pronto_so_quando_o_android_terminou_de_ligar(self):
+        self.ok("criar", "a")
+        self.assertNotEqual(self.run_cmd("pronto", "a").returncode, 0)  # desligado
+        self.ok("ligar", "a")
+        self.assertNotEqual(self.run_cmd("pronto", "a", FAKE_BOOT="").returncode, 0)
+        self.ok("pronto", "a")
+        self.assertIn("docker exec android-a getprop sys.boot_completed", self.calls())
 
     def test_instalar_apk_desligado_falha(self):
         self.ok("criar", "vendas")
