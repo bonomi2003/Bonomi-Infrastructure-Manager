@@ -1,0 +1,9 @@
+# Só escuta no localhost; o nginx publica com login.
+server:
+  - secure: false
+    port: 8000
+    hostname: 127.0.0.1
+runApplTracker: false
+runGoogTracker: true
+announceApplTracker: false
+announceGoogTracker: true

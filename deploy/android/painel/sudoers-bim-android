@@ -1,0 +1,2 @@
+# O usuário do painel só pode rodar o bim-android como root (SDD §38 D79). Instalar em /etc/sudoers.d/bim-android (0440).
+bim-android ALL=(root) NOPASSWD: /usr/local/bin/bim-android

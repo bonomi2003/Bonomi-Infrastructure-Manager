@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# bim-android: Androids (Redroid) sob demanda para ativar/reconectar números de WhatsApp (SDD §38).
+# Um container por número, dados persistentes em $ANDROID_ROOT/<nome>/data, ADB só em 127.0.0.1.
+set -euo pipefail
+
+ROOT="${ANDROID_ROOT:-/opt/bim-android}"
+ETC="${ANDROID_ETC:-/etc}"
+# A imagem pode ser trocada (ex.: com Play Store, SDD §38 D78) gravando o nome em $ROOT/imagem.
+IMAGE="${ANDROID_IMAGE:-$(head -n1 "$ROOT/imagem" 2>/dev/null || true)}"
+IMAGE="${IMAGE:-redroid/redroid:12.0.0_64only-latest}"
+MAX="${ANDROID_MAX:-3}"
+MEM="${ANDROID_MEM:-3g}"
+SSH_DEST="${ANDROID_SSH:-ubuntu@IP_DA_VPS}"
+PORTA_BASE=5555
+BINDER_DEVICES="binder,hwbinder,vndbinder"
+
+erro() { echo "erro: $*" >&2; exit 1; }
+
+uso() {
+  cat <<USO
+Uso: bim-android <comando> [nome]
+  preparar                 confere o kernel e carrega o binder (uma vez, como root)
+  criar <nome>             cria um Android para um número (só letras minúsculas, números e -)
+  ligar <nome>             liga o Android do número
+  desligar <nome>          desliga (a conta do WhatsApp fica guardada)
+  listar                   mostra os Androids, porta e estado
+  acesso <nome>            mostra os comandos para abrir a tela no seu PC
+  instalar-apk <nome> <apk>  instala um APK (ex.: WhatsApp) no Android ligado
+  porta <nome>             imprime a porta ADB do número (usado pelo atalho do Windows)
+  pronto <nome>            sai com 0 se o Android já terminou de ligar
+  apagar <nome> --confirmar  apaga o Android e a conta guardada nele
+USO
+}
+
+valida_nome() {
+  [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{0,19}$ ]] || erro "nome inválido: '${1:-}' (use até 20 letras minúsculas, números e -)"
+}
+
+existe() {
+  valida_nome "$1"
+  [ -f "$ROOT/$1/porta" ] || erro "o Android '$1' não existe. Crie com: bim-android criar $1"
+}
+
+porta_de() { cat "$ROOT/$1/porta"; }
+container() { echo "android-$1"; }
+
+ligado() { [ "$(docker inspect -f '{{.State.Running}}' "$(container "$1")" 2>/dev/null)" = "true" ]; }
+
+quantos_ligados() { docker ps --filter 'name=^android-' --format '{{.Names}}' | grep -c . || true; }
+
+cmd_preparar() {
+  local pag
+  pag="$(getconf PAGESIZE)"
+  [ "$pag" = "4096" ] || erro "o kernel usa páginas de $pag bytes; o Android precisa de páginas de 4 KB (instale o kernel sem -64k)"
+  if ! modprobe binder_linux devices="$BINDER_DEVICES"; then
+    erro "módulo binder_linux não encontrado. Rode: sudo apt install -y linux-modules-extra-\$(uname -r) e tente de novo"
+  fi
+  mkdir -p "$ETC/modules-load.d" "$ETC/modprobe.d"
+  echo "binder_linux" > "$ETC/modules-load.d/redroid.conf"
+  echo "options binder_linux devices=$BINDER_DEVICES" > "$ETC/modprobe.d/redroid.conf"
+  echo "Kernel pronto para o Android (binder carregado e persistente)."
+}
+
+cmd_criar() {
+  valida_nome "$1"
+  [ ! -e "$ROOT/$1" ] || erro "o Android '$1' já existe"
+  local p=$PORTA_BASE usadas
+  usadas="$(cat "$ROOT"/*/porta 2>/dev/null || true)"
+  while grep -qx "$p" <<<"$usadas"; do p=$((p + 1)); done
+  mkdir -p "$ROOT/$1/data"
+  echo "$p" > "$ROOT/$1/porta"
+  echo "Android '$1' criado (porta $p). Ligue com: bim-android ligar $1"
+}
+
+cmd_ligar() {
+  existe "$1"
+  if ligado "$1"; then echo "O Android '$1' já está ligado."; return; fi
+  local n
+  n="$(quantos_ligados)"
+  [ "$n" -lt "$MAX" ] || erro "já há $n Androids ligados (limite $MAX); desligue um antes"
+  docker rm -f "$(container "$1")" >/dev/null 2>&1 || true
+  local p
+  p="$(porta_de "$1")"
+  docker run -d --name "$(container "$1")" --privileged --restart no --memory "$MEM" \
+    -v "$ROOT/$1/data:/data" -p "127.0.0.1:$p:5555" "$IMAGE" \
+    androidboot.redroid_width=720 androidboot.redroid_height=1280 androidboot.redroid_dpi=320 \
+    androidboot.redroid_gpu_mode=guest >/dev/null
+  echo "Android '$1' ligando (leva cerca de 1 minuto). Para ver a tela: bim-android acesso $1"
+}
+
+cmd_desligar() {
+  existe "$1"
+  docker stop "$(container "$1")" >/dev/null 2>&1 || true
+  docker rm "$(container "$1")" >/dev/null 2>&1 || true
+  echo "Android '$1' desligado. A conta fica guardada em $ROOT/$1/data."
+}
+
+cmd_listar() {
+  printf '%-20s %-6s %s\n' NOME PORTA ESTADO
+  local d n
+  for d in "$ROOT"/*/; do
+    [ -f "$d/porta" ] || continue
+    n="$(basename "$d")"
+    if ligado "$n"; then e=ligado; else e=desligado; fi
+    printf '%-20s %-6s %s\n' "$n" "$(porta_de "$n")" "$e"
+  done
+}
+
+cmd_acesso() {
+  existe "$1"
+  local p
+  p="$(porta_de "$1")"
+  cat <<ACESSO
+No seu PC (com scrcpy instalado), em um terminal deixe o túnel aberto:
+  ssh -N -L $p:127.0.0.1:$p $SSH_DEST
+Em outro terminal:
+  adb connect 127.0.0.1:$p
+  scrcpy -s 127.0.0.1:$p
+ACESSO
+}
+
+cmd_instalar_apk() {
+  existe "$1"
+  [ -f "${2:-}" ] || erro "arquivo APK não encontrado: '${2:-}'"
+  ligado "$1" || erro "o Android '$1' está desligado. Ligue com: bim-android ligar $1"
+  docker cp "$2" "$(container "$1"):/data/local/tmp/app.apk"
+  docker exec "$(container "$1")" pm install -r /data/local/tmp/app.apk
+  docker exec "$(container "$1")" rm -f /data/local/tmp/app.apk || true
+  echo "APK instalado no Android '$1'."
+}
+
+cmd_porta() { existe "$1"; porta_de "$1"; }
+
+cmd_pronto() {
+  existe "$1"
+  ligado "$1" || return 1
+  [ "$(docker exec "$(container "$1")" getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]
+}
+
+cmd_apagar() {
+  existe "$1"
+  [ "${2:-}" = "--confirmar" ] || erro "isso apaga a conta guardada no Android '$1'. Repita com: bim-android apagar $1 --confirmar"
+  docker rm -f "$(container "$1")" >/dev/null 2>&1 || true
+  rm -rf "${ROOT:?}/$1"
+  echo "Android '$1' apagado."
+}
+
+c="${1:-}"; shift || true
+case "$c" in
+  preparar) cmd_preparar ;;
+  criar) cmd_criar "${1:-}" ;;
+  ligar) cmd_ligar "${1:-}" ;;
+  desligar) cmd_desligar "${1:-}" ;;
+  listar) cmd_listar ;;
+  acesso) cmd_acesso "${1:-}" ;;
+  instalar-apk) cmd_instalar_apk "${1:-}" "${2:-}" ;;
+  porta) cmd_porta "${1:-}" ;;
+  pronto) cmd_pronto "${1:-}" ;;
+  apagar) cmd_apagar "${1:-}" "${2:-}" ;;
+  ""|-h|--help|ajuda) uso ;;
+  *) uso >&2; exit 2 ;;
+esac
