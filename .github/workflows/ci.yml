@@ -53,6 +53,8 @@ jobs:
           global-json-file: global.json
       - name: Testes dos instaladores
         run: python3 -m unittest discover -s deploy/agent/tests -v
+      - name: Testes do bim-android (SDD §38)
+        run: python3 -m unittest discover -s deploy/android/tests -v
       - name: Pacote linux-x64
         run: |
           dotnet publish src/Bonomi.BIM.Agent -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true \

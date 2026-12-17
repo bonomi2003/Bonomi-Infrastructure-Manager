@@ -2001,3 +2001,21 @@ de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem 
 **D72.** Cada par banco→destino é enviado numa tarefa própria. O ciclo espera no máximo 20 s (`shipWait`) por todas; as que passarem disso continuam em segundo plano, e o destino é pulado nos ciclos seguintes até a tarefa terminar (nunca dois envios simultâneos para o mesmo destino). Erros por destino continuam registrados uma vez em `LastShipErrors`.
 
 **Teste.** `A_slow_secondary_never_holds_the_others_back`: com um destino preso, o outro recebe em todos os ciclos e o preso não é repetido; liberado, volta a ser chamado no ciclo seguinte.
+
+## 38. Androids sob demanda para ativar números de WhatsApp (fora do BIM)
+
+**Contexto (17/12/2026).** A VPS Oracle 147.15.15.173 (Ampere ARM, Ubuntu, Docker) saiu do balanceamento e ficou ociosa. Alcimar tem 6 números de WhatsApp comprados num site que mostra o SMS de ativação. Ele precisa de um "celular" só para ativar ou reconectar um número; depois o número fica na Evolution API (SRV-1). Não é parte do painel BIM: é um utilitário em `deploy/android/`.
+
+**D73. Redroid em Docker, um container por número.** Android 12 (imagem `redroid/redroid:12.0.0_64only-latest`, arm64 nativo: o WhatsApp roda sem tradução de instruções). Cada número tem a pasta `/opt/bim-android/<nome>/data` montada em `/data`, então desligar o container não perde a conta. Só liga quando precisa (`ligar`/`desligar`), com no máximo 3 ligados ao mesmo tempo (`ANDROID_MAX`) e 3 GB por container.
+
+**D74. ADB nunca exposto na internet.** Cada número recebe uma porta fixa a partir de 5555, publicada só em `127.0.0.1`. A tela é aberta no PC com `scrcpy` através de um túnel SSH (`ssh -L porta:127.0.0.1:porta`). O comando `acesso <nome>` imprime as linhas prontas.
+
+**D75. Kernel.** O Redroid precisa do binder (`binder_linux` com binderfs, vem em `linux-modules-extra-$(uname -r)`) e de páginas de 4 KB (kernels `-64k` não servem). `preparar` confere o tamanho de página, carrega o módulo e o deixa persistente em `/etc/modules-load.d` e `/etc/modprobe.d`.
+
+**D76. WhatsApp instalado por APK.** A imagem não tem Google Play. `instalar-apk <nome> arquivo.apk` copia o APK para o container e roda `pm install -r`. O APK oficial vem de whatsapp.com/android.
+
+**Risco.** Números ativados em IP de datacenter, sem Play Services, têm mais chance de bloqueio. Por isso: um número por Android, ativação manual com o SMS real, e o Android fica desligado depois que a Evolution API está conectada. O WhatsApp desconecta aparelhos vinculados quando o principal passa cerca de 14 dias offline, então cada Android precisa ser ligado ao menos uma vez por semana.
+
+**D77. Conexão na Evolution API por código de pareamento.** Sem câmera, o QR não é lido: usa-se `GET /instance/connect/<instancia>?number=...` (retorna `pairingCode`) e, no WhatsApp, Aparelhos conectados > Conectar com número de telefone. Câmera virtual fica como plano B, não implementado.
+
+**Testes (`deploy/android/tests/test_bim_android.py`, rodam no CI com `docker`, `modprobe` e `getconf` falsos no PATH):** criação atribui portas sem repetir; nome inválido é recusado; `ligar` publica a porta só em 127.0.0.1 com o volume do número e recusa acima do limite; `ligar` de número inexistente falha; `desligar` remove o container e mantém os dados; `listar` mostra estado; `apagar` exige `--confirmar`; `preparar` recusa página de 64 KB e carrega o binder; `acesso` imprime túnel e scrcpy com a porta certa; `instalar-apk` copia e instala.
