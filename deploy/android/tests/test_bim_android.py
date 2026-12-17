@@ -94,6 +94,14 @@ class BimAndroidTests(unittest.TestCase):
         self.assertIn("androidboot.redroid_gpu_mode=guest", run)
         self.assertNotIn("0.0.0.0", run)
 
+    def test_ligar_usa_imagem_configurada_na_pasta(self):
+        self.ok("criar", "vendas")
+        with open(os.path.join(self.root, "imagem"), "w") as f:
+            f.write("redroid/redroid:12.0.0_64only-mindthegapps\n")
+        self.ok("ligar", "vendas")
+        run = [l for l in self.calls().splitlines() if l.startswith("docker run")][0]
+        self.assertIn(" redroid/redroid:12.0.0_64only-mindthegapps ", run)
+
     def test_ligar_ja_ligado_nao_cria_outro(self):
         self.ok("criar", "vendas"); self.ok("ligar", "vendas")
         r = self.ok("ligar", "vendas")

@@ -5,7 +5,9 @@ set -euo pipefail
 
 ROOT="${ANDROID_ROOT:-/opt/bim-android}"
 ETC="${ANDROID_ETC:-/etc}"
-IMAGE="${ANDROID_IMAGE:-redroid/redroid:12.0.0_64only-latest}"
+# A imagem pode ser trocada (ex.: com Play Store, SDD §38 D78) gravando o nome em $ROOT/imagem.
+IMAGE="${ANDROID_IMAGE:-$(head -n1 "$ROOT/imagem" 2>/dev/null || true)}"
+IMAGE="${IMAGE:-redroid/redroid:12.0.0_64only-latest}"
 MAX="${ANDROID_MAX:-3}"
 MEM="${ANDROID_MEM:-3g}"
 SSH_DEST="${ANDROID_SSH:-ubuntu@IP_DA_VPS}"
