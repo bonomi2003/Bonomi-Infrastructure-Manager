@@ -32,7 +32,8 @@ public interface IFailoverRepository
 /// </summary>
 public sealed partial class FailoverService(
     IServerRepository servers, IDatabaseRepository databases, ISyncRepository sync, IFailoverRepository failovers,
-    IAgentCommandRepository commands, IAuditLog audit, IClock clock, IRealtimeNotifier? notifier = null)
+    IAgentCommandRepository commands, IAuditLog audit, IClock clock, IRealtimeNotifier? notifier = null,
+    IOperatorMfa? mfa = null)
 {
     public static readonly TimeSpan VoteMaxAge = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan HeartbeatStale = TimeSpan.FromSeconds(30);
@@ -211,7 +212,7 @@ public sealed partial class FailoverService(
 
     // ---- Aprovação e execução ----
 
-    public async Task<FailoverDto> ApproveAsync(Guid id, Actor actor, CancellationToken ct)
+    public async Task<FailoverDto> ApproveAsync(Guid id, Actor actor, CancellationToken ct, string? mfaCode = null)
     {
         var now = clock.UtcNow;
         var op = await OperationAsync(id, ct);
@@ -221,9 +222,12 @@ public sealed partial class FailoverService(
         var role = roles.Contains(nameof(AccessRole.SuperAdmin)) ? AccessRole.SuperAdmin
             : roles.Contains(nameof(AccessRole.Approver)) ? AccessRole.Approver
             : throw new ForbiddenException("Só os perfis Approver ou SuperAdmin aprovam.");
-        op.Approve(actor.UserId ?? throw new ForbiddenException("Aprovação exige um usuário identificado."), actor.Name, role, now);
+        var approver = actor.UserId ?? throw new ForbiddenException("Aprovação exige um usuário identificado.");
+        var self = approver == op.RequestedBy && g.IsSingleOperator && op.Status == FailoverExecutionStatus.AwaitingApproval;
+        if (self) await ConfirmOperatorAsync(actor, mfaCode, "failover.approve", $"failover/{op.Id}", ct);
+        op.Approve(approver, actor.Name, role, now, singleOperatorConfirmed: self);
         await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "failover.approve", $"failover/{op.Id}", "Success",
-            $"tipo={op.Kind} perfil={role} valida_ate={op.ApprovalExpiresAt:O}", now), ct);
+            $"tipo={op.Kind} perfil={role} valida_ate={op.ApprovalExpiresAt:O}{(self ? " operador_unico=sim mfa=sim" : "")}", now), ct);
         await servers.SaveChangesAsync(ct);
         await _notifier.FailoverChangedAsync(op.Id, ct);
         return await ToDtoAsync(op, ct);
@@ -233,6 +237,8 @@ public sealed partial class FailoverService(
     {
         var now = clock.UtcNow;
         var op = await OperationAsync(id, ct);
+        if (op.IsSelfApproved && !(await GroupAsync(op.ReplicationGroupId, ct)).IsSingleOperator)
+            throw new DomainException("O modo operador único foi desligado depois da aprovação. Outra pessoa precisa aprovar.");
         op.Begin(now);
         await audit.RecordAsync(new AuditRecord(actor.Name, actor.Origin, "failover.execute", $"failover/{op.Id}", "Success", $"tipo={op.Kind}", now), ct);
         await servers.SaveChangesAsync(ct);
@@ -564,7 +570,7 @@ public sealed partial class FailoverService(
             op.ApprovedByName, op.ApprovedAt, op.ApprovalExpiresAt, op.StartedAt, op.FinishedAt, op.RecoveryPoint, op.ObservedRpoSeconds,
             op.ObservedRto is { } rto ? (int)rto.TotalSeconds : null, op.NextStep?.ToString(),
             op.Steps.Select(s => new FailoverStepDto(s.Type.ToString(), s.Status.ToString(), s.Attempts, s.StartedAt, s.FinishedAt, s.Detail, s.Error)).ToList(),
-            op.IsAutomatic);
+            op.IsAutomatic, op.IsSelfApproved, op.IsAutomatic ? null : op.RequestedBy);
     }
 
     private async Task<ReplicationGroup> GroupAsync(Guid id, CancellationToken ct)

@@ -55,9 +55,13 @@ export const fencingMethodLabel = (value: string | null): string =>
   value === 'TailLogBackupNoRecovery' ? 'Tail-log com NORECOVERY'
     : value === 'LeaseSelfFence' ? 'Auto-isolamento do primário (arrendamento)' : fencingMethods.find((m) => m.value === value)?.label ?? value ?? '—';
 
-/** Aprovação por outra pessoa (RF102); o servidor também confere. */
-export const canApprove = (op: Failover, userEmail: string, hasPermission: boolean): boolean =>
-  hasPermission && op.status === 'AwaitingApproval' && !op.approvedBy && op.requestedBy.toLowerCase() !== userEmail.toLowerCase();
+/** Pedido da própria pessoa. Compara o id; o e-mail só serve para pedidos sem id. */
+export const isOwnRequest = (op: Failover, userEmail: string, userId?: string): boolean =>
+  op.requestedById && userId ? op.requestedById === userId : op.requestedBy.toLowerCase() === userEmail.toLowerCase();
+
+/** Aprovação por outra pessoa (RF102) ou pela própria no modo operador único (SDD §39); o servidor também confere. */
+export const canApprove = (op: Failover, userEmail: string, hasPermission: boolean, singleOperator = false, userId?: string): boolean =>
+  hasPermission && op.status === 'AwaitingApproval' && !op.approvedBy && (singleOperator || !isOwnRequest(op, userEmail, userId));
 
 /** Executar: aprovado e dentro dos 15 minutos de validade da aprovação. */
 export const canExecute = (op: Failover, now: Date = new Date()): boolean =>

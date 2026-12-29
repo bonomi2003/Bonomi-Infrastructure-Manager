@@ -387,7 +387,7 @@ public sealed class SyncService(
             g.SynchronizationIntervalSeconds, g.WarningLagSeconds, g.CriticalLagSeconds,
             replicas.Max(r => r.LagSeconds), g.LastSuccessfulRestoreAt, replicas, g.CreatedAt, g.Generation, g.WriteEndpoint,
             g.Members.Select(m => new SyncMemberDto(m.Id, m.ServerId, names.GetValueOrDefault(m.ServerId, ""), m.Role.ToString(), m.SqlEndpoint, m.ShippingPath, m.AgentEndpoint)).ToList(),
-            await WitnessesAsync(g, ct));
+            await WitnessesAsync(g, ct), g.SingleOperatorEnabledBy, g.SingleOperatorEnabledAt);
     }
 
     private async Task<IReadOnlyList<SyncWitnessDto>> WitnessesAsync(ReplicationGroup g, CancellationToken ct)

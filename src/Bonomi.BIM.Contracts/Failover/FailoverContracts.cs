@@ -29,7 +29,13 @@ public sealed record FailoverDto(
     string RequestedBy, DateTimeOffset RequestedAt, string? FencingMethod, string? FencingEvidence, string? ShippingPath,
     string? ApprovedBy, DateTimeOffset? ApprovedAt, DateTimeOffset? ApprovalExpiresAt, DateTimeOffset? StartedAt, DateTimeOffset? FinishedAt,
     DateTimeOffset? RecoveryPoint, int? ObservedRpoSeconds, int? ObservedRtoSeconds, string? NextStep, IReadOnlyList<FailoverStepDto> Steps,
-    bool IsAutomatic = false);
+    bool IsAutomatic = false, bool SelfApproved = false, Guid? RequestedById = null);
+
+/// <summary>Aprovação. O código MFA só é usado quando quem aprova é quem pediu (modo operador único, SDD §39).</summary>
+public sealed record ApproveFailoverRequest(string? MfaCode = null);
+
+/// <summary>Liga (com código MFA) ou desliga o modo operador único do grupo (SDD §39).</summary>
+public sealed record SingleOperatorRequest(bool Enabled, string? MfaCode = null);
 
 /// <summary>Liga/desliga e ajusta o failover automático de um grupo (SDD §22.2).</summary>
 public sealed record AutomaticFailoverRequest(bool Enabled, int DetectionSeconds = 90, int MaxDataLossSeconds = 300, int CooldownMinutes = 60,

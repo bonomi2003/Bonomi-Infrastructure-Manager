@@ -38,7 +38,14 @@ builder.Services
         o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
     })
     .AddRoles<IdentityRole<Guid>>()
-    .AddEntityFrameworkStores<BimDbContext>();
+    .AddEntityFrameworkStores<BimDbContext>()
+    .AddSignInManager<BimSignInManager>()
+    .AddClaimsPrincipalFactory<BimClaimsFactory>()
+    .AddErrorDescriber<PortugueseIdentityErrors>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<Bonomi.BIM.Api.Endpoints.AccountContext>();
+builder.Services.AddSingleton<UsedMfaCodes>();
+builder.Services.AddScoped<Bonomi.BIM.Application.Failover.IOperatorMfa, OperatorMfa>();
 builder.Services.Configure<Microsoft.AspNetCore.Authentication.BearerToken.BearerTokenOptions>(
     IdentityConstants.BearerScheme, o =>
     {
@@ -69,6 +76,7 @@ app.UseBimHardening();
 app.UseExceptionHandler();
 app.UseBlockedIdentityRoutes();
 app.UseAuthentication();
+app.UseBimSessions();
 app.UseAuthorization();
 // Documentação OpenAPI (RNF020) só para usuários autenticados: o mapa da API não fica público (pentest, SDD §18.5).
 app.MapOpenApi().RequireAuthorization();

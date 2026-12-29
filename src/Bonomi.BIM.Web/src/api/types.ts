@@ -33,6 +33,24 @@ export interface CurrentUser {
   twoFactorEnabled: boolean;
   mfaRequired: boolean;
   mfaSatisfied: boolean;
+  displayName?: string | null;
+}
+
+/** Usuário na tela de administração (SDD §40). */
+export interface UserAccount {
+  id: string;
+  email: string;
+  roles: string[];
+  twoFactorEnabled: boolean;
+  displayName: string | null;
+  disabled: boolean;
+}
+
+export interface CreateUser {
+  email: string;
+  password: string;
+  roles: string[];
+  displayName: string | null;
 }
 
 export type LoginResult =
@@ -217,6 +235,9 @@ export interface SyncGroup {
   writeEndpoint?: string | null;
   members?: SyncMember[] | null;
   witnesses?: { serverId: string; serverName: string }[] | null;
+  /** Modo operador único (SDD §39): nulo = desligado. */
+  singleOperatorEnabledBy?: string | null;
+  singleOperatorEnabledAt?: string | null;
 }
 
 export interface SyncMember {
@@ -293,6 +314,8 @@ export interface Failover {
   nextStep: string | null;
   steps: FailoverStep[];
   isAutomatic?: boolean;
+  selfApproved?: boolean;
+  requestedById?: string | null;
 }
 
 /** Failover automático por grupo (SDD §22). */

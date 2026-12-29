@@ -12,9 +12,11 @@ import type { LoginResult } from '../api/types';
 interface Props {
   login: (email: string, password: string, twoFactorCode?: string) => Promise<LoginResult>;
   onLoggedIn: (accessToken: string) => void;
+  /** Aviso depois de trocar e-mail, senha ou MFA (SDD §40). */
+  notice?: string | null;
 }
 
-export function LoginPage({ login, onLoggedIn }: Props) {
+export function LoginPage({ login, onLoggedIn, notice }: Props) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -51,6 +53,7 @@ export function LoginPage({ login, onLoggedIn }: Props) {
           </Box>
         </Stack>
         <Stack spacing={2}>
+          {notice && !error && <Alert severity="success">{notice}</Alert>}
           {error && <Alert severity="error">{error}</Alert>}
           <TextField label="E-mail" type="email" autoComplete="username" required value={email}
             onChange={(e) => setEmail(e.target.value)} disabled={needsCode} />

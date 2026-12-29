@@ -24,6 +24,12 @@ describe('AppShell', () => {
     expect(toggle).toHaveBeenCalled();
   });
 
+  it('esconde os itens sem permissão (SDD §40)', () => {
+    render(<AppShell mode="dark" onToggleMode={() => {}} hidden={['Usuários']}><div /></AppShell>);
+    expect(screen.queryByText('Usuários')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Meus dados').length).toBeGreaterThan(0);
+  });
+
   it('navega pelo menu', async () => {
     const onSelect = vi.fn();
     render(<AppShell mode="dark" onToggleMode={() => {}} selected="Visão geral" onSelect={onSelect}><div /></AppShell>);

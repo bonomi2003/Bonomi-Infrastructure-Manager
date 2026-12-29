@@ -31,18 +31,18 @@ public sealed class KestrelBimFactory : BimApiFactory
     public string RestUrl => $"http://localhost:{HttpPort}/";
     public string GatewayUrl => $"https://localhost:{GatewayPort}";
 
-    public async Task<string> LoginTokenAsync(string email = AdminEmail, string password = AdminPassword)
+    public async Task<string> LoginTokenAsync(string email = AdminEmail, string password = AdminPassword, string? twoFactorCode = null)
     {
         using var http = new HttpClient { BaseAddress = new Uri(RestUrl) };
-        var login = await http.PostAsJsonAsync("api/v1/auth/login", new { email, password });
+        var login = await http.PostAsJsonAsync("api/v1/auth/login", new { email, password, twoFactorCode });
         login.EnsureSuccessStatusCode();
         return (await login.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("accessToken").GetString()!;
     }
 
-    public async Task<HttpClient> RestClientAsync(string email = AdminEmail, string password = AdminPassword)
+    public async Task<HttpClient> RestClientAsync(string email = AdminEmail, string password = AdminPassword, string? twoFactorCode = null)
     {
         var http = new HttpClient { BaseAddress = new Uri(RestUrl) };
-        http.DefaultRequestHeaders.Authorization = new("Bearer", await LoginTokenAsync(email, password));
+        http.DefaultRequestHeaders.Authorization = new("Bearer", await LoginTokenAsync(email, password, twoFactorCode));
         return http;
     }
 

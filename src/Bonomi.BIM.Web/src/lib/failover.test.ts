@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canApprove, canExecute, failoverKindLabel, failoverStatusLabel, failoverStatusTone, fencingMethods, stepLabel } from './failover';
+import { canApprove, canExecute, failoverKindLabel, failoverStatusLabel, failoverStatusTone, fencingMethods, isOwnRequest, stepLabel } from './failover';
 import type { Failover } from '../api/types';
 
 const op = (extra: Partial<Failover> = {}): Failover => ({
@@ -32,6 +32,13 @@ describe('failover', () => {
     expect(canApprove(op(), 'dba@x', true)).toBe(false);
     expect(canApprove(op(), 'chefe@x', false)).toBe(false);
     expect(canApprove(op({ approvedBy: 'chefe@x' }), 'outro@x', true)).toBe(false);
+  });
+
+  it('operador único: aprova o próprio pedido só com o modo ligado (SDD §39)', () => {
+    expect(canApprove(op(), 'dba@x', true, true)).toBe(true);
+    expect(canApprove(op(), 'dba@x', false, true)).toBe(false);
+    expect(isOwnRequest(op({ requestedById: 'u1' }), 'novo@x', 'u1')).toBe(true); // e-mail mudou depois do pedido
+    expect(isOwnRequest(op({ requestedById: 'u1' }), 'dba@x', 'u2')).toBe(false);
   });
 
   it('execução: aprovado e dentro da validade de 15 minutos', () => {

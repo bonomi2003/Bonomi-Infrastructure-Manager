@@ -170,11 +170,17 @@ public sealed class FailoverExecution
 
     public const string AutomaticActor = "bim/automatico";
 
-    /// <summary>Quatro olhos: aprovador de perfil Approver ou SuperAdmin, diferente de quem pediu (RF103).</summary>
-    public void Approve(Guid approverId, string approverName, AccessRole role, DateTimeOffset now)
+    /// <summary>Quem pediu também aprovou (modo operador único, SDD §39).</summary>
+    public bool IsSelfApproved => ApprovedBy is { } by && by == RequestedBy;
+
+    /// <summary>
+    /// Quatro olhos: aprovador de perfil Approver ou SuperAdmin, diferente de quem pediu (RF103). A exceção é o modo operador
+    /// único (SDD §39), em que o serviço já confirmou o MFA do solicitante.
+    /// </summary>
+    public void Approve(Guid approverId, string approverName, AccessRole role, DateTimeOffset now, bool singleOperatorConfirmed = false)
     {
         if (Status != FailoverExecutionStatus.AwaitingApproval) throw new DomainException($"Operação em estado {Status} não pode ser aprovada.");
-        if (approverId == RequestedBy) throw new DomainException("Quem pediu a operação não pode aprová-la.");
+        if (approverId == RequestedBy && !singleOperatorConfirmed) throw new DomainException("Quem pediu a operação não pode aprová-la.");
         if (role is not (AccessRole.Approver or AccessRole.SuperAdmin)) throw new DomainException("Só os perfis Approver ou SuperAdmin aprovam.");
         ApprovedBy = approverId;
         ApprovedByName = approverName;

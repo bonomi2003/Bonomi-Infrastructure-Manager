@@ -60,7 +60,8 @@ public static class DependencyInjection
             sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Databases.IDatabaseRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Sync.ISyncRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Failover.IFailoverRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(), sp.GetRequiredService<IAuditLog>(),
-            sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
+            sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>(),
+            sp.GetService<Bonomi.BIM.Application.Failover.IOperatorMfa>()));
         // Checkpoint assinado da auditoria (SDD §26, D36): chave e arquivo fora do Postgres.
         var auditDir = config["Audit:CheckpointDirectory"]
             ?? (config["DataProtection:KeysDirectory"] is { Length: > 0 } keys ? Path.Combine(keys, "audit") : Path.Combine(AppContext.BaseDirectory, "audit"));

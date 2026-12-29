@@ -85,6 +85,43 @@ public sealed class FailoverApiTests : IClassFixture<KestrelBimFactory>, IDispos
             new CreateFailoverRequest(Guid.NewGuid(), Guid.NewGuid(), false, "ProviderPowerOff", "VPS desligada no painel", null))).StatusCode);
     }
 
+    [Fact, Trait("Req", "RF103")]
+    public async Task Single_operator_approves_the_own_rebuild_or_switch_with_a_fresh_totp()
+    {
+        using var lab = await LabAsync("Solo");
+        var email = $"solo-{Guid.NewGuid():N}@bim.test";
+        var key = await AccountApiTests.EnrollAsync(await UserAsync(email, "SuperAdmin"));
+        var solo = await _f.RestClientAsync(email, "Us3r!Senha-Forte", Totp.Code(key, DateTimeOffset.UtcNow));
+        var url = $"api/v1/sync-groups/{lab.Group.Id}/single-operator";
+
+        var dba = await UserAsync($"dba-solo-{Guid.NewGuid():N}@bim.test", "DatabaseAdmin");
+        Assert.Equal(HttpStatusCode.Forbidden, (await dba.PutAsJsonAsync(url, new SingleOperatorRequest(true, "123456"))).StatusCode);
+
+        await PrimaryDownAsync(lab, "FiadoSolo");
+        var requested = await solo.PostAsJsonAsync("api/v1/failovers",
+            new CreateFailoverRequest(lab.Group.Id, lab.Secondary, false, "ProviderPowerOff", "VPS desligada no painel", null));
+        Assert.True(requested.IsSuccessStatusCode, await requested.Content.ReadAsStringAsync());
+        var op = (await requested.Content.ReadFromJsonAsync<FailoverDto>())!;
+        var approve = $"api/v1/failovers/{op.Id}/approve";
+        Assert.Equal(HttpStatusCode.BadRequest, (await solo.PostAsync(approve, null)).StatusCode); // modo desligado
+
+        // O provedor aceita os intervalos vizinhos: usa códigos de intervalos diferentes para não esperar 30 s.
+        var first = Totp.Code(key, DateTimeOffset.UtcNow);
+        Assert.Equal(HttpStatusCode.Forbidden, (await solo.PutAsJsonAsync(url, new SingleOperatorRequest(true, "abc"))).StatusCode);
+        var on = await solo.PutAsJsonAsync(url, new SingleOperatorRequest(true, first));
+        Assert.True(on.IsSuccessStatusCode, await on.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await solo.PostAsync(approve, null)).StatusCode);
+        var reused = await solo.PostAsJsonAsync(approve, new ApproveFailoverRequest(first));
+        Assert.Equal(HttpStatusCode.Forbidden, reused.StatusCode);
+        Assert.Contains("já foi usado", await reused.Content.ReadAsStringAsync());
+
+        var ok = await solo.PostAsJsonAsync(approve, new ApproveFailoverRequest(Totp.Code(key, DateTimeOffset.UtcNow.AddSeconds(30))));
+        Assert.True(ok.IsSuccessStatusCode, await ok.Content.ReadAsStringAsync());
+        Assert.True((await ok.Content.ReadFromJsonAsync<FailoverDto>())!.SelfApproved);
+        Assert.Equal(email, (await solo.GetFromJsonAsync<SyncGroupDto>($"api/v1/sync-groups/{lab.Group.Id}"))!.SingleOperatorEnabledBy);
+    }
+
     [Fact, Trait("Req", "RF102")]
     public async Task Automatic_failover_needs_approver_rights_and_reaches_the_primary_agent()
     {
