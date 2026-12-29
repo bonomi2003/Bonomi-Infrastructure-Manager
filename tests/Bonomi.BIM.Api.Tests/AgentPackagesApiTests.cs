@@ -51,6 +51,19 @@ public sealed class AgentPackagesApiTests : IClassFixture<BimApiFactory>
         Assert.StartsWith("#!/bin/sh", await http.GetStringAsync("/agent/install.sh"));
     }
 
+    [Theory, Trait("Req", "SDD42")]
+    [InlineData("/agent/packages")]
+    [InlineData("/agent/packages/bonomi-agent-win-x64.zip")]
+    [InlineData("/agent/packages/bonomi-agent-win-x64.zip?sha256=abc")]
+    [InlineData("/agent/install.ps1")]
+    [InlineData("/agent/install.sh")]
+    public async Task Nothing_under_agent_is_kept_in_the_cdn_cache(string path)
+    {
+        var resp = await _f.CreateClient().GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.True(resp.Headers.CacheControl?.NoStore, $"Cache-Control: {resp.Headers.CacheControl}");
+    }
+
     [Theory, Trait("Req", "SDD29")]
     [InlineData("/agent/packages/..%2Fappsettings.json")]
     [InlineData("/agent/packages/VERSION")]

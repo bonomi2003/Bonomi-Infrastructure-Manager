@@ -166,7 +166,7 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
     if (-not $Package) {
         $Package = Join-Path $tmp $name
-        try { Invoke-WebRequest -UseBasicParsing -Uri "$Bim/agent/packages/$name" -OutFile $Package }
+        try { Invoke-WebRequest -UseBasicParsing -Uri "$Bim/agent/packages/${name}?sha256=$Sha256" -OutFile $Package }
         catch { Fail "falha ao baixar ${name}: $($_.Exception.Message)" }
     }
     $got = (Get-FileHash -Algorithm SHA256 -Path $Package).Hash.ToLowerInvariant()

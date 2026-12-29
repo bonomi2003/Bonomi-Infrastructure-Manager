@@ -2087,3 +2087,17 @@ site no SRV-2 → 127.0.0.1:14330 (agente) ┘
 | Resultado de 320 MB (3 rodadas) | 182 a 220 MB/s | 258 a 273 MB/s |
 
 O custo é de cerca de 0,1 ms por ida ao banco. Página com 50 consultas em sequência: uns 6 ms a mais. No resultado grande o agente não limitou a vazão; a vantagem é efeito do ambiente de teste. Falta repetir em Windows, no servidor de verdade.
+
+## 42. Versão do agente que muda a cada atualização (sprint 31)
+
+**Problema (produção, 29/12/2026).** A coluna "Agente" da tela Servidores mostrava 1.0.0 nos cinco servidores, mesmo depois de várias atualizações. Causa: o agente informa a versão do próprio assembly em cada heartbeat e o BIM a grava corretamente, mas nenhum projeto nem build definia `<Version>`. Sem ela o .NET usa 1.0.0.
+
+**D92.** A versão fica em `<Version>`, no `Bonomi.BIM.Agent.csproj`, no formato `1.<sprint>.<correção>`, começando em 1.31.0. Vale para os pacotes Windows e Linux e para a imagem Docker, sem parâmetro de build: a VPS recebe o código sem o `.git`, então a versão não pode vir do commit.
+
+**D93.** A versão só sobe quando o agente muda. Assim, um número igual ao anterior quer dizer que não é preciso reinstalar. No PR, `deploy/agent/check_version.py` falha se mudou `Bonomi.BIM.Agent`, `Bonomi.BIM.Agent.SqlServer`, `Contracts/Agents` ou `Contracts/Protos` sem a versão ficar maior que a da base. Mudança em `Domain` ou no resto de `Contracts` que afete o agente não é detectada, porque essas pastas mudam mais por causa da API: suba a versão à mão.
+
+**D94. Pacote antigo no cache da Cloudflare.** A URL `/agent/packages/bonomi-agent-win-x64.zip` não muda entre versões e a API não enviava `Cache-Control`; arquivos `.zip` e `.gz` entram no cache da Cloudflare por padrão. Depois de atualizar a VPS, o instalador poderia receber o pacote antigo e recusá-lo pelo SHA-256. Agora `/agent/*` responde `Cache-Control: no-store`, e `install.ps1` e `install.sh` baixam com `?sha256=<hash>`, o que também evita as cópias já guardadas.
+
+**Transição.** Agente instalado antes desta versão continua informando 1.0.0 até ser atualizado.
+
+**Testes.** Agente: a versão informada é maior que o padrão do .NET. Conferência: repositório git temporário com agente alterado com e sem versão nova, versão menor, versão removida, mudança fora do agente e base que avançou. Cache: cabeçalho nas rotas `/agent/*`; instaladores contra um servidor falso que devolve o pacote antigo na URL sem o SHA-256.

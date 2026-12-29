@@ -20,6 +20,12 @@ internal static partial class AgentPackageEndpoints
     {
         var dir = app.Configuration["AgentPackages:Directory"] ?? Path.Combine(AppContext.BaseDirectory, "agent-packages");
         var g = app.MapGroup("/agent").WithTags("AgentPackages").AllowAnonymous();
+        // A URL do pacote não muda entre versões: sem isto a Cloudflare entrega o pacote antigo depois de uma atualização (SDD §42, D94).
+        g.AddEndpointFilter((ctx, next) =>
+        {
+            ctx.HttpContext.Response.Headers.CacheControl = "no-store";
+            return next(ctx);
+        });
 
         g.MapGet("/packages", () =>
         {

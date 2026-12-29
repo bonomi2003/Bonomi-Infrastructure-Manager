@@ -4,7 +4,7 @@ com um pacote .zip falso cujo agente só registra os pares do comando configure.
 """
 import hashlib, json, os, shutil, subprocess, tempfile, unittest, zipfile
 
-from test_install_sh import FAKE_AGENT
+from test_install_sh import FAKE_AGENT, fake_bim
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "install.ps1")
 PWSH = shutil.which("pwsh")
@@ -118,6 +118,11 @@ class InstallPs1Tests(unittest.TestCase):
         cfg = json.load(open(self.cfg_path()))
         self.assertEqual("t1", cfg["Agent:EnrollmentToken"])
         self.assertEqual("Server=.", cfg["Agent:SqlServer:ConnectionString"])
+
+    def test_old_package_in_the_cdn_cache_does_not_block_the_update(self):
+        with fake_bim("bonomi-agent-win-x64.zip", open(self.pkg, "rb").read(), stale=b"pacote antigo") as url:
+            self.run_install("-Bim", url)
+        self.assertTrue(os.path.exists(self.install_dir()))
 
     def test_dry_run_changes_nothing(self):
         r = self.run_install("-Package", self.pkg, "-Sha256", self.sha, "-Bim", "https://b", "-DryRun")

@@ -48,11 +48,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # a conferência de versão compara com a base do PR
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
       - name: Testes dos instaladores
         run: python3 -m unittest discover -s deploy/agent/tests -v
+      - name: Versão do agente subiu (SDD §42)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 deploy/agent/check_version.py "origin/$BASE_REF"
       - name: Pacote linux-x64
         run: |
           dotnet publish src/Bonomi.BIM.Agent -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true \

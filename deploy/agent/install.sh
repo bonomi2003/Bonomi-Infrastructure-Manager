@@ -83,7 +83,7 @@ if [ "$DRY_RUN" -eq 1 ]; then say "--dry-run: nada foi alterado."; exit 0; fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 if [ -z "$PACKAGE" ]; then
-  curl -fsSL -o "$TMP/$NAME" "$BIM/agent/packages/$NAME" || die "falha ao baixar $NAME."
+  curl -fsSL -o "$TMP/$NAME" "$BIM/agent/packages/$NAME?sha256=$SHA256" || die "falha ao baixar $NAME."
   PACKAGE="$TMP/$NAME"
 fi
 GOT=$(sha256sum "$PACKAGE" | cut -d' ' -f1)
