@@ -3,7 +3,7 @@
 O pacote falso traz um "Bonomi.BIM.Agent" que só registra os argumentos do comando configure (a gravação do
 agent.json em si é testada em C#, AgentConfigWriterTests). Rodar: python3 -m unittest discover -s deploy/agent/tests
 """
-import hashlib, io, json, os, platform, subprocess, tarfile, tempfile, unittest
+import contextlib, hashlib, http.server, io, json, os, platform, subprocess, tarfile, tempfile, threading, unittest
 
 SCRIPT = os.path.join(os.path.dirname(__file__), "..", "install.sh")
 FAKE_AGENT = """#!/bin/sh
@@ -23,6 +23,40 @@ for p in pairs:
 json.dump(data, open(path, "w"))
 PY
 """
+
+
+LINUX_PACKAGE = "bonomi-agent-%s.tar.gz" % ("linux-x64" if platform.machine() == "x86_64" else "linux-arm64")
+
+
+@contextlib.contextmanager
+def fake_bim(name, data, stale=None):
+    """BIM falso com a lista e o pacote. Com stale, imita a CDN que guardou o pacote antigo na URL sem o SHA-256 (SDD §42)."""
+    sha = hashlib.sha256(data).hexdigest()
+    listing = json.dumps({"version": "1", "packages": [
+        {"file": "outro.zip", "runtime": "outro", "size": 1, "sha256": "ab" * 32},
+        {"file": name, "runtime": "x", "size": len(data), "sha256": sha}]}).encode()
+    pages = {"/agent/packages": listing, f"/agent/packages/{name}": data if stale is None else stale,
+             f"/agent/packages/{name}?sha256={sha}": data}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            payload = pages.get(self.path)
+            self.send_response(200 if payload else 404)
+            self.send_header("Content-Type", "application/json" if self.path == "/agent/packages" else "application/octet-stream")
+            self.end_headers()
+            if payload:
+                self.wfile.write(payload)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{srv.server_port}"
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def make_package(tmp, version="1"):
@@ -107,25 +141,14 @@ class InstallShTests(unittest.TestCase):
 
     @unittest.skipUnless(platform.machine() in ("x86_64", "aarch64"), "arquitetura sem pacote")
     def test_downloads_list_and_package_from_the_bim(self):
-        import http.server, threading
-        name = "bonomi-agent-%s.tar.gz" % ("linux-x64" if platform.machine() == "x86_64" else "linux-arm64")
-        data = open(self.pkg, "rb").read()
-        body = json.dumps({"version": "1", "packages": [{"file": "bonomi-agent-win-x64.zip", "runtime": "win-x64", "size": 1, "sha256": "ab" * 32},
-                                                        {"file": name, "runtime": "x", "size": len(data), "sha256": self.sha}]}).encode()
+        with fake_bim(LINUX_PACKAGE, open(self.pkg, "rb").read()) as url:
+            self.run_install("--bim", url + "/", "--token", "t")
+            self.assertEqual(url + "/", self.config()["Agent:ServerUrl"])
 
-        class H(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                payload = body if self.path == "/agent/packages" else data if self.path == "/agent/packages/" + name else None
-                self.send_response(200 if payload else 404); self.end_headers()
-                if payload: self.wfile.write(payload)
-            def log_message(self, *a): pass
-        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        try:
-            self.run_install("--bim", f"http://127.0.0.1:{srv.server_port}/", "--token", "t")
-            self.assertEqual(f"http://127.0.0.1:{srv.server_port}/", self.config()["Agent:ServerUrl"])
-        finally:
-            srv.shutdown()
+    @unittest.skipUnless(platform.machine() in ("x86_64", "aarch64"), "arquitetura sem pacote")
+    def test_old_package_in_the_cdn_cache_does_not_block_the_update(self):
+        with fake_bim(LINUX_PACKAGE, open(self.pkg, "rb").read(), stale=b"pacote antigo") as url:
+            self.run_install("--bim", url)
 
 
 if __name__ == "__main__":

@@ -2096,6 +2096,8 @@ O custo é de cerca de 0,1 ms por ida ao banco. Página com 50 consultas em sequ
 
 **D93.** A versão só sobe quando o agente muda. Assim, um número igual ao anterior quer dizer que não é preciso reinstalar. No PR, `deploy/agent/check_version.py` falha se mudou `Bonomi.BIM.Agent`, `Bonomi.BIM.Agent.SqlServer`, `Contracts/Agents` ou `Contracts/Protos` sem a versão ficar maior que a da base. Mudança em `Domain` ou no resto de `Contracts` que afete o agente não é detectada, porque essas pastas mudam mais por causa da API: suba a versão à mão.
 
+**D94. Pacote antigo no cache da Cloudflare.** A URL `/agent/packages/bonomi-agent-win-x64.zip` não muda entre versões e a API não enviava `Cache-Control`; arquivos `.zip` e `.gz` entram no cache da Cloudflare por padrão. Depois de atualizar a VPS, o instalador poderia receber o pacote antigo e recusá-lo pelo SHA-256. Agora `/agent/*` responde `Cache-Control: no-store`, e `install.ps1` e `install.sh` baixam com `?sha256=<hash>`, o que também evita as cópias já guardadas.
+
 **Transição.** Agente instalado antes desta versão continua informando 1.0.0 até ser atualizado.
 
-**Testes.** Agente: a versão informada é maior que o padrão do .NET. Conferência: repositório git temporário com agente alterado com e sem versão nova, versão menor, versão removida, mudança fora do agente e base que avançou.
+**Testes.** Agente: a versão informada é maior que o padrão do .NET. Conferência: repositório git temporário com agente alterado com e sem versão nova, versão menor, versão removida, mudança fora do agente e base que avançou. Cache: cabeçalho nas rotas `/agent/*`; instaladores contra um servidor falso que devolve o pacote antigo na URL sem o SHA-256.
