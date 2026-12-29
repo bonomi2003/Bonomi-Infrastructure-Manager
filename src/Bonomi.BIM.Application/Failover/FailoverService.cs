@@ -400,6 +400,8 @@ public sealed partial class FailoverService(
                 var cmd = await EnsureCommandAsync(op, step, target.ServerId, AgentCommandType.PromoteReplica, new DatabasesPayload(dbs), now, ct);
                 return Follow(op, step, cmd, now, r => $"RESTORE ... WITH RECOVERY: {r}");
             }
+            case FailoverStepType.UpdateRouting when g.HasSqlRouting:
+                return await ConfirmRoutesAsync(op, g, now, ct);
             case FailoverStepType.UpdateRouting:
                 op.CompleteStep(step, now, $"endpoint de escrita: {g.WriteEndpoint ?? "(não configurado)"}");
                 return null;
@@ -515,6 +517,7 @@ public sealed partial class FailoverService(
             if (!await AgentOnlineAsync(primary.ServerId, now, ct) || decision.Votes > 0 && quorumDto.Voters.Any(v => v.Kind == "Bim" && v.PrimaryUnavailable == true))
                 reasons.Add("PrimaryOffline");
         }
+        reasons.AddRange(await RoutingReasonsAsync(g, target, planned, now, ct));
 
         var recovery = replicaStates.All(s => s?.RestoredLsn is not null) ? replicaStates.Min(s => s!.LastRestoredBackupFinishedAt) : null;
         return new Check(reasons.Distinct().ToList(), quorumDto, recovery, await PrimaryLastBackupAsync(g, g.Generation, ct));
@@ -549,6 +552,8 @@ public sealed partial class FailoverService(
         nameof(FailoverBlockReason.ApproverNotAuthorized) => "aprovador sem perfil",
         "TargetAgentOffline" => "o agente do alvo está fora do ar",
         "PrimaryOffline" => "troca planejada exige o primário no ar",
+        RoutingNotReady => FailoverRehearsal.Describe(RoutingNotReady),
+        RoutingTargetWithoutEndpoint => FailoverRehearsal.Describe(RoutingTargetWithoutEndpoint),
         nameof(FailoverBlockReason.AutomaticFailoverDisabled) => "failover automático desligado no grupo",
         "NoWitness" => "o automático exige ao menos uma testemunha",
         "GroupPaused" => "o grupo está pausado",

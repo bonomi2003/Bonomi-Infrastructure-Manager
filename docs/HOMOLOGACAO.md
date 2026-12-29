@@ -126,6 +126,21 @@ Conferir: todos os agentes **Online** no dashboard, certificados emitidos e mét
 3. **Canais:** e-mail e Telegram com **Testar** dando certo; webhook se houver integração.
 4. **Regras de alerta:** revisar os limites padrão (CPU, memória, disco, atraso, agente sem comunicação).
 
+### 4.1 Endereço SQL fixo (SDD §41)
+
+Faça antes da primeira troca de primário, nesta ordem:
+
+1. Atualize o BIM e depois os agentes dos servidores onde o site roda, um por vez.
+2. Em **Failover > Configurar**, preencha o endpoint SQL de cada membro com o IP do WireGuard (ex.: `10.8.0.11:1433`). Cada servidor do site precisa alcançar a porta do SQL de todos os membros; libere no firewall só para a rede `10.8.0.0/24`.
+3. No cartão **Endereço SQL fixo**, clique em **Ligar endereço fixo** e marque os servidores do site. Espere **Pronto**, sem aviso, em todos.
+4. No primário, rode `deploy/sql/copiar-login.sql` e execute o comando gerado nos outros SQL. Confira a coluna `perfis_de_servidor_nao_copiados`.
+5. Troque a string de conexão de um servidor por vez, com ele fora do balanceamento: `Server=127.0.0.1,14330`, com login SQL. Banco, usuário e senha não mudam. Se a string usa `Encrypt=True`, o certificado precisa valer para `127.0.0.1` ou a string precisa de `TrustServerCertificate=True`.
+6. Teste o site naquele servidor, devolva-o ao balanceamento e repita no outro.
+7. Na Cloudflare, aponte o monitor para uma página que consulte o banco e responda 200 só se a consulta funcionar.
+8. Rode **Ensaiar** e só então peça a troca planejada.
+
+Para voltar atrás, restaure a string de conexão anterior antes de desligar o endereço fixo.
+
 ## 5. Testes de aceite
 
 Rode em janela combinada, com a equipe do Fiado Digital avisada. Anote horários e o resultado na planilha da seção 6.

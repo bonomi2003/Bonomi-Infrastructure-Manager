@@ -56,6 +56,9 @@ public static class DependencyInjection
             sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Databases.IDatabaseRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Sync.ISyncRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Agents.IAgentCommandRepository>(),
             sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
+        services.AddScoped(sp => new Bonomi.BIM.Application.Sync.SqlRoutingService(
+            sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Sync.ISyncRepository>(),
+            sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<IClock>(), sp.GetService<IRealtimeNotifier>()));
         services.AddScoped(sp => new Bonomi.BIM.Application.Failover.FailoverService(
             sp.GetRequiredService<IServerRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Databases.IDatabaseRepository>(),
             sp.GetRequiredService<Bonomi.BIM.Application.Sync.ISyncRepository>(), sp.GetRequiredService<Bonomi.BIM.Application.Failover.IFailoverRepository>(),

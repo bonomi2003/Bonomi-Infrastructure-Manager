@@ -28,7 +28,7 @@ public sealed class RestHeartbeatTransport(IBimClient client, AgentIdentity iden
 
 /// <summary>Cliente do AgentGateway: HTTP/2 + TLS com certificado de cliente e CA do servidor fixada (SDD §12.5).</summary>
 public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IAgentGateway, Bonomi.BIM.Agent.SqlServer.ISqlGateway,
-    Bonomi.BIM.Agent.SqlServer.Sync.ISyncGateway, IDisposable
+    Bonomi.BIM.Agent.SqlServer.Sync.ISyncGateway, Bonomi.BIM.Agent.SqlServer.Sync.ISqlRouteGateway, IDisposable
 {
     private readonly GrpcChannel _channel;
     private readonly AgentGateway.AgentGatewayClient _client;
@@ -90,6 +90,18 @@ public sealed class GrpcAgentGatewayClient : IHeartbeatTransport, IAgentGateway,
         {
             return (await _client.GetBackupPoliciesAsync(new BackupPoliciesRequest(), deadline: DateTime.UtcNow.AddSeconds(15), cancellationToken: ct))
                 .Policies.Select(p => p.ToPolicy()).ToList();
+        }
+        catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.Unimplemented) { return null; } // BIM antigo
+    }
+
+    public async Task<IReadOnlyList<Bonomi.BIM.Contracts.Sync.SqlRoute>?> SyncSqlRoutesAsync(
+        IReadOnlyList<Bonomi.BIM.Contracts.Sync.SqlRouteStatus> statuses, CancellationToken ct)
+    {
+        var request = new SqlRoutesRequest();
+        request.Statuses.AddRange(statuses.Select(s => s.ToMessage()));
+        try
+        {
+            return (await _client.SyncSqlRoutesAsync(request, deadline: DateTime.UtcNow.AddSeconds(10), cancellationToken: ct)).Routes.Select(r => r.ToRoute()).ToList();
         }
         catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.Unimplemented) { return null; } // BIM antigo
     }

@@ -216,6 +216,21 @@ export interface Replica {
   reportedAt: string | null;
 }
 
+/** Endereço SQL fixo das aplicações (SDD §41). Sem servidores = desligado. */
+export interface SqlRouting {
+  port: number;
+  servers: {
+    serverId: string;
+    serverName: string;
+    state: string;
+    endpoint: string | null;
+    error: string | null;
+    activeConnections: number;
+    unreachable: string[];
+    reportedAt: string | null;
+  }[];
+}
+
 export interface SyncGroup {
   id: string;
   name: string;

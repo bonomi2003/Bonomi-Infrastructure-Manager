@@ -148,6 +148,27 @@ public static class GrpcMapping
             ParseGuid(t.PeerAgentId), Empty(t.PeerThumbprint))).ToList(),
         m.AllowedSenders.Where(p => ParseGuid(p.AgentId) is not null).Select(p => new Sync.PeerSender(ParseGuid(p.AgentId)!.Value, p.Thumbprint)).ToList());
 
+    public static SqlRouteMessage ToMessage(this Sync.SqlRoute r)
+    {
+        var m = new SqlRouteMessage { GroupId = r.GroupId.ToString(), Port = r.Port, Endpoint = r.Endpoint ?? "", Generation = r.Generation };
+        m.Candidates.AddRange(r.Candidates);
+        return m;
+    }
+
+    public static Sync.SqlRoute ToRoute(this SqlRouteMessage m)
+        => new(ParseGuid(m.GroupId) ?? Guid.Empty, m.Port, Empty(m.Endpoint), m.Generation, m.Candidates.ToList());
+
+    public static SqlRouteStatusMessage ToMessage(this Sync.SqlRouteStatus s)
+    {
+        var m = new SqlRouteStatusMessage { GroupId = s.GroupId.ToString(), Port = s.Port, Generation = s.Generation, Endpoint = s.Endpoint ?? "",
+            Listening = s.Listening, Error = s.Error ?? "", ActiveConnections = s.ActiveConnections };
+        m.Unreachable.AddRange(s.Unreachable);
+        return m;
+    }
+
+    public static Sync.SqlRouteStatus ToStatus(this SqlRouteStatusMessage m) => new(ParseGuid(m.GroupId) ?? Guid.Empty, m.Port, m.Generation,
+        Empty(m.Endpoint), m.Listening, Empty(m.Error), m.ActiveConnections, m.Unreachable.ToList());
+
     public static BackupPolicyMessage ToMessage(this Databases.AgentBackupPolicy p) => new()
     {
         InstanceName = p.InstanceName, DatabaseName = p.DatabaseName, FullAtUtc = p.FullAtUtc, FullEnabled = p.FullEnabled,

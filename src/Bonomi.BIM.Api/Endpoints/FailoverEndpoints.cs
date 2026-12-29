@@ -1,7 +1,9 @@
 using Bonomi.BIM.Api.Security;
 using Bonomi.BIM.Application.Failover;
 using Bonomi.BIM.Application.Security;
+using Bonomi.BIM.Application.Sync;
 using Bonomi.BIM.Contracts.Failover;
+using Bonomi.BIM.Contracts.Sync;
 
 namespace Bonomi.BIM.Api.Endpoints;
 
@@ -28,6 +30,12 @@ internal static class FailoverEndpoints
             await svc.ConfigureSingleOperatorAsync(id, req, http.ToActor(), ct);
             return Results.NoContent();
         }).RequireAuthorization(Permissions.SyncManage, Permissions.FailoverApprove);
+        // Endereço SQL fixo das aplicações (SDD §41).
+        groups.MapGet("/{id:guid}/sql-routing", async (Guid id, SqlRoutingService svc, CancellationToken ct) => Results.Ok(await svc.GetAsync(id, ct)))
+            .RequireAuthorization(Permissions.ServersRead);
+        groups.MapPut("/{id:guid}/sql-routing", async (Guid id, SqlRoutingRequest req, SqlRoutingService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.ConfigureAsync(id, req, http.ToActor(), ct)))
+            .RequireAuthorization(Permissions.SyncManage);
         groups.MapGet("/{id:guid}/quorum", async (Guid id, FailoverService svc, CancellationToken ct) => Results.Ok(await svc.GetQuorumAsync(id, ct)))
             .RequireAuthorization(Permissions.ServersRead);
 

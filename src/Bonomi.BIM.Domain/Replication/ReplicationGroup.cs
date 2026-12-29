@@ -99,6 +99,42 @@ public sealed class ReplicationGroup
         UpdatedAt = now;
     }
 
+    // ---- Endereço SQL fixo das aplicações (SDD §41) ----
+    public const int MaxSqlRoutingServers = 20;
+    /// <summary>Porta em 127.0.0.1 de cada servidor de aplicação; vale com <see cref="HasSqlRouting"/>.</summary>
+    public int? SqlRoutingPort { get; private set; }
+    public List<Guid> SqlRoutingServerIds { get; private set; } = [];
+    public bool HasSqlRouting => SqlRoutingServerIds.Count > 0;
+
+    /// <summary>Liga o endereço fixo nos servidores informados; lista vazia desliga (D91).</summary>
+    public void ConfigureSqlRouting(int port, IReadOnlyCollection<Guid> serverIds, DateTimeOffset now)
+    {
+        if (IsRemoved) throw new DomainException("Grupo excluído.");
+        var servers = serverIds.Distinct().ToList();
+        if (servers.Count > 0)
+        {
+            if (port is < 1024 or > 65535) throw new DomainException("A porta do endereço SQL fixo vai de 1024 a 65535.");
+            if (servers.Count > MaxSqlRoutingServers) throw new DomainException($"No máximo {MaxSqlRoutingServers} servidores de aplicação.");
+            if (_members.Any(m => string.IsNullOrWhiteSpace(m.SqlEndpoint)))
+                throw new DomainException("Configure o endpoint SQL de cada membro do grupo antes de ligar o endereço fixo.");
+            foreach (var m in _members) CheckRoutable(m.SqlEndpoint!, port);
+        }
+        SqlRoutingPort = servers.Count > 0 ? port : null;
+        SqlRoutingServerIds = servers;
+        UpdatedAt = now;
+    }
+
+    /// <summary>O endpoint é usado a partir de outros servidores e não pode voltar para a própria porta fixa.</summary>
+    private static void CheckRoutable(string endpoint, int routingPort)
+    {
+        var i = endpoint.LastIndexOf(':');
+        var host = endpoint[..i];
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.StartsWith("127.", StringComparison.Ordinal))
+            throw new DomainException($"O endpoint SQL '{endpoint}' só vale no próprio servidor. Use o IP que os outros servidores alcançam.");
+        if (endpoint[(i + 1)..] == routingPort.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            throw new DomainException($"O endpoint SQL '{endpoint}' usa a mesma porta do endereço fixo. Escolha outra porta.");
+    }
+
     // ---- Failover automático (SDD §22) ----
     public int? AutoDetectionSeconds { get; private set; }
     public int? AutoMaxDataLossSeconds { get; private set; }
@@ -288,6 +324,7 @@ public sealed class ReplicationGroup
         {
             if (MemberFor(serverId) is null) throw new DomainException("Endpoint informado para um servidor fora do grupo.");
             if (!IsValidEndpoint(endpoint)) throw new DomainException($"Endpoint SQL inválido: '{endpoint}'. Use host:porta.");
+            if (HasSqlRouting) CheckRoutable(endpoint.Trim(), SqlRoutingPort!.Value);
         }
         var witnesses = witnessServerIds.Distinct().ToList();
         if (witnesses.Count > MaxWitnesses) throw new DomainException($"No máximo {MaxWitnesses} testemunhas.");
@@ -357,6 +394,7 @@ public sealed class ReplicationGroup
     {
         if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 3) throw new DomainException("Informe o motivo da exclusão.");
         if (IsRemoved) return;
+        if (HasSqlRouting) throw new DomainException("Aplicações usam o endereço SQL fixo deste grupo. Desligue-o em Failover antes de excluir.");
         RemovedAt = now;
         RemovalReason = reason.Trim().Length > 500 ? reason.Trim()[..500] : reason.Trim();
         UpdatedAt = now;

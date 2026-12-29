@@ -1085,6 +1085,53 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.ToTable("quorum_votes", (string)null);
                 });
 
+            modelBuilder.Entity("Bonomi.BIM.Domain.Failover.SqlRouteState", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ActiveConnections")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Endpoint")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Listening")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Port")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("ReportedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<List<string>>("Unreachable")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupId", "ServerId")
+                        .IsUnique();
+
+                    b.ToTable("sql_route_states", (string)null);
+                });
+
             modelBuilder.Entity("Bonomi.BIM.Domain.Replication.BackupRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1314,6 +1361,13 @@ namespace Bonomi.BIM.Infrastructure.Persistence.Migrations
                     b.Property<string>("SingleOperatorEnabledBy")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<int?>("SqlRoutingPort")
+                        .HasColumnType("integer");
+
+                    b.PrimitiveCollection<List<Guid>>("SqlRoutingServerIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
 
                     b.Property<string>("Status")
                         .IsRequired()

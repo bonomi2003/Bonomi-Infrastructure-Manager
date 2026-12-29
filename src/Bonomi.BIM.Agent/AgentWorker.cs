@@ -24,6 +24,30 @@ public sealed class AgentWorker(
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         var o = options.Value;
+        // Endereço SQL fixo (SDD §41, D87): abre as portas já conhecidas antes de qualquer conversa com o BIM.
+        await using var router = new SqlRouter(o.StateDirectory, new TcpPrimaryProbe(), m => logger.LogWarning("{Message}", m));
+        await router.StartAsync(ct);
+        var routing = RunRoutingLoopAsync(router, ct);
+        try { await RunAsync(o, ct); }
+        finally { await routing; }
+    }
+
+    private async Task RunRoutingLoopAsync(SqlRouter router, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            do
+            {
+                try { await router.RunOnceAsync(_gateway, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning(ex, "Falha ao atualizar o endereço SQL fixo; a rota atual continua."); }
+            } while (await timer.WaitForNextTickAsync(ct));
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task RunAsync(AgentOptions o, CancellationToken ct)
+    {
         var identity = await EnsureEnrolledAsync(ct);
         if (identity is null) return;
 

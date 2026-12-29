@@ -127,6 +127,10 @@ internal sealed class InMemorySyncRepository : Bonomi.BIM.Application.Sync.ISync
         => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Failover.QuorumVoteRecord>>(Votes.Where(v => v.GroupId == groupId).ToList());
     public Task AddVoteAsync(Bonomi.BIM.Domain.Failover.QuorumVoteRecord vote, CancellationToken ct) { Votes.Add(vote); return Task.CompletedTask; }
     public List<Bonomi.BIM.Domain.Replication.ReplicationOperation> Operations { get; } = new();
+    public List<Bonomi.BIM.Domain.Failover.SqlRouteState> RouteStates { get; } = new();
+    public Task<IReadOnlyList<Bonomi.BIM.Domain.Failover.SqlRouteState>> ListRouteStatesAsync(Guid groupId, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<Bonomi.BIM.Domain.Failover.SqlRouteState>>(RouteStates.Where(s => s.GroupId == groupId).ToList());
+    public Task AddRouteStateAsync(Bonomi.BIM.Domain.Failover.SqlRouteState state, CancellationToken ct) { RouteStates.Add(state); return Task.CompletedTask; }
 
     public Task AddGroupAsync(Bonomi.BIM.Domain.Replication.ReplicationGroup group, CancellationToken ct) { Groups.Add(group); return Task.CompletedTask; }
     public Task<IReadOnlyList<Bonomi.BIM.Domain.Replication.ReplicationGroup>> ListGroupsAsync(CancellationToken ct)

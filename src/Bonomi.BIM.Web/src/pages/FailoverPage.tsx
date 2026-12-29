@@ -21,7 +21,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import type { AutomaticFailover, AutomaticFailoverSettings, CreateFailover, Failover, FailoverSettings, FailoverValidation, Quorum, ServerSummary, SyncGroup, SyncMember } from '../api/types';
+import type { AutomaticFailover, AutomaticFailoverSettings, CreateFailover, Failover, FailoverSettings, FailoverValidation, Quorum, ServerSummary, SqlRouting, SyncGroup, SyncMember } from '../api/types';
 import type { RealtimeSource } from '../api/realtime';
 import { formatDateTime } from '../lib/databases';
 import { formatLag } from '../lib/sync';
@@ -30,6 +30,7 @@ import {
 } from '../lib/failover';
 
 import { MfaCodeDialog } from '../components/MfaCodeDialog';
+import { SqlRoutingCard, SqlRoutingDialog } from '../components/SqlRoutingCard';
 import { RehearsalDialog, type RehearsalApi } from '../components/RehearsalDialog';
 
 export interface FailoverApi {
@@ -43,6 +44,8 @@ export interface FailoverApi {
   failoverAction: (id: string, action: 'approve' | 'execute' | 'resume' | 'cancel', mfaCode?: string) => Promise<Failover>;
   saveFailoverSettings: (groupId: string, body: FailoverSettings) => Promise<unknown>;
   saveSingleOperator?: (groupId: string, enabled: boolean, mfaCode?: string) => Promise<unknown>;
+  getSqlRouting?: (groupId: string) => Promise<SqlRouting>;
+  saveSqlRouting?: (groupId: string, port: number, serverIds: string[]) => Promise<SqlRouting>;
   getAutomaticFailover?: (groupId: string) => Promise<AutomaticFailover>;
   saveAutomaticFailover?: (groupId: string, body: AutomaticFailoverSettings) => Promise<AutomaticFailover>;
   rehearseFailover?: RehearsalApi['rehearseFailover'];
@@ -453,7 +456,8 @@ export function FailoverPage({ api, userEmail, userId, canRequest, canApprove: c
   const [quorum, setQuorum] = useState<Quorum | null>(null);
   const [ops, setOps] = useState<Failover[]>([]);
   const [servers, setServers] = useState<ServerSummary[]>([]);
-  const [dialog, setDialog] = useState<'request' | 'settings' | 'automatic' | 'rehearsal' | null>(null);
+  const [dialog, setDialog] = useState<'request' | 'settings' | 'automatic' | 'rehearsal' | 'routing' | null>(null);
+  const [routing, setRouting] = useState<SqlRouting | null>(null);
   const [auto, setAuto] = useState<AutomaticFailover | null>(null);
   const [rebuild, setRebuild] = useState<SyncMember | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -468,6 +472,7 @@ export function FailoverPage({ api, userEmail, userId, canRequest, canApprove: c
       const [q, o] = await Promise.all([api.getQuorum(id), api.listFailovers(id)]);
       setQuorum(q);
       setOps(o);
+      if (api.getSqlRouting) setRouting(await api.getSqlRouting(id).catch(() => null));
       if (api.getAutomaticFailover) setAuto(await api.getAutomaticFailover(id).catch(() => null));
     } catch (e) { setMessage(errorText(e)); }
   }, [api, groupId]);
@@ -541,6 +546,7 @@ export function FailoverPage({ api, userEmail, userId, canRequest, canApprove: c
       </Paper>
 
       <QuorumCard quorum={quorum} />
+      <SqlRoutingCard routing={routing} canChange={canManage && !!api.saveSqlRouting} onConfigure={() => setDialog('routing')} />
       <AutomaticCard auto={auto} canChange={canManage && canApproveOps && !!api.saveAutomaticFailover} onConfigure={() => setDialog('automatic')} />
       <SingleOperatorCard group={group} canChange={canManage && canApproveOps && !!api.saveSingleOperator}
         onEnable={() => setMfa({ kind: 'enable' })} onDisable={() => void disableSingle()} />
@@ -557,6 +563,10 @@ export function FailoverPage({ api, userEmail, userId, canRequest, canApprove: c
       )}
       {dialog === 'settings' && (
         <SettingsDialog group={group} servers={servers} api={api} onClose={() => setDialog(null)} onDone={() => done('Configuração salva.')} />
+      )}
+      {dialog === 'routing' && routing && (
+        <SqlRoutingDialog groupName={group.name} routing={routing} servers={servers} onClose={() => setDialog(null)}
+          onSave={async (port, ids) => { await api.saveSqlRouting!(group.id, port, ids); done(ids.length > 0 ? 'Endereço SQL fixo salvo.' : 'Endereço SQL fixo desligado.'); }} />
       )}
       {dialog === 'automatic' && auto && (
         <AutomaticDialog group={group} auto={auto} api={api} onClose={() => setDialog(null)}
