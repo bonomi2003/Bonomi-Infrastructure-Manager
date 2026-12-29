@@ -128,6 +128,11 @@ Conferir: todos os agentes **Online** no dashboard, certificados emitidos e mét
 
 ### 4.1 Endereço SQL fixo (SDD §41)
 
+Antes de começar, em cada servidor que recebe o site:
+
+- Rode `dotnet --list-runtimes` e confira se aparece `Microsoft.AspNetCore.App` na versão principal que o site usa (ex.: 10.x). No IIS, instale o **ASP.NET Core Hosting Bundle** dessa versão, e não só o runtime: sem ele o site falha com `Could not find 'aspnetcorev2_inprocess.dll'`.
+- Abra o site direto no servidor, sem passar pelo balanceador. Página no ar pela Cloudflare não prova que todos os servidores funcionam.
+
 Faça antes da primeira troca de primário, nesta ordem:
 
 1. Atualize o BIM e depois os agentes dos servidores onde o site roda, um por vez.
@@ -135,7 +140,7 @@ Faça antes da primeira troca de primário, nesta ordem:
 3. No cartão **Endereço SQL fixo**, clique em **Ligar endereço fixo** e marque os servidores do site. Espere **Pronto**, sem aviso, em todos.
 4. No primário, rode `deploy/sql/copiar-login.sql` e execute o comando gerado nos outros SQL. Confira a coluna `perfis_de_servidor_nao_copiados`.
 5. Troque a string de conexão de um servidor por vez, com ele fora do balanceamento: `Server=127.0.0.1,14330`, com login SQL. Banco, usuário e senha não mudam. Se a string usa `Encrypt=True`, o certificado precisa valer para `127.0.0.1` ou a string precisa de `TrustServerCertificate=True`.
-6. Teste o site naquele servidor, devolva-o ao balanceamento e repita no outro.
+6. Teste o site naquele servidor (login, uma consulta e um cadastro). Confira no primário, em `sys.dm_exec_sessions`, uma sessão do próprio site (`program_name` do site, ex.: `EFCore/…`) vinda dele: o número de conexões do cartão também conta o SSMS. Só então devolva-o ao balanceamento e repita no outro.
 7. Na Cloudflare, aponte o monitor para uma página que consulte o banco e responda 200 só se a consulta funcionar.
 8. Rode **Ensaiar** e só então peça a troca planejada.
 
