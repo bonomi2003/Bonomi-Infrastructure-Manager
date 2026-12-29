@@ -301,6 +301,23 @@ describe('FailoverPage', () => {
     });
   });
 
+  it('mostra os endereços de agente gravados e não os apaga ao salvar com o campo vazio', async () => {
+    const saved = group({ witnesses: [], members: [
+      { memberId: 'm1', serverId: 's1', serverName: 'SQL-01', role: 'Primary', sqlEndpoint: 'sql01:1433', shippingPath: null, agentEndpoint: 'agent01:8444' },
+      { memberId: 'm2', serverId: 's2', serverName: 'SQL-02', role: 'Secondary', sqlEndpoint: 'sql02:1433', shippingPath: null, agentEndpoint: 'agent02:8444' },
+    ] });
+    const { api } = renderPage({ groups: [saved] });
+    await userEvent.click(await screen.findByRole('button', { name: /configurar/i }));
+    expect(screen.getByLabelText(/endereço do agente de SQL-01/i)).toHaveValue('agent01:8444');
+    expect(screen.getByLabelText(/endereço do agente de SQL-02/i)).toHaveValue('agent02:8444');
+    await userEvent.clear(screen.getByLabelText(/endereço do agente de SQL-02/i));
+    await userEvent.click(screen.getByRole('button', { name: /^salvar$/i }));
+    expect(api.saveFailoverSettings).toHaveBeenCalledWith('g1', {
+      endpoints: [{ serverId: 's1', sqlEndpoint: 'sql01:1433', agentEndpoint: 'agent01:8444' }, { serverId: 's2', sqlEndpoint: 'sql02:1433' }],
+      witnessServerIds: [],
+    });
+  });
+
   it('configura testemunha e endpoints (sync.manage)', async () => {
     const { api } = renderPage({ groups: [group({ witnesses: [] })] });
     await userEvent.click(await screen.findByRole('button', { name: /configurar/i }));
