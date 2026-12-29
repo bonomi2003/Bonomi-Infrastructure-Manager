@@ -71,6 +71,15 @@ public class FailoverExecutionTests
         Assert.Equal(FailoverExecutionStatus.AwaitingApproval, e.Status);
     }
 
+    [Fact, Trait("Req", "RF103")]
+    public void Confirmed_single_operator_approves_their_own_request_but_still_needs_the_role()
+    {
+        var e = Requested();
+        Assert.Throws<DomainException>(() => e.Approve(Requester, "ana", AccessRole.DatabaseAdmin, Now, singleOperatorConfirmed: true));
+        e.Approve(Requester, "ana", AccessRole.SuperAdmin, Now, singleOperatorConfirmed: true);
+        Assert.True(e.IsSelfApproved);
+    }
+
     [Theory, Trait("Req", "RF103")]
     [InlineData(AccessRole.DatabaseAdmin)]
     [InlineData(AccessRole.InfrastructureAdmin)]

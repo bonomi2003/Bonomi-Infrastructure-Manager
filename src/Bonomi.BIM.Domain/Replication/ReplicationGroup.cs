@@ -79,6 +79,26 @@ public sealed class ReplicationGroup
     public string? RemovalReason { get; private set; }
     public bool IsRemoved => RemovedAt is not null;
 
+    // ---- Modo operador único (SDD §39): nulo = desligado ----
+    public string? SingleOperatorEnabledBy { get; private set; }
+    public DateTimeOffset? SingleOperatorEnabledAt { get; private set; }
+    public bool IsSingleOperator => SingleOperatorEnabledAt is not null;
+
+    public void EnableSingleOperator(string enabledBy, DateTimeOffset now)
+    {
+        if (IsRemoved) throw new DomainException("Grupo excluído.");
+        SingleOperatorEnabledBy = enabledBy;
+        SingleOperatorEnabledAt = now;
+        UpdatedAt = now;
+    }
+
+    public void DisableSingleOperator(DateTimeOffset now)
+    {
+        SingleOperatorEnabledBy = null;
+        SingleOperatorEnabledAt = null;
+        UpdatedAt = now;
+    }
+
     // ---- Failover automático (SDD §22) ----
     public int? AutoDetectionSeconds { get; private set; }
     public int? AutoMaxDataLossSeconds { get; private set; }

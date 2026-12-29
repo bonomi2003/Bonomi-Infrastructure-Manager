@@ -69,8 +69,9 @@ function renderPage({ groups = [group()], ops = [] as Failover[], user = 'dba@la
     validateFailover: vi.fn((_g: string, _t: string, _p: boolean) => Promise.resolve(valid)),
     requestFailover: vi.fn((_) => Promise.resolve(op())),
     requestRebuild: vi.fn((_g: string, _s: string, _p: string) => Promise.resolve(op({ kind: 'Rebuild' }))),
-    failoverAction: vi.fn((_id: string, _a: 'approve' | 'execute' | 'resume' | 'cancel') => Promise.resolve(op())),
+    failoverAction: vi.fn((_id: string, _a: 'approve' | 'execute' | 'resume' | 'cancel', _c?: string) => Promise.resolve(op())),
     saveFailoverSettings: vi.fn((_g: string, _b) => Promise.resolve(group())),
+    saveSingleOperator: vi.fn((_g: string, _e: boolean, _c?: string) => Promise.resolve()),
     getAutomaticFailover: vi.fn((_g: string) => Promise.resolve(auto)),
     saveAutomaticFailover: vi.fn((_g: string, b) => Promise.resolve(automatic({ ...b, enabled: b.enabled, state: b.enabled ? 'Monitoring' : 'Disabled' }))),
   };
@@ -151,6 +152,48 @@ describe('FailoverPage', () => {
     const { api } = renderPage({ ops: [op()], user: 'chefe@lab.local' });
     await userEvent.click(await screen.findByRole('button', { name: /aprovar/i }));
     expect(api.failoverAction).toHaveBeenCalledWith('f1', 'approve');
+  });
+
+  it('operador único aprova o próprio pedido com o código MFA (SDD §39)', async () => {
+    const solo = group({ singleOperatorEnabledBy: 'dba@lab.local', singleOperatorEnabledAt: '2026-12-29T09:00:00Z' });
+    const { api } = renderPage({ groups: [solo], ops: [op()] });
+    await userEvent.click(await screen.findByRole('button', { name: /aprovar com mfa/i }));
+    const confirm = screen.getByRole('button', { name: /^confirmar$/i });
+    expect(confirm).toBeDisabled();
+    (api.failoverAction as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('Código do autenticador inválido.'));
+    await userEvent.type(screen.getByLabelText(/código do autenticador/i), '123456');
+    await userEvent.click(confirm);
+    expect(api.failoverAction).toHaveBeenCalledWith('f1', 'approve', '123456');
+    expect(await screen.findByText(/código do autenticador inválido/i)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/código do autenticador/i), '222222');
+    await userEvent.click(screen.getByRole('button', { name: /^confirmar$/i }));
+    await waitFor(() => expect(screen.queryByLabelText(/código do autenticador/i)).not.toBeInTheDocument());
+  });
+
+  it('com o modo desligado explica por que o solicitante não aprova', async () => {
+    renderPage({ ops: [op()] });
+    expect(await screen.findByText(/você pediu esta operação/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /aprovar/i })).not.toBeInTheDocument();
+  });
+
+  it('liga o operador único com MFA e desliga sem código', async () => {
+    const { api } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /ligar operador único/i }));
+    await userEvent.type(screen.getByLabelText(/código do autenticador/i), '654321');
+    await userEvent.click(screen.getByRole('button', { name: /^confirmar$/i }));
+    expect(api.saveSingleOperator).toHaveBeenCalledWith('g1', true, '654321');
+  });
+
+  it('desliga o operador único', async () => {
+    const { api } = renderPage({ groups: [group({ singleOperatorEnabledBy: 'dba@lab.local', singleOperatorEnabledAt: '2026-12-29T09:00:00Z' })] });
+    await userEvent.click(await screen.findByRole('button', { name: /desligar operador único/i }));
+    expect(api.saveSingleOperator).toHaveBeenCalledWith('g1', false);
+  });
+
+  it('quem não aprova não muda o operador único', async () => {
+    renderPage({ canApprove: false });
+    await screen.findByTestId('single-operator');
+    expect(screen.queryByRole('button', { name: /operador único/i })).not.toBeInTheDocument();
   });
 
   it('executa uma operação aprovada e retoma uma bloqueada (CT024)', async () => {

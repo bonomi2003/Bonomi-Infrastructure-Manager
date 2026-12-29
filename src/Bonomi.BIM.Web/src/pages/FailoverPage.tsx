@@ -26,9 +26,10 @@ import type { RealtimeSource } from '../api/realtime';
 import { formatDateTime } from '../lib/databases';
 import { formatLag } from '../lib/sync';
 import {
-  canApprove, canExecute, failoverKindLabel, failoverStatusLabel, failoverStatusTone, fencingMethodLabel, fencingMethods, stepLabel, stepStatusLabel,
+  canApprove, canExecute, failoverKindLabel, failoverStatusLabel, failoverStatusTone, fencingMethodLabel, fencingMethods, isOwnRequest, stepLabel, stepStatusLabel,
 } from '../lib/failover';
 
+import { MfaCodeDialog } from '../components/MfaCodeDialog';
 import { RehearsalDialog, type RehearsalApi } from '../components/RehearsalDialog';
 
 export interface FailoverApi {
@@ -39,8 +40,9 @@ export interface FailoverApi {
   validateFailover: (groupId: string, targetServerId: string, planned: boolean) => Promise<FailoverValidation>;
   requestFailover: (body: CreateFailover) => Promise<Failover>;
   requestRebuild: (groupId: string, serverId: string, shippingPath: string) => Promise<Failover>;
-  failoverAction: (id: string, action: 'approve' | 'execute' | 'resume' | 'cancel') => Promise<Failover>;
+  failoverAction: (id: string, action: 'approve' | 'execute' | 'resume' | 'cancel', mfaCode?: string) => Promise<Failover>;
   saveFailoverSettings: (groupId: string, body: FailoverSettings) => Promise<unknown>;
+  saveSingleOperator?: (groupId: string, enabled: boolean, mfaCode?: string) => Promise<unknown>;
   getAutomaticFailover?: (groupId: string) => Promise<AutomaticFailover>;
   saveAutomaticFailover?: (groupId: string, body: AutomaticFailoverSettings) => Promise<AutomaticFailover>;
   rehearseFailover?: RehearsalApi['rehearseFailover'];
@@ -50,6 +52,7 @@ export interface FailoverApi {
 interface Props {
   api: FailoverApi;
   userEmail: string;
+  userId?: string;
   canRequest: boolean;
   canApprove: boolean;
   canManage: boolean;
@@ -93,9 +96,10 @@ function QuorumCard({ quorum }: { quorum: Quorum | null }) {
   );
 }
 
-function OperationCard({ op, userEmail, canRequest, canApproveOps, onAction }: {
-  op: Failover; userEmail: string; canRequest: boolean; canApproveOps: boolean; onAction: (id: string, a: 'approve' | 'execute' | 'resume' | 'cancel') => void;
+function OperationCard({ op, userEmail, userId, singleOperator, canRequest, canApproveOps, onAction }: {
+  op: Failover; userEmail: string; userId?: string; singleOperator: boolean; canRequest: boolean; canApproveOps: boolean; onAction: (id: string, a: 'approve' | 'execute' | 'resume' | 'cancel') => void;
 }) {
+  const own = isOwnRequest(op, userEmail, userId);
   return (
     <Paper sx={{ p: 2 }} data-testid={`failover-${op.id}`}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={1} sx={{ alignItems: { md: 'center' }, mb: 1 }}>
@@ -103,7 +107,9 @@ function OperationCard({ op, userEmail, canRequest, canApproveOps, onAction }: {
         <Chip size="small" color={failoverStatusTone(op.status)} label={failoverStatusLabel(op.status)} />
         {op.isAutomatic && <Chip size="small" color="secondary" variant="outlined" label="Automático" />}
         <Box sx={{ flexGrow: 1 }} />
-        {canApprove(op, userEmail, canApproveOps) && <Button size="small" variant="contained" onClick={() => onAction(op.id, 'approve')}>Aprovar</Button>}
+        {canApprove(op, userEmail, canApproveOps, singleOperator, userId) && (
+          <Button size="small" variant="contained" onClick={() => onAction(op.id, 'approve')}>{own ? 'Aprovar com MFA' : 'Aprovar'}</Button>
+        )}
         {canRequest && canExecute(op) && <Button size="small" variant="contained" color="warning" onClick={() => onAction(op.id, 'execute')}>Executar</Button>}
         {canRequest && op.status === 'Blocked' && <Button size="small" variant="contained" onClick={() => onAction(op.id, 'resume')}>Retomar</Button>}
         {canRequest && (op.status === 'AwaitingApproval' || op.status === 'Blocked') && (
@@ -112,9 +118,14 @@ function OperationCard({ op, userEmail, canRequest, canApproveOps, onAction }: {
       </Stack>
       <Typography variant="body2" color="text.secondary">
         Pedido por {op.requestedBy} em {formatDateTime(op.requestedAt)} · geração {op.baseGeneration}
-        {op.approvedBy && ` · aprovado por ${op.approvedBy}`}
+        {op.approvedBy && ` · aprovado por ${op.approvedBy}${op.selfApproved ? ' (operador único, com MFA)' : ''}`}
         {op.approvalExpiresAt && op.status === 'AwaitingApproval' && ` (válido até ${formatDateTime(op.approvalExpiresAt)})`}
       </Typography>
+      {own && !singleOperator && op.status === 'AwaitingApproval' && !op.approvedBy && (
+        <Alert severity="info" sx={{ my: 1 }}>
+          Você pediu esta operação. Outra conta precisa aprovar{canApproveOps ? ', ou ligue o modo operador único acima' : ''}.
+        </Alert>
+      )}
       {op.fencingMethod && (
         <Typography variant="body2" color="text.secondary">
           Isolamento: {fencingMethodLabel(op.fencingMethod)}{op.fencingEvidence && ` · ${op.fencingEvidence}`}
@@ -335,7 +346,7 @@ function AutomaticCard({ auto, canChange, onConfigure }: { auto: AutomaticFailov
       </Stack>
       {!auto.enabled && (
         <Typography variant="body2" color="text.secondary">
-          Desligado: failover só com pedido e aprovação de duas pessoas. Ligado, o BIM promove sozinho quando todos os votantes confirmam a queda.
+          Desligado: failover só com pedido e aprovação. Ligado, o BIM promove sozinho quando todos os votantes confirmam a queda.
         </Typography>
       )}
       {auto.enabled && (
@@ -413,8 +424,30 @@ function AutomaticDialog({ group, auto, api, onClose, onDone }: {
   );
 }
 
+/** Modo operador único (SDD §39). */
+function SingleOperatorCard({ group, canChange, onEnable, onDisable }: { group: SyncGroup; canChange: boolean; onEnable: () => void; onDisable: () => void }) {
+  const on = !!group.singleOperatorEnabledAt;
+  return (
+    <Paper sx={{ p: 2 }} data-testid="single-operator">
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1 }}>
+        <Typography variant="h6" sx={{ fontWeight: 700 }}>Operador único</Typography>
+        <Chip size="small" color={on ? 'warning' : 'default'} label={on ? 'Ligado' : 'Desligado'} />
+        <Box sx={{ flexGrow: 1 }} />
+        {canChange && (on
+          ? <Button size="small" onClick={onDisable}>Desligar operador único</Button>
+          : <Button size="small" onClick={onEnable}>Ligar operador único</Button>)}
+      </Stack>
+      <Typography variant="body2" color="text.secondary">
+        {on
+          ? `Quem pede pode aprovar o próprio pedido com um código MFA, sem conferência por outra conta. Ligado por ${group.singleOperatorEnabledBy} em ${formatDateTime(group.singleOperatorEnabledAt!)}.`
+          : 'Desligado: quem pede não aprova. Outra conta com perfil Aprovador ou SuperAdmin precisa aprovar.'}
+      </Typography>
+    </Paper>
+  );
+}
+
 /** Failover manual, troca planejada e reconstrução (SDD §16). */
-export function FailoverPage({ api, userEmail, canRequest, canApprove: canApproveOps, canManage, realtime }: Props) {
+export function FailoverPage({ api, userEmail, userId, canRequest, canApprove: canApproveOps, canManage, realtime }: Props) {
   const [groups, setGroups] = useState<SyncGroup[] | null>(null);
   const [groupId, setGroupId] = useState('');
   const [quorum, setQuorum] = useState<Quorum | null>(null);
@@ -447,7 +480,10 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
     return () => offs.forEach((off) => off());
   }, [realtime, reload]);
 
+  const [mfa, setMfa] = useState<{ kind: 'approve'; id: string } | { kind: 'enable' } | null>(null);
   const act = async (id: string, action: 'approve' | 'execute' | 'resume' | 'cancel') => {
+    const op = ops.find((o) => o.id === id);
+    if (action === 'approve' && op && isOwnRequest(op, userEmail, userId)) { setMfa({ kind: 'approve', id }); return; }
     try { await api.failoverAction(id, action); await reload(); } catch (e) { setMessage(errorText(e)); }
   };
   const done = (text: string) => { setDialog(null); setRebuild(null); setMessage(text); void reload(); };
@@ -455,6 +491,18 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
   if (groups === null) return <Typography color="text.secondary">Carregando…</Typography>;
   if (groups.length === 0) return <Paper sx={{ p: 3 }}><Typography>Nenhum grupo de sincronização. Cadastre um em Sincronização.</Typography></Paper>;
   const group = groups.find((g) => g.id === groupId) ?? groups[0];
+
+  const singleOperator = !!group.singleOperatorEnabledAt;
+  const disableSingle = async () => {
+    try { await api.saveSingleOperator!(group.id, false); done('Modo operador único desligado.'); } catch (e) { setMessage(errorText(e)); }
+  };
+  const confirmMfa = async (code: string) => {
+    if (mfa?.kind === 'approve') await api.failoverAction(mfa.id, 'approve', code);
+    else await api.saveSingleOperator!(group.id, true, code);
+    const text = mfa?.kind === 'approve' ? 'Aprovado. Execute em até 15 minutos.' : 'Modo operador único ligado.';
+    setMfa(null);
+    done(text);
+  };
 
   return (
     <Stack spacing={2}>
@@ -494,16 +542,18 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
 
       <QuorumCard quorum={quorum} />
       <AutomaticCard auto={auto} canChange={canManage && canApproveOps && !!api.saveAutomaticFailover} onConfigure={() => setDialog('automatic')} />
+      <SingleOperatorCard group={group} canChange={canManage && canApproveOps && !!api.saveSingleOperator}
+        onEnable={() => setMfa({ kind: 'enable' })} onDisable={() => void disableSingle()} />
 
       <Typography variant="h6" sx={{ fontWeight: 700 }}>Operações</Typography>
       {ops.length === 0 && <Typography color="text.secondary">Nenhuma operação de failover neste grupo.</Typography>}
       {ops.map((o) => (
-        <OperationCard key={o.id} op={o} userEmail={userEmail} canRequest={canRequest} canApproveOps={canApproveOps} onAction={act} />
+        <OperationCard key={o.id} op={o} userEmail={userEmail} userId={userId} singleOperator={singleOperator} canRequest={canRequest} canApproveOps={canApproveOps} onAction={act} />
       ))}
 
       {dialog === 'request' && (
         <RequestDialog open group={group} api={api} onClose={() => setDialog(null)}
-          onDone={() => done('Pedido registrado. Outra pessoa precisa aprovar antes da execução.')} />
+          onDone={() => done(singleOperator ? 'Pedido registrado. Aprove com o código MFA antes de executar.' : 'Pedido registrado. Outra pessoa precisa aprovar antes da execução.')} />
       )}
       {dialog === 'settings' && (
         <SettingsDialog group={group} servers={servers} api={api} onClose={() => setDialog(null)} onDone={() => done('Configuração salva.')} />
@@ -518,6 +568,13 @@ export function FailoverPage({ api, userEmail, canRequest, canApprove: canApprov
       {rebuild && (
         <RebuildDialog member={rebuild} group={group} api={api} onClose={() => setRebuild(null)}
           onDone={() => done('Reconstrução pedida. Precisa de aprovação.')} />
+      )}
+      {mfa && (
+        <MfaCodeDialog title={mfa.kind === 'approve' ? 'Aprovar o próprio pedido' : 'Ligar o modo operador único'}
+          text={mfa.kind === 'approve'
+            ? 'Você pediu e vai aprovar esta operação sem a conferência de outra conta. Nada é executado agora: depois de aprovar, clique em Executar.'
+            : 'Neste grupo, quem pede um failover, troca ou reconstrução poderá aprovar o próprio pedido com um código MFA. Tudo fica na auditoria.'}
+          onConfirm={confirmMfa} onClose={() => setMfa(null)} />
       )}
       <Snackbar open={!!message} autoHideDuration={6000} onClose={() => setMessage(null)} message={message} />
     </Stack>

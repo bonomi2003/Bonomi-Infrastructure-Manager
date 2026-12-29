@@ -21,6 +21,8 @@ import AppsIcon from '@mui/icons-material/AppsOutlined';
 import WarningIcon from '@mui/icons-material/WarningAmberOutlined';
 import AlarmIcon from '@mui/icons-material/NotificationImportantOutlined';
 import ShieldIcon from '@mui/icons-material/ShieldOutlined';
+import GroupIcon from '@mui/icons-material/GroupOutlined';
+import LogoutIcon from '@mui/icons-material/LogoutOutlined';
 import SettingsIcon from '@mui/icons-material/SettingsOutlined';
 import MenuIcon from '@mui/icons-material/Menu';
 import NotificationsIcon from '@mui/icons-material/NotificationsNoneOutlined';
@@ -47,6 +49,8 @@ export const menuItems = [
   { label: 'Incidentes', icon: <WarningIcon fontSize="small" /> },
   { label: 'Alertas', icon: <AlarmIcon fontSize="small" /> },
   { label: 'Auditoria', icon: <ShieldIcon fontSize="small" /> },
+  { label: 'Usuários', icon: <GroupIcon fontSize="small" /> },
+  { label: 'Meus dados', icon: <AccountIcon fontSize="small" /> },
   { label: 'Configurações', icon: <SettingsIcon fontSize="small" /> },
 ];
 
@@ -63,10 +67,12 @@ interface Props {
   environments?: EnvironmentInfo[];
   environmentId?: string | null;
   onEnvironmentChange?: (id: string) => void;
+  /** Itens que o usuário não pode abrir. */
+  hidden?: string[];
   children: ReactNode;
 }
 
-export function AppShell({ mode, onToggleMode, userEmail, onLogout, selected: selectedProp, onSelect, environments, environmentId, onEnvironmentChange, children }: Props) {
+export function AppShell({ mode, onToggleMode, userEmail, onLogout, selected: selectedProp, onSelect, environments, environmentId, onEnvironmentChange, hidden, children }: Props) {
   const wide = useMediaQuery('(min-width:900px)', { noSsr: true });
   const [open, setOpen] = useState(false);
   const [internal, setInternal] = useState('Visão geral');
@@ -75,7 +81,7 @@ export function AppShell({ mode, onToggleMode, userEmail, onLogout, selected: se
 
   const menu = (
     <List dense sx={{ px: 1 }}>
-      {menuItems.map((item) => (
+      {menuItems.filter((item) => !hidden?.includes(item.label)).map((item) => (
         <ListItemButton
           key={item.label}
           selected={item.label === selected}
@@ -117,7 +123,7 @@ export function AppShell({ mode, onToggleMode, userEmail, onLogout, selected: se
           </Tooltip>
           <IconButton aria-label="notificações"><NotificationsIcon fontSize="small" /></IconButton>
           <Tooltip title={userEmail ? `${userEmail} — sair` : 'Sair'}>
-            <IconButton aria-label="sair" onClick={onLogout}><AccountIcon fontSize="small" /></IconButton>
+            <IconButton aria-label="sair" onClick={onLogout}><LogoutIcon fontSize="small" /></IconButton>
           </Tooltip>
         </Toolbar>
       </AppBar>

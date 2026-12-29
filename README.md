@@ -135,5 +135,7 @@ dotnet ef migrations add <Nome> -p src/Bonomi.BIM.Infrastructure -s src/Bonomi.B
 
 - Usuários: ASP.NET Core Identity (`/api/v1/auth/login`), perfis da seção 17 e permissões por perfil (SDD §12).
 - MFA (TOTP) obrigatória para SuperAdmin, InfrastructureAdmin, DatabaseAdmin e Approver (`Security__RequireMfaForAdmins`).
-- O primeiro SuperAdmin vem de `Bootstrap__AdminEmail` / `Bootstrap__AdminPassword`; novos usuários são criados em `POST /api/v1/users`.
+- Usuários e "Meus dados" no painel (SDD §40). Trocar perfil, senha, e-mail ou MFA encerra as sessões abertas da conta.
+- Aprovação de failover por outra conta; com um só operador, o modo operador único (tela Failover, SDD §39) aceita o próprio solicitante com um código MFA.
+- O primeiro SuperAdmin vem de `Bootstrap__AdminEmail` / `Bootstrap__AdminPassword`; novos usuários são criados na tela Usuários (`POST /api/v1/users`).
 - Agentes: token de instalação de uso único → identidade própria + certificado de cliente emitido pela CA interna a partir de CSR (a chave nunca sai do servidor). Heartbeat por gRPC com mTLS na porta 8443; certificado de 30 dias com renovação automática; revogação imediata.

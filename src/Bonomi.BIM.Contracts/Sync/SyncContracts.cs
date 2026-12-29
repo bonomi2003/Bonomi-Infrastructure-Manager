@@ -23,7 +23,8 @@ public sealed record SyncGroupDto(
     Guid Id, string Name, Guid PrimaryServerId, string PrimaryServerName, IReadOnlyList<string> Databases, string State, bool IsPaused,
     int SynchronizationIntervalSeconds, int WarningLagSeconds, int CriticalLagSeconds, int? MaxLagSeconds, DateTimeOffset? LastSuccessfulRestoreAt,
     IReadOnlyList<ReplicaDto> Replicas, DateTimeOffset CreatedAt, long Generation = 1, string? WriteEndpoint = null,
-    IReadOnlyList<SyncMemberDto>? Members = null, IReadOnlyList<SyncWitnessDto>? Witnesses = null);
+    IReadOnlyList<SyncMemberDto>? Members = null, IReadOnlyList<SyncWitnessDto>? Witnesses = null,
+    string? SingleOperatorEnabledBy = null, DateTimeOffset? SingleOperatorEnabledAt = null);
 
 /// <summary>Membro do grupo com papel atual (Primary, Secondary, Fenced) e endpoint SQL (SDD §16).</summary>
 public sealed record SyncMemberDto(Guid MemberId, Guid ServerId, string ServerName, string Role, string? SqlEndpoint, string? ShippingPath,

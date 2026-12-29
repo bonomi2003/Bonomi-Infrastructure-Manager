@@ -1,5 +1,5 @@
 import type {
-  AutomaticFailover, AutomaticFailoverSettings,
+  AutomaticFailover, AutomaticFailoverSettings, UserAccount, CreateUser,
   ApplicationSettings, AuditVerification, Rehearsal, Backup, Container, ContainerAction, ContainerSettings, DockerStack, CreateDatabase, DiagnosticsKind, QueryOrder, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, SyncSecondary, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
@@ -62,6 +62,17 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
       return problem?.detail === 'RequiresTwoFactor' ? { status: 'requiresTwoFactor' } : { status: 'invalid' };
     },
     me: () => request<CurrentUser>('GET', '/api/v1/users/me'),
+    // ---- Usuários e "Meus dados" (SDD §40) ----
+    listUsers: () => request<UserAccount[]>('GET', '/api/v1/users'),
+    createUser: (body: CreateUser) => request<UserAccount>('POST', '/api/v1/users', body),
+    updateUser: (userId: string, body: { displayName: string | null; roles: string[] }) => request<UserAccount>('PUT', `/api/v1/users/${id(userId)}`, body),
+    setUserDisabled: (userId: string, disabled: boolean) => request<void>('POST', `/api/v1/users/${id(userId)}/${disabled ? 'disable' : 'enable'}`),
+    resetUserPassword: (userId: string, newPassword: string) => request<void>('POST', `/api/v1/users/${id(userId)}/password`, { newPassword }),
+    resetUserMfa: (userId: string) => request<void>('POST', `/api/v1/users/${id(userId)}/mfa/reset`),
+    updateMyName: (displayName: string | null) => request<void>('PUT', '/api/v1/users/me', { displayName }),
+    changeMyEmail: (newEmail: string, currentPassword: string) => request<void>('POST', '/api/v1/users/me/email', { newEmail, currentPassword }),
+    changeMyPassword: (currentPassword: string, newPassword: string) => request<void>('POST', '/api/v1/users/me/password', { currentPassword, newPassword }),
+    resetMyMfa: (currentPassword: string, code: string) => request<void>('POST', '/api/v1/users/me/mfa/reset', { currentPassword, code }),
     getDashboardSummary: (environmentId?: string | null) =>
       request<DashboardSummary>('GET', `/api/v1/dashboard/summary${environmentId ? `?environmentId=${encodeURIComponent(environmentId)}` : ''}`),
     listEnvironments: () => request<EnvironmentInfo[]>('GET', '/api/v1/environments'),
@@ -150,8 +161,10 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
       request<Failover>('POST', '/api/v1/failbacks', { groupId, serverId, shippingPath }),
     listFailovers: (groupId?: string) =>
       request<Failover[]>('GET', `/api/v1/failovers?take=50${groupId ? `&groupId=${encodeURIComponent(groupId)}` : ''}`),
-    failoverAction: (id: string, action: 'approve' | 'execute' | 'resume' | 'cancel') =>
-      request<Failover>('POST', `/api/v1/failovers/${encodeURIComponent(id)}/${action}`),
+    failoverAction: (id: string, action: 'approve' | 'execute' | 'resume' | 'cancel', mfaCode?: string) =>
+      request<Failover>('POST', `/api/v1/failovers/${encodeURIComponent(id)}/${action}`, mfaCode ? { mfaCode } : undefined),
+    saveSingleOperator: (groupId: string, enabled: boolean, mfaCode?: string) =>
+      request<void>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/single-operator`, { enabled, mfaCode: mfaCode ?? null }),
     listOperations: (serverId?: string) =>
       request<Operation[]>('GET', `/api/v1/docker/operations${serverId ? `?serverId=${encodeURIComponent(serverId)}` : ''}`),
     // ---- Sprint 7 (SDD §17.6) ----

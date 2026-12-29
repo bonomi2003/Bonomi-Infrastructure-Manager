@@ -2001,3 +2001,35 @@ de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem 
 **D72.** Cada par banco→destino é enviado numa tarefa própria. O ciclo espera no máximo 20 s (`shipWait`) por todas; as que passarem disso continuam em segundo plano, e o destino é pulado nos ciclos seguintes até a tarefa terminar (nunca dois envios simultâneos para o mesmo destino). Erros por destino continuam registrados uma vez em `LastShipErrors`.
 
 **Teste.** `A_slow_secondary_never_holds_the_others_back`: com um destino preso, o outro recebe em todos os ciclos e o preso não é repetido; liberado, volta a ser chamado no ciclo seguinte.
+
+## 39. Modo operador único com MFA (sprint 29)
+
+**Motivo (29/12/2026).** Na produção o BIM tem um só usuário. A regra de quatro olhos (RF103, §16.5) impede quem pediu de aprovar, então nenhuma troca planejada, failover ou reconstrução chegava a executar. Alcimar escolheu um modo opcional em que o próprio solicitante aprova, confirmando com o MFA.
+
+**D78. Modo por grupo, desligado por padrão.** `PUT /api/v1/sync-groups/{id}/single-operator` com `{enabled, mfaCode}` (permissões `sync.manage` e `failover.approve`). Ligar exige um código MFA; desligar não. O grupo guarda quem ligou e quando, e `SyncGroupDto` publica os dois. Com o modo desligado, a regra de quatro olhos não muda.
+
+**D79. Aprovar o próprio pedido exige um código MFA daquele momento.** `POST /failovers/{id}/approve` aceita `{mfaCode}` opcional, usado só quando quem aprova é quem pediu. Ter entrado com MFA não basta. O perfil continua tendo de ser `Approver` ou `SuperAdmin`, e a aprovação continua valendo 15 min para a geração em que foi dada. Outra pessoa aprova como antes, sem código.
+
+**D80. Falha fechada.** Sem autenticador cadastrado, conta bloqueada, código errado ou código já usado numa confirmação: recusa com 403 e auditoria `Failed`. Código errado conta para o bloqueio da conta (5 erros, 15 min). O registro de códigos usados fica em memória, porque a API roda em uma instância; reiniciá-la o esvazia, e o código vence em poucos minutos. Se o modo for desligado entre aprovar e executar, a execução é recusada.
+
+**Auditoria.** `failover.single-operator.enable`/`disable`, e `failover.approve` com `operador_unico=sim mfa=sim`. `FailoverDto.SelfApproved` marca a operação na tela.
+
+**Limite aceito.** Neste modo não há conferência por uma segunda conta: o MFA prova quem é o operador, não que a decisão foi revisada.
+
+**Testes.** Domínio: solicitante só aprova com a confirmação; perfil ainda exigido. Serviço: modo desligado, cada falha de MFA, execução recusada ao desligar, outra pessoa sem código. API: fluxo real com TOTP, código reutilizado, permissões. Web: diálogo do código, aviso quando o modo está desligado, ligar e desligar.
+
+## 40. Usuários e "Meus dados" (sprint 29)
+
+**Motivo (29/12/2026).** Só havia `GET` e `POST /users`, sem tela. O usuário também não conseguia mudar os próprios dados.
+
+**D81. Usuários** (`users.manage`, hoje só SuperAdmin). `PUT /users/{id}` (nome e perfis), `POST /users/{id}/disable` e `/enable`, `/password` (nova senha) e `/mfa/reset` (perdeu o celular). Usuário não é excluído, só desativado, para a auditoria manter a quem apontar. Ninguém usa essas rotas na própria conta: assim sempre sobra um SuperAdmin ativo.
+
+**D82. Meus dados** (qualquer usuário autenticado). `PUT /users/me` (nome); `POST /users/me/email` e `/users/me/password` (exigem a senha atual); `POST /users/me/mfa/reset` (exige a senha atual e um código do aplicativo ou de recuperação). Senha errada conta para o bloqueio da conta. O e-mail é o login e não há confirmação por mensagem.
+
+**D83. Sessões encerradas na hora.** O token de acesso vale 30 min e não era reconferido. `BimUser.AccessVersion` vai no token; cada requisição autenticada compara a versão e se a conta está ativa, e responde 401 quando não bate. Mudar perfis, senha, e-mail ou MFA e desativar a conta aumentam a versão e trocam o carimbo de segurança, que invalida o token de renovação. Tokens anteriores a esta versão contam como versão 0.
+
+**D84. A chave do MFA não sai por um token roubado.** `/auth/manage/2fa` do ASP.NET devolve a chave TOTP e permite trocá-la só com o token, o que anularia o §39. Com o MFA ativo essa rota responde 403; a troca passa por D82. `POST /auth/manage/info` (troca de senha sem auditoria) fica bloqueada.
+
+**Telas.** Menu "Usuários" para quem tem `users.manage` e "Meus dados" para todos.
+
+**Testes.** API: ciclo de vida, conta própria recusada, sessão antiga recusada, senha atual errada, chave TOTP protegida. Web: criar, editar, desativar, redefinir e cada formulário de "Meus dados".

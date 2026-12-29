@@ -11,10 +11,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Bonomi.BIM.Api.Endpoints;
 
-internal static class UserEndpoints
+internal static partial class UserEndpoints
 {
     private static readonly string[] BlockedIdentityRoutes =
         ["/register", "/forgotPassword", "/resetPassword", "/confirmEmail", "/resendConfirmationEmail"];
+    private const string AuthPrefix = "/api/v1/auth";
 
     public static void MapAuthEndpoints(this RouteGroupBuilder v1)
     {
@@ -25,9 +26,11 @@ internal static class UserEndpoints
     public static IApplicationBuilder UseBlockedIdentityRoutes(this IApplicationBuilder app)
         => app.Use(async (ctx, next) =>
         {
-            var path = ctx.Request.Path.Value ?? "";
-            if (path.StartsWith("/api/v1/auth/", StringComparison.OrdinalIgnoreCase)
-                && BlockedIdentityRoutes.Any(r => path.EndsWith(r, StringComparison.OrdinalIgnoreCase)))
+            // Troca de senha pelo Identity não audita nem encerra sessões: usa-se /users/me/password (SDD §40, D84).
+            var path = (ctx.Request.Path.Value ?? "").TrimEnd('/');
+            if (path.StartsWith(AuthPrefix + "/", StringComparison.OrdinalIgnoreCase)
+                && (BlockedIdentityRoutes.Any(r => path.EndsWith(r, StringComparison.OrdinalIgnoreCase))
+                    || HttpMethods.IsPost(ctx.Request.Method) && path.EndsWith("/manage/info", StringComparison.OrdinalIgnoreCase)))
             {
                 ctx.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
@@ -47,14 +50,14 @@ internal static class UserEndpoints
             var amr = principal.FindAll("amr").Select(c => c.Value).ToList();
             var enforce = config.GetValue("Security:RequireMfaForAdmins", true);
             return Results.Ok(new CurrentUserDto(user.Id, user.Email!, roles, RolePermissions.For(roles).Order().ToList(),
-                user.TwoFactorEnabled, enforce && MfaRule.IsRequired(roles), MfaRule.IsSatisfied(roles, amr, enforce)));
+                user.TwoFactorEnabled, enforce && MfaRule.IsRequired(roles), MfaRule.IsSatisfied(roles, amr, enforce), user.DisplayName));
         }).RequireAuthorization();
 
         g.MapGet("/", async (UserManager<BimUser> users) =>
         {
             var list = new List<UserDto>();
             foreach (var u in await users.Users.OrderBy(u => u.Email).ToListAsync())
-                list.Add(new UserDto(u.Id, u.Email!, (await users.GetRolesAsync(u)).ToList(), u.TwoFactorEnabled));
+                list.Add(await ToDtoAsync(users, u));
             return Results.Ok(list);
         }).RequireAuthorization(Permissions.UsersManage);
 
@@ -64,10 +67,11 @@ internal static class UserEndpoints
             if (req.Roles.Count == 0 || invalid.Count > 0)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["roles"] = [$"Perfis inválidos: {string.Join(", ", invalid)}"] });
 
-            var user = new BimUser { Id = Guid.CreateVersion7(), UserName = req.Email, Email = req.Email, EmailConfirmed = true, CreatedAt = clock.UtcNow };
+            var user = new BimUser { Id = Guid.CreateVersion7(), UserName = req.Email, Email = req.Email, EmailConfirmed = true, CreatedAt = clock.UtcNow, DisplayName = Name(req.DisplayName) };
             var created = await users.CreateAsync(user, req.Password);
             if (!created.Succeeded)
-                return Results.ValidationProblem(created.Errors.GroupBy(e => e.Code).ToDictionary(g => g.Key, g => g.Select(e => e.Description).ToArray()));
+                return Results.ValidationProblem(created.Errors.GroupBy(e => e.Code).ToDictionary(g => g.Key, g => g.Select(e => e.Description).ToArray()),
+                    detail: string.Join(" ", created.Errors.Select(e => e.Description).Distinct()));
             await users.AddToRolesAsync(user, req.Roles);
 
             var actor = http.ToActor();
@@ -75,8 +79,10 @@ internal static class UserEndpoints
                 $"email={req.Email} roles={string.Join(',', req.Roles)}", clock.UtcNow), http.RequestAborted);
             await db.SaveChangesAsync(http.RequestAborted);
 
-            return Results.Created($"/api/v1/users/{user.Id}", new UserDto(user.Id, user.Email, req.Roles, false));
+            return Results.Created($"/api/v1/users/{user.Id}", new UserDto(user.Id, user.Email, req.Roles, false, user.DisplayName));
         }).RequireAuthorization(Permissions.UsersManage);
+
+        MapAccountEndpoints(g);
     }
 
     public static void MapAuditEndpoints(this RouteGroupBuilder v1)

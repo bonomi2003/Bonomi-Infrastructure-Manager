@@ -22,6 +22,12 @@ internal static class FailoverEndpoints
         groups.MapPut("/{id:guid}/automatic-failover", async (Guid id, AutomaticFailoverRequest req, FailoverService svc, HttpContext http, CancellationToken ct)
             => Results.Ok(await svc.ConfigureAutomaticAsync(id, req, http.ToActor(), ct)))
             .RequireAuthorization(Permissions.SyncManage, Permissions.FailoverApprove);
+        // Modo operador único (SDD §39): afrouxa os quatro olhos, por isso exige failover.approve e MFA para ligar.
+        groups.MapPut("/{id:guid}/single-operator", async (Guid id, SingleOperatorRequest req, FailoverService svc, HttpContext http, CancellationToken ct) =>
+        {
+            await svc.ConfigureSingleOperatorAsync(id, req, http.ToActor(), ct);
+            return Results.NoContent();
+        }).RequireAuthorization(Permissions.SyncManage, Permissions.FailoverApprove);
         groups.MapGet("/{id:guid}/quorum", async (Guid id, FailoverService svc, CancellationToken ct) => Results.Ok(await svc.GetQuorumAsync(id, ct)))
             .RequireAuthorization(Permissions.ServersRead);
 
@@ -47,8 +53,8 @@ internal static class FailoverEndpoints
         f.MapGet("/{id:guid}/steps", async (Guid id, FailoverService svc, CancellationToken ct)
             => await svc.GetAsync(id, ct) is { } op ? Results.Ok(op.Steps) : Results.NotFound())
             .RequireAuthorization(Permissions.ServersRead);
-        f.MapPost("/{id:guid}/approve", async (Guid id, FailoverService svc, HttpContext http, CancellationToken ct)
-            => Results.Ok(await svc.ApproveAsync(id, http.ToActor(), ct)))
+        f.MapPost("/{id:guid}/approve", async (Guid id, ApproveFailoverRequest? req, FailoverService svc, HttpContext http, CancellationToken ct)
+            => Results.Ok(await svc.ApproveAsync(id, http.ToActor(), ct, req?.MfaCode)))
             .RequireAuthorization(Permissions.FailoverApprove);
         f.MapPost("/{id:guid}/execute", async (Guid id, FailoverService svc, HttpContext http, CancellationToken ct)
             => Results.Accepted($"/api/v1/failovers/{id}", await svc.ExecuteAsync(id, http.ToActor(), ct)))

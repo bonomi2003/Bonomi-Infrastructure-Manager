@@ -83,6 +83,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);
+        b.Entity<BimUser>().Property(x => x.DisplayName).HasMaxLength(100);
 
         b.Entity<Server>(e =>
         {
@@ -273,6 +274,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Ignore(x => x.WriteEndpoint);
             e.Ignore(x => x.AutomaticPolicy);
             e.Property(x => x.AutomaticEnabledBy).HasMaxLength(200);
+            e.Property(x => x.SingleOperatorEnabledBy).HasMaxLength(200);
+            e.Ignore(x => x.IsSingleOperator);
             e.Property(x => x.AutomaticLastState).HasMaxLength(30);
             e.OwnsMany(x => x.Members, m =>
             {

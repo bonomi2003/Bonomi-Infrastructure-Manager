@@ -19,10 +19,12 @@ interface Props {
   getSharedKey: () => Promise<string>;
   enable: (code: string) => Promise<{ recoveryCodes: string[] }>;
   onDone: () => void;
+  /** Falso quando a pessoa ativa por escolha, em Meus dados. */
+  required?: boolean;
 }
 
 /** Cadastro obrigatório do autenticador para perfis administrativos (RNF004). */
-export function MfaSetupPage({ email, getSharedKey, enable, onDone }: Props) {
+export function MfaSetupPage({ email, getSharedKey, enable, onDone, required = true }: Props) {
   const [key, setKey] = useState<string | null>(null);
   const [qr, setQr] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -61,7 +63,7 @@ export function MfaSetupPage({ email, getSharedKey, enable, onDone }: Props) {
         ) : (
           <Stack component="form" onSubmit={submit} spacing={2}>
             <Typography variant="body2" color="text.secondary">
-              Seu perfil é administrativo e exige um segundo fator. Escaneie o QR code no Google Authenticator,
+              {required && 'Seu perfil é administrativo e exige um segundo fator. '}Escaneie o QR code no Google Authenticator,
               Microsoft Authenticator ou similar, ou digite a chave manualmente.
             </Typography>
             {qr && <Box component="img" src={qr} alt="QR code do autenticador" sx={{ width: 180, alignSelf: 'center', bgcolor: '#fff', p: 1, borderRadius: 1 }} />}
