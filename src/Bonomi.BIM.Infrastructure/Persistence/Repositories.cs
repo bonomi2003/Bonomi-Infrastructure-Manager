@@ -181,6 +181,11 @@ internal sealed class SyncRepository(BimDbContext db) : ISyncRepository
     }
 
     public async Task AddVoteAsync(QuorumVoteRecord vote, CancellationToken ct) => await db.QuorumVotes.AddAsync(vote, ct);
+
+    public async Task<IReadOnlyList<SqlRouteState>> ListRouteStatesAsync(Guid groupId, CancellationToken ct)
+        => await db.SqlRouteStates.Where(s => s.GroupId == groupId).ToListAsync(ct);
+
+    public async Task AddRouteStateAsync(SqlRouteState state, CancellationToken ct) => await db.SqlRouteStates.AddAsync(state, ct);
 }
 
 internal sealed class FailoverRepository(BimDbContext db) : Bonomi.BIM.Application.Failover.IFailoverRepository

@@ -1,5 +1,5 @@
 import type {
-  AutomaticFailover, AutomaticFailoverSettings, UserAccount, CreateUser,
+  AutomaticFailover, AutomaticFailoverSettings, SqlRouting, UserAccount, CreateUser,
   ApplicationSettings, AuditVerification, Rehearsal, Backup, Container, ContainerAction, ContainerSettings, DockerStack, CreateDatabase, DiagnosticsKind, QueryOrder, CreateSyncGroup, CurrentUser, DashboardSummary, Database, LoginResult, Operation, OperationAccepted,
   ServerSummary, SyncGroup, SyncOperation, SyncSecondary, Quorum, FailoverValidation, Failover, CreateFailover, FailoverSettings,
   MonitoredApplication, SaveApplication, HealthCheck, Outage, Availability, AlertRule, AlertStateItem, Incident, IncidentMetrics,
@@ -146,6 +146,9 @@ export function createApiClient({ baseUrl, getToken, onUnauthorized, fetchImpl =
     resumeSyncGroup: (groupId: string) => request<SyncGroup>('POST', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/resume`),
     saveFailoverSettings: (groupId: string, body: FailoverSettings) =>
       request<SyncGroup>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/failover-settings`, body),
+    getSqlRouting: (groupId: string) => request<SqlRouting>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/sql-routing`),
+    saveSqlRouting: (groupId: string, port: number, serverIds: string[]) =>
+      request<SqlRouting>('PUT', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/sql-routing`, { port, serverIds }),
     getAutomaticFailover: (groupId: string) =>
       request<AutomaticFailover>('GET', `/api/v1/sync-groups/${encodeURIComponent(groupId)}/automatic-failover`),
     saveAutomaticFailover: (groupId: string, body: AutomaticFailoverSettings) =>

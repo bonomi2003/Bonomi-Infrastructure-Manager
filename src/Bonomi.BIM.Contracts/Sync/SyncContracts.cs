@@ -64,3 +64,22 @@ public sealed record PrimaryProbeReport(bool PrimaryUnavailable, int Consecutive
 
 public sealed record SyncStatusReport(Guid GroupId, IReadOnlyList<ReplicaStatusReport> Replicas, IReadOnlyList<SyncOperationReport> Operations,
     bool? SqlReachable = null, PrimaryProbeReport? Probe = null, bool? SelfFenced = null);
+
+// ---- Endereço SQL fixo (SDD §41) ----
+
+/// <summary>O agente escuta em 127.0.0.1:<see cref="Port"/> e encaminha para <see cref="Endpoint"/>, o primário da geração.</summary>
+/// <param name="Candidates">Endpoints SQL de todos os membros: o agente testa se alcança cada um (D90).</param>
+public sealed record SqlRoute(Guid GroupId, int Port, string? Endpoint, long Generation, IReadOnlyList<string> Candidates);
+
+/// <summary>Estado de uma rota no agente. <see cref="Unreachable"/>: candidatos sem conexão TCP a partir deste servidor.</summary>
+public sealed record SqlRouteStatus(Guid GroupId, int Port, long Generation, string? Endpoint, bool Listening, string? Error,
+    int ActiveConnections, IReadOnlyList<string> Unreachable);
+
+/// <summary>Porta fixa e servidores de aplicação do grupo; lista vazia desliga (D91).</summary>
+public sealed record SqlRoutingRequest(int Port, IReadOnlyList<Guid> ServerIds);
+
+/// <summary>State: Ready, Waiting (rota nova ainda não confirmada), Failed (porta não abriu) ou Offline (sem notícia recente).</summary>
+public sealed record SqlRouteServerDto(Guid ServerId, string ServerName, string State, string? Endpoint, string? Error, int ActiveConnections,
+    IReadOnlyList<string> Unreachable, DateTimeOffset? ReportedAt);
+
+public sealed record SqlRoutingDto(int Port, IReadOnlyList<SqlRouteServerDto> Servers);

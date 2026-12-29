@@ -25,6 +25,8 @@ public interface ISyncRepository
     Task<IReadOnlyList<ReplicationOperation>> ListOperationsAsync(Guid groupId, int take, CancellationToken ct);
     Task<IReadOnlyList<QuorumVoteRecord>> ListVotesAsync(Guid groupId, CancellationToken ct);
     Task AddVoteAsync(QuorumVoteRecord vote, CancellationToken ct);
+    Task<IReadOnlyList<SqlRouteState>> ListRouteStatesAsync(Guid groupId, CancellationToken ct);
+    Task AddRouteStateAsync(SqlRouteState state, CancellationToken ct);
 }
 
 /// <summary>Grupos de sincronização (MOD-07, SDD §15). O BIM configura e observa; o caminho de dados é entre agentes.</summary>

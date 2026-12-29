@@ -240,4 +240,30 @@ public sealed class FailoverApiTests : IClassFixture<KestrelBimFactory>, IDispos
         Assert.Equal("Fenced", old.Role);
         Assert.Equal(2, old.Generation);
     }
+
+    [Fact, Trait("Req", "RF108")]
+    public async Task Fixed_sql_address_reaches_the_agent_and_its_state_comes_back()
+    {
+        using var lab = await LabAsync("Rota");
+        var admin = await _f.RestClientAsync();
+        var url = $"api/v1/sync-groups/{lab.Group.Id}/sql-routing";
+        Assert.Empty((await lab.P.SyncSqlRoutesAsync([], default))!);
+
+        var viewer = await UserAsync($"viewer-{Guid.NewGuid():N}@bim.test", "Viewer");
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PutAsJsonAsync(url, new SqlRoutingRequest(14330, [lab.Primary]))).StatusCode);
+        var put = await admin.PutAsJsonAsync(url, new SqlRoutingRequest(14330, [lab.Primary, lab.Secondary]));
+        Assert.True(put.IsSuccessStatusCode, await put.Content.ReadAsStringAsync());
+
+        var route = Assert.Single((await lab.P.SyncSqlRoutesAsync([], default))!);
+        Assert.Equal((lab.Group.Id, 14330, "sql-p:1433", 1L), (route.GroupId, route.Port, route.Endpoint, route.Generation));
+        Assert.Equal(["sql-p:1433", "sql-s:1433"], route.Candidates);
+        for (var i = 0; i < 2; i++) // inclui e depois atualiza
+            await lab.P.SyncSqlRoutesAsync([new SqlRouteStatus(route.GroupId, 14330, 1, route.Endpoint, true, null, 4 + i, ["sql-s:1433"])], default);
+
+        var dto = (await admin.GetFromJsonAsync<SqlRoutingDto>(url))!;
+        var primary = dto.Servers.Single(s => s.ServerId == lab.Primary);
+        Assert.Equal(("Ready", 5), (primary.State, primary.ActiveConnections));
+        Assert.Equal(["sql-s:1433"], primary.Unreachable);
+        Assert.Equal("Offline", dto.Servers.Single(s => s.ServerId == lab.Secondary).State);
+    }
 }

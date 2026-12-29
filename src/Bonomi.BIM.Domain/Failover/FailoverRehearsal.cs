@@ -27,6 +27,9 @@ public static class FailoverRehearsal
     private static readonly string[] FencingReasons = [nameof(FailoverBlockReason.FencingNotConfirmed), nameof(FailoverBlockReason.FencingMethodNotAccepted)];
     private const string Quorum = nameof(FailoverBlockReason.QuorumNotReached);
     public const string ShippingMissing = "TargetShippingPathMissing";
+    /// <summary>Endereço SQL fixo (SDD §41, D90).</summary>
+    public const string RoutingNotReady = "RoutingNotReady";
+    public const string RoutingTargetWithoutEndpoint = "RoutingTargetWithoutEndpoint";
 
     public static RehearsalPlan Plan(RehearsalFacts f)
     {
@@ -103,6 +106,8 @@ public static class FailoverRehearsal
         nameof(FailoverBlockReason.QuorumNotReached) => "sem quórum confirmando a queda do primário",
         "TargetAgentOffline" => "o agente do alvo está fora do ar",
         "PrimaryOffline" => "a troca planejada exige o primário no ar",
+        RoutingNotReady => "um servidor de aplicação não está pronto no endereço SQL fixo ou não alcança o SQL do alvo (veja o cartão em Failover)",
+        RoutingTargetWithoutEndpoint => "o alvo não tem endpoint SQL, e as aplicações usam o endereço SQL fixo",
         ShippingMissing => "o alvo não tem pasta de entrega",
         _ => reason,
     };

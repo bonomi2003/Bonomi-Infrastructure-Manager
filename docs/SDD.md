@@ -123,7 +123,7 @@ O BIM-01 deve rodar fora dos servidores que ele recupera (seção 3).
 | Dados | SQL-01 (primário) e SQL-02 (contingência), SQL Server Express 2025, Bonomi Agent | backup/transferência/restore de logs, failover |
 | Controle | BIM-01, ambiente independente | control plane; fora do caminho de dados |
 
-O roteamento SQL das aplicações é feito pelo HAProxy local de cada APP. No failover, a etapa `UpdateRouting` envia ao agente de cada APP o comando `UpdateSqlRouting(generation, novoPrimario)`; o agente rejeita comandos com geração menor que a última aplicada.
+O roteamento SQL das aplicações é feito pelo HAProxy local de cada APP. No failover, a etapa `UpdateRouting` envia ao agente de cada APP o comando `UpdateSqlRouting(generation, novoPrimario)`; o agente rejeita comandos com geração menor que a última aplicada. **Substituído pelo §41 (sprint 30):** quem encaminha é o próprio agente, que busca a rota no BIM.
 
 ---
 
@@ -2033,3 +2033,57 @@ de bancos que o BIM nem protege. O incidente já era Crítico: sem abertura nem 
 **Telas.** Menu "Usuários" para quem tem `users.manage` e "Meus dados" para todos.
 
 **Testes.** API: ciclo de vida, conta própria recusada, sessão antiga recusada, senha atual errada, chave TOTP protegida. Web: criar, editar, desativar, redefinir e cada formulário de "Meus dados".
+
+## 41. Endereço SQL fixo para as aplicações (sprint 30, RF108)
+
+**Motivo (29/12/2026).** O FiadoDigital roda no SRV-1 e no SRV-2, com balanceamento da Cloudflare, e os dois usam o SQL do SRV-1. Trocar o primário exigia mudar a string de conexão à mão nos dois servidores. Alcimar pediu que o BIM cuide disso.
+
+**Visão.** A aplicação aponta para `127.0.0.1,14330` uma única vez. O agente do servidor escuta nessa porta e encaminha a conexão para o SQL do primário atual. Substitui o HAProxy previsto no §3.
+
+```
+site no SRV-1 → 127.0.0.1:14330 (agente) ┐
+                                         ├→ endpoint SQL do primário da geração atual
+site no SRV-2 → 127.0.0.1:14330 (agente) ┘
+```
+
+**D85. O agente encaminha TCP, sem ler o conteúdo.** Senha, criptografia e consultas passam intactas; o BIM nunca vê a string de conexão. Escuta só em `127.0.0.1`: nada novo fica exposto na rede. Limites: a autenticação do Windows (Kerberos) contra outro servidor não funciona por esse endereço, então a aplicação usa login SQL; aplicação em container não alcança o `127.0.0.1` do servidor.
+
+**D86. O agente busca a rota; não recebe comando.** Uma chamada gRPC nova, `SyncSqlRoutes`, a cada 5 s: o agente informa o estado das suas rotas e recebe as vigentes. Difere do `UpdateSqlRouting` do §3 (comando) porque um servidor que estava fora do ar se corrige sozinho quando volta. Vale para qualquer servidor com agente, membro do grupo ou não. Rota com geração menor que a aplicada é ignorada.
+
+**D87. O encaminhamento não depende do BIM.** A última rota fica em `sql-routes.json`, e o agente abre as portas a partir dela ao iniciar, antes de falar com o BIM. Com o BIM fora do ar, ou de versão antiga, a rota atual continua. A porta só fecha com resposta do BIM sem aquela rota.
+
+| Falha | Efeito |
+|---|---|
+| BIM fora do ar | nenhum; a rota atual continua |
+| Agente para ou é atualizado | as conexões daquele servidor caem até o serviço voltar; atualizar um servidor por vez |
+| Só o SQL do primário cai | o site erra nos dois servidores até o failover; depois volta sem mexer na string |
+| SRV-1 inteiro cai | o site do SRV-2 volta depois do failover; a Cloudflare precisa tirar o SRV-1 |
+| Agente isolado do BIM durante a troca | continua no antigo primário, que está em RESTORING, READ_ONLY ou desligado (§16.3, §22.1): dá erro, não grava em dois lugares |
+
+**D88. Troca de destino derruba as conexões antigas.** Destino novo: as conexões abertas daquela rota são fechadas, para o pool da aplicação descartá-las. Geração nova com o mesmo destino não derruba nada. Keepalive de 15 s + 3 × 5 s detecta um destino que sumiu sem avisar.
+
+**D89. A troca só termina com a rota confirmada.** Com o endereço fixo ligado, `UpdateRouting` espera cada servidor de aplicação no ar informar porta aberta, geração e destino novos. Servidor fora do ar é pulado e citado no detalhe. Sem confirmação em 60 s, a etapa falha e a operação fica bloqueada para retomada; o banco já está promovido e a rota continua tentando.
+
+**D90. Conferência antes da troca.** A cada 30 s o agente testa a conexão TCP com o SQL de todos os membros, não só do primário. A troca planejada é recusada (`RoutingNotReady`) se algum servidor de aplicação no ar não estiver encaminhando ou não alcançar o SQL do alvo. No failover por queda isso não bloqueia. Alvo sem endpoint SQL bloqueia os dois (`RoutingTargetWithoutEndpoint`). O teste cobre rede e firewall, não login nem permissão.
+
+**D91. Configuração.** `PUT /sync-groups/{id}/sql-routing` com `{ port, serverIds }` (`sync.manage`); lista vazia desliga. Porta de 1024 a 65535, padrão 14330. Recusa: membro sem endpoint SQL, endpoint de membro em loopback ou com a mesma porta (faria um laço), servidor sem agente mTLS ativo, porta já usada por outro grupo no mesmo servidor. O grupo não pode ser excluído com o endereço fixo ligado, porque isso derrubaria o site.
+
+**Logins SQL.** O login do site precisa existir em cada SQL que pode virar primário, com a mesma senha e o mesmo SID. O usuário do banco vai na réplica, mas o login fica no `master`, que não é replicado. `deploy/sql/copiar-login.sql` só lê: gera o `CREATE LOGIN` com o hash e o SID para rodar no outro servidor.
+
+**Cloudflare.** O monitor precisa testar uma página que consulte o banco e responda 200 só se a consulta funcionar. Com `GET /` sem consulta, um servidor sem banco continua recebendo visitas. Cada servidor fica em seu próprio pool, ou no mesmo com limite de saúde 1. O monitor detecta pelo intervalo configurado, com mínimo de 60 s no Pro, 15 s no Business e 10 s no Enterprise. Sem nenhum pool saudável, como nos segundos da troca, o tráfego vai para o pool de fallback.
+
+**Reconexão.** Depois de falhas de login, o pool do SqlClient repete o erro por 5 s, dobrando até 1 min. Por isso o site pode levar até 1 min a mais que a troca para voltar.
+
+**Testes.** Agente com sockets reais: encaminhamento, troca de destino, mesma rota, geração antiga, cache com BIM fora, porta ocupada, destino fora do ar. SQL Server real: consulta pelo endereço fixo e troca. Domínio e serviço: validações, conferência, espera, servidor fora do ar, prazo. API por gRPC. Web: cartão e diálogo.
+
+**Desempenho medido (29/12/2026).** Processo real do agente (sem BIM, só com a rota em disco) e SQL Server 2022 em container, na mesma máquina Linux de 4 vCPUs. Medições intercaladas.
+
+| | Direto | Pelo agente |
+|---|---|---|
+| `SELECT 1`, uma conexão, p50 | 0,56 ms | 0,68 ms |
+| `SELECT 1`, uma conexão, p99 | 1,21 ms | 1,56 ms |
+| Abrir conexão nova, p50 | 8,3 ms | 9,2 ms |
+| 32 conexões sem pausa (3 rodadas) | 9,9 a 11,5 mil consultas/s | 7,7 a 10,4 mil consultas/s |
+| Resultado de 320 MB (3 rodadas) | 182 a 220 MB/s | 258 a 273 MB/s |
+
+O custo é de cerca de 0,1 ms por ida ao banco. Página com 50 consultas em sequência: uns 6 ms a mais. No resultado grande o agente não limitou a vazão; a vantagem é efeito do ambiente de teste. Falta repetir em Windows, no servidor de verdade.

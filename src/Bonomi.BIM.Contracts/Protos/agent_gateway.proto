@@ -28,6 +28,8 @@ service AgentGateway {
   rpc ReportSyncStatus (SyncStatusMessage) returns (SyncStatusAck);
   // Política de backup de cada banco deste agente (SDD §19.2). O agente guarda a última resposta em disco.
   rpc GetBackupPolicies (BackupPoliciesRequest) returns (BackupPoliciesResponse);
+  // Endereço SQL fixo (SDD §41): o agente informa o estado das suas rotas e recebe as vigentes. O agente guarda em disco.
+  rpc SyncSqlRoutes (SqlRoutesRequest) returns (SqlRoutesResponse);
 }
 
 message MetricsMessage {
@@ -267,4 +269,31 @@ message BackupPolicyMessage {
 
 message BackupPoliciesResponse {
   repeated BackupPolicyMessage policies = 1;
+}
+
+message SqlRouteStatusMessage {
+  string group_id = 1;
+  int32 port = 2;
+  int64 generation = 3;
+  string endpoint = 4;
+  bool listening = 5;
+  string error = 6;
+  int32 active_connections = 7;
+  repeated string unreachable = 8;
+}
+
+message SqlRoutesRequest {
+  repeated SqlRouteStatusMessage statuses = 1;
+}
+
+message SqlRouteMessage {
+  string group_id = 1;
+  int32 port = 2;
+  string endpoint = 3;
+  int64 generation = 4;
+  repeated string candidates = 5;
+}
+
+message SqlRoutesResponse {
+  repeated SqlRouteMessage routes = 1;
 }

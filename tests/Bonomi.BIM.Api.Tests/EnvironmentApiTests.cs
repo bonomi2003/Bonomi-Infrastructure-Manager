@@ -96,4 +96,27 @@ public sealed class EnvironmentMigrationTests : IAsyncLifetime
             Assert.Equal(DefaultEnvironment.ProjectId, imported.ProjectId);
         }
     }
+
+    /// <summary>Produção já tem grupo de sincronização: as colunas novas não podem impedir a atualização (SDD §41).</summary>
+    [Fact, Trait("Req", "RF108")]
+    public async Task An_existing_group_starts_with_the_fixed_sql_address_off()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Database:Provider"] = "Postgres",
+            ["ConnectionStrings:Bim"] = _pg.GetConnectionString(),
+        }).Build();
+        await using var sp = new ServiceCollection().AddLogging().AddDataProtection().Services.AddBimInfrastructure(config).BuildServiceProvider();
+        await using var scope = sp.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BimDbContext>();
+        await db.GetService<IMigrator>().MigrateAsync("20261229084728_OperadorUnicoEContas");
+        var id = Guid.NewGuid();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO replication_groups ("Id","EnvironmentId","Name","PrimaryMemberId","Generation","SynchronizationIntervalSeconds",
+                "WarningLagSeconds","CriticalLagSeconds","FailoverMode","Status","CreatedAt","UpdatedAt","Databases","IsPaused","WitnessServerIds")
+            VALUES ({id}, {Guid.NewGuid()}, 'FiadoDigital', {Guid.NewGuid()}, 1, 10, 120, 600, 'Manual', 'Healthy', now(), now(), ARRAY['FiadoDigital'], false, ARRAY[]::uuid[])
+            """);
+        await db.Database.MigrateAsync();
+        Assert.False((await db.ReplicationGroups.SingleAsync(g => g.Id == id)).HasSqlRouting);
+    }
 }

@@ -26,7 +26,7 @@ public static class AgentCertificateIdentity
 }
 
 /// <summary>AgentGateway gRPC (SDD §12.5). Só é exposto na porta mTLS dedicada.</summary>
-public sealed class AgentGatewayService(ServerService servers, DockerService docker, DatabaseService databases, SyncService sync, AgentCertificateAuthority ca, IClock clock)
+public sealed class AgentGatewayService(ServerService servers, DockerService docker, DatabaseService databases, SyncService sync, SqlRoutingService routing, AgentCertificateAuthority ca, IClock clock)
     : AgentGateway.AgentGatewayBase
 {
     public override async Task<InventoryAck> ReportDatabases(DatabaseInventory request, ServerCallContext context)
@@ -45,6 +45,15 @@ public sealed class AgentGatewayService(ServerService servers, DockerService doc
         var (agentId, thumbprint) = Authenticate(context);
         var id = await Guard(() => databases.ReportBackupAsync(agentId, thumbprint, request.ToReport(), context.CancellationToken));
         return new BackupAck { BackupId = id == Guid.Empty ? "" : id.ToString() };
+    }
+
+    public override async Task<SqlRoutesResponse> SyncSqlRoutes(SqlRoutesRequest request, ServerCallContext context)
+    {
+        var (agentId, thumbprint) = Authenticate(context);
+        var routes = await Guard(() => routing.SyncAsync(agentId, thumbprint, request.Statuses.Select(s => s.ToStatus()).ToList(), context.CancellationToken));
+        var response = new SqlRoutesResponse();
+        response.Routes.AddRange(routes.Select(r => r.ToMessage()));
+        return response;
     }
 
     public override async Task<SyncAssignmentsResponse> GetSyncAssignments(SyncAssignmentsRequest request, ServerCallContext context)

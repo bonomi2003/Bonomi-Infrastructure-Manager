@@ -38,6 +38,7 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
     public DbSet<FailoverRehearsalRecord> FailoverRehearsals => Set<FailoverRehearsalRecord>();
     public DbSet<AuditCheckpoint> AuditCheckpoints => Set<AuditCheckpoint>();
     public DbSet<QuorumVoteRecord> QuorumVotes => Set<QuorumVoteRecord>();
+    public DbSet<SqlRouteState> SqlRouteStates => Set<SqlRouteState>();
     public DbSet<MonitoredApplication> Applications => Set<MonitoredApplication>();
     public DbSet<HealthCheckRow> HealthChecks => Set<HealthCheckRow>();
     public DbSet<AlertRule> AlertRules => Set<AlertRule>();
@@ -276,6 +277,8 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.Property(x => x.AutomaticEnabledBy).HasMaxLength(200);
             e.Property(x => x.SingleOperatorEnabledBy).HasMaxLength(200);
             e.Ignore(x => x.IsSingleOperator);
+            e.Property(x => x.SqlRoutingServerIds);
+            e.Ignore(x => x.HasSqlRouting);
             e.Property(x => x.AutomaticLastState).HasMaxLength(30);
             e.OwnsMany(x => x.Members, m =>
             {
@@ -521,6 +524,16 @@ public sealed class BimDbContext(DbContextOptions<BimDbContext> options)
             e.ToTable("quorum_votes");
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.GroupId, x.VoterId }).IsUnique();
+        });
+
+        b.Entity<SqlRouteState>(e =>
+        {
+            e.ToTable("sql_route_states");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Endpoint).HasMaxLength(255);
+            e.Property(x => x.Error).HasMaxLength(500);
+            e.Property(x => x.Unreachable);
+            e.HasIndex(x => new { x.GroupId, x.ServerId }).IsUnique();
         });
 
         b.Entity<FailoverRehearsalRecord>(e =>

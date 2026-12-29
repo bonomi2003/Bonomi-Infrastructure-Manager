@@ -5,7 +5,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { act } from 'react';
 import { FailoverPage, type FailoverApi } from './FailoverPage';
 import { buildTheme } from '../theme';
-import type { AutomaticFailover, Failover, FailoverValidation, Quorum, ServerSummary, SyncGroup } from '../api/types';
+import type { AutomaticFailover, Failover, FailoverValidation, Quorum, ServerSummary, SqlRouting, SyncGroup } from '../api/types';
 import { createFakeRealtime } from '../api/realtime';
 
 const group = (extra: Partial<SyncGroup> = {}): SyncGroup => ({
@@ -58,7 +58,7 @@ const servers: ServerSummary[] = [
 ];
 
 function renderPage({ groups = [group()], ops = [] as Failover[], user = 'dba@lab.local', canRequest = true, canApprove = true, canManage = true,
-  valid = validation(), auto = automatic() } = {}) {
+  valid = validation(), auto = automatic(), routing = { port: 14330, servers: [] } as SqlRouting } = {}) {
   const realtime = createFakeRealtime();
   let current = ops;
   const api: FailoverApi = {
@@ -72,6 +72,8 @@ function renderPage({ groups = [group()], ops = [] as Failover[], user = 'dba@la
     failoverAction: vi.fn((_id: string, _a: 'approve' | 'execute' | 'resume' | 'cancel', _c?: string) => Promise.resolve(op())),
     saveFailoverSettings: vi.fn((_g: string, _b) => Promise.resolve(group())),
     saveSingleOperator: vi.fn((_g: string, _e: boolean, _c?: string) => Promise.resolve()),
+    getSqlRouting: vi.fn((_g: string) => Promise.resolve(routing)),
+    saveSqlRouting: vi.fn((_g: string, _p: number, _s: string[]) => Promise.resolve(routing)),
     getAutomaticFailover: vi.fn((_g: string) => Promise.resolve(auto)),
     saveAutomaticFailover: vi.fn((_g: string, b) => Promise.resolve(automatic({ ...b, enabled: b.enabled, state: b.enabled ? 'Monitoring' : 'Disabled' }))),
   };
@@ -188,6 +190,55 @@ describe('FailoverPage', () => {
     const { api } = renderPage({ groups: [group({ singleOperatorEnabledBy: 'dba@lab.local', singleOperatorEnabledAt: '2026-12-29T09:00:00Z' })] });
     await userEvent.click(await screen.findByRole('button', { name: /desligar operador único/i }));
     expect(api.saveSingleOperator).toHaveBeenCalledWith('g1', false);
+  });
+
+  const route = (extra: Partial<SqlRouting['servers'][number]> = {}): SqlRouting['servers'][number] => ({
+    serverId: 's1', serverName: 'SQL-01', state: 'Ready', endpoint: 'sql01:1433', error: null, activeConnections: 7, unreachable: [],
+    reportedAt: '2026-12-29T09:00:00Z', ...extra,
+  });
+
+  it('mostra o endereço SQL fixo e o estado em cada servidor de aplicação', async () => {
+    renderPage({ routing: { port: 14330, servers: [route(), route({ serverId: 's2', serverName: 'SQL-02', state: 'Failed', error: 'A porta 14330 não abriu', unreachable: ['sql02:1433'] })] } });
+    const card = await screen.findByTestId('sql-routing');
+    expect(within(card).getByText('127.0.0.1,14330')).toBeInTheDocument();
+    const ok = within(card).getByRole('row', { name: /SQL-01/ });
+    expect(ok).toHaveTextContent('Pronto');
+    expect(ok).toHaveTextContent('7');
+    const bad = within(card).getByRole('row', { name: /SQL-02/ });
+    expect(bad).toHaveTextContent('Porta fechada');
+    expect(bad).toHaveTextContent('A porta 14330 não abriu');
+    expect(bad).toHaveTextContent('Não alcança sql02:1433');
+  });
+
+  it('liga o endereço SQL fixo nos servidores escolhidos', async () => {
+    const { api } = renderPage();
+    await userEvent.click(await screen.findByRole('button', { name: /ligar endereço fixo/i }));
+    const dialog = await screen.findByRole('dialog');
+    const save = within(dialog).getByRole('button', { name: /salvar/i });
+    expect(save).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'SQL-01' }));
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'SQL-02' }));
+    await userEvent.click(save);
+    expect(api.saveSqlRouting).toHaveBeenCalledWith('g1', 14330, ['s1', 's2']);
+  });
+
+  it('desligar o endereço SQL fixo avisa que o site perde o banco e pede confirmação', async () => {
+    const { api } = renderPage({ routing: { port: 14330, servers: [route()] } });
+    await userEvent.click(await screen.findByRole('button', { name: /mudar endereço fixo/i }));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: 'SQL-01' }));
+    expect(within(dialog).getByText(/perde o acesso ao banco/i)).toBeInTheDocument();
+    const save = within(dialog).getByRole('button', { name: /salvar/i });
+    expect(save).toBeDisabled();
+    await userEvent.click(within(dialog).getByRole('checkbox', { name: /já troquei a string/i }));
+    await userEvent.click(save);
+    expect(api.saveSqlRouting).toHaveBeenCalledWith('g1', 14330, []);
+  });
+
+  it('quem não gerencia não muda o endereço SQL fixo', async () => {
+    renderPage({ canManage: false });
+    await screen.findByTestId('sql-routing');
+    expect(screen.queryByRole('button', { name: /endereço fixo/i })).not.toBeInTheDocument();
   });
 
   it('quem não aprova não muda o operador único', async () => {
