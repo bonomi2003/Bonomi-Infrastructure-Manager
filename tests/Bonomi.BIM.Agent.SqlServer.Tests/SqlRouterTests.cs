@@ -71,6 +71,28 @@ public sealed class SqlRouterTests : IAsyncLifetime
         Assert.Equal("B:oi", await AskAsync(app, "oi"));
     }
 
+    /// <summary>Conexão que a aplicação fechou não pode ficar aberta no SQL Server, senão as sessões se acumulam no primário.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Connections_closed_by_the_application_are_closed_on_the_server_too(bool abort)
+    {
+        await RunAsync(Route(_a));
+        var apps = await Task.WhenAll(Enumerable.Range(0, 60).Select(async _ => { var c = await ConnectAsync(); await AskAsync(c, "oi"); return c; }));
+        Assert.Equal(60, _a.Open);
+
+        foreach (var c in apps)
+        {
+            if (abort) c.LingerState = new LingerOption(true, 0); // RST, como um processo morto
+            c.Dispose();
+        }
+
+        for (var i = 0; i < 100 && _a.Open > 0; i++) await Task.Delay(50);
+        Assert.Equal(0, _a.Open);
+        await _sut.RunOnceAsync(_bim, default);
+        Assert.Equal(0, _bim.Reports.Last().Single().ActiveConnections);
+    }
+
     [Fact]
     public async Task A_new_generation_with_the_same_target_keeps_the_connections()
     {
@@ -235,7 +257,9 @@ public sealed class SqlRouterTests : IAsyncLifetime
     private sealed class NamedServer : IDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private int _open;
         public string Endpoint { get; }
+        public int Open => Volatile.Read(ref _open);
 
         public NamedServer(string name)
         {
@@ -250,12 +274,14 @@ public sealed class SqlRouterTests : IAsyncLifetime
                     _ = Task.Run(async () =>
                     {
                         using var _ = c;
+                        Interlocked.Increment(ref _open);
                         try
                         {
                             using var r = new StreamReader(c.GetStream());
                             while (await r.ReadLineAsync() is { } line) await c.GetStream().WriteAsync(Encoding.UTF8.GetBytes($"{name}:{line}\n"));
                         }
                         catch (IOException) { }
+                        finally { Interlocked.Decrement(ref _open); }
                     });
                 }
             });
@@ -299,6 +325,38 @@ public sealed class SqlRouterSqlTests(SqlServerFixture sql) : IClassFixture<SqlS
         await again.OpenAsync();
         Assert.Equal(1_000_000, await LengthAsync(again));
         SqlConnection.ClearAllPools();
+        Directory.Delete(dir, true);
+    }
+
+    [Fact]
+    public async Task Sessions_end_in_sql_server_when_the_application_closes_the_connection()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"bim-routes-{Guid.NewGuid():N}");
+        var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        var port = ((IPEndPoint)l.LocalEndpoint).Port;
+        l.Stop();
+        var source = new SqlConnectionStringBuilder(sql.ConnectionString).DataSource.Replace("tcp:", "").Replace(',', ':');
+        var app = $"site-{Guid.NewGuid():N}";
+        var fixedAddress = new SqlConnectionStringBuilder(sql.ConnectionString) { DataSource = $"127.0.0.1,{port}", ApplicationName = app, Pooling = false }.ConnectionString;
+        await using var router = new SqlRouter(dir, new TcpPrimaryProbe());
+        await router.RunOnceAsync(new OneRoute { Route = new SqlRoute(Guid.NewGuid(), port, source, 1, [source]) }, default);
+        await using var direct = new SqlConnection(sql.ConnectionString);
+        await direct.OpenAsync();
+        async Task<int> SessionsAsync()
+        {
+            await using var cmd = new SqlCommand("SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE program_name = @app", direct);
+            cmd.Parameters.AddWithValue("@app", app);
+            return (int)(await cmd.ExecuteScalarAsync())!;
+        }
+
+        var connections = Enumerable.Range(0, 30).Select(_ => new SqlConnection(fixedAddress)).ToList();
+        foreach (var c in connections) await c.OpenAsync();
+        Assert.Equal(30, await SessionsAsync());
+
+        foreach (var c in connections) await c.DisposeAsync();
+        for (var i = 0; i < 100 && await SessionsAsync() > 0; i++) await Task.Delay(50);
+        Assert.Equal(0, await SessionsAsync());
         Directory.Delete(dir, true);
     }
 

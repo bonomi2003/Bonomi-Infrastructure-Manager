@@ -132,6 +132,7 @@ Antes de começar, em cada servidor que recebe o site:
 
 - Rode `dotnet --list-runtimes` e confira se aparece `Microsoft.AspNetCore.App` na versão principal que o site usa (ex.: 10.x). No IIS, instale o **ASP.NET Core Hosting Bundle** dessa versão, e não só o runtime: sem ele o site falha com `Could not find 'aspnetcorev2_inprocess.dll'`.
 - Abra o site direto no servidor, sem passar pelo balanceador. Página no ar pela Cloudflare não prova que todos os servidores funcionam.
+- Meça, do servidor do site, o tempo para abrir uma conexão na porta do SQL de cada membro pelo IP do WireGuard e pelo IP público. Com o WireGuard só pela VPS (seção 2.1), o tráfego entre dois servidores passa por ela, e cada consulta paga essa distância. Se o tempo pelo WireGuard for bem maior, crie antes um `[Peer]` direto entre os servidores (`AllowedIPs` com o `/32` do outro e `Endpoint` com o IP público dele).
 
 Faça antes da primeira troca de primário, nesta ordem:
 
